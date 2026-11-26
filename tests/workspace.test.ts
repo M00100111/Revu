@@ -4,7 +4,7 @@ import { mkdtemp, writeFile, readFile, rm, rename, unlink, mkdir } from 'node:fs
 import { tmpdir } from 'node:os';
 import { basename, join, sep } from 'node:path';
 import { Workspace, decode } from '../server/workspace';
-import { git } from '../server/git';
+import { diff, git } from '../server/git';
 
 async function fixture(run:(root:string,w:Workspace)=>Promise<void>){
   const root=await mkdtemp(join(tmpdir(),'revu-test-'));
@@ -39,16 +39,19 @@ test('chat browses one directory at a time including parents and siblings, and r
   assert.equal(missing.breadcrumbs[0].query,'../');
   await assert.rejects(w.path(project,'../second'),/outside the project/);
 }));
-test('staged and unstaged modifications share fixed HEAD and saving leaves index intact',()=>fixture(async(root,w)=>{
+test('live review compares the draft to the index, keeps commit snapshots and saves only to disk',()=>fixture(async(root,w)=>{
   const project=await w.add(root),p=w.get(project.id);
   await writeFile(join(root,'file.txt'),'STAGED\ntwo\nthree\n');await git(root,['add','file.txt']);
   await writeFile(join(root,'file.txt'),'STAGED\ntwo\nWORKING\n');
   const indexBefore=await git(root,['show',':file.txt']);
   const status=await w.status(p);
   assert.deepEqual(status.files.map(f=>f.path),['file.txt']);
-  const baseline=await w.baseline(p,'file.txt');
-  assert.equal(baseline.text,'one\ntwo\nthree\n');assert.equal(baseline.exists,true);
+  const baseline=await w.indexBaseline(p,'file.txt');
+  assert.equal(baseline.text,'STAGED\ntwo\nthree\n');assert.equal(baseline.exists,true);
+  assert.equal((await w.baseline(p,'file.txt')).text,'one\ntwo\nthree\n');
   const snapshot=await w.read(p,'file.txt');
+  assert.deepEqual((await diff(baseline.text,snapshot.text)).map(c=>[c.kind,c.line,c.oldText,c.newText]),
+    [['modify',3,'three\n','WORKING\n']]);
   await w.save(p,'file.txt',snapshot.hash,'draft\n',false);
   assert.deepEqual(await git(root,['show',':file.txt']),indexBefore);
   await writeFile(join(root,'file.txt'),'external\n');
@@ -132,15 +135,17 @@ test('GB18030 snapshots decode exact bytes read-only and never reclassify a .pyc
   assert.deepEqual(await w.codeSnapshot(p,path,regular.hash,undefined,'gb18030'),snapshot);
   assert.equal(await readFile(join(root,path),'utf8'),'new content\n');
 }));
-test('project boundary, deduplication, deleted file and staged rename status',()=>fixture(async(root,w)=>{
+test('a staged rename leaves no live changes and the renamed file uses its new index path',()=>fixture(async(root,w)=>{
   const project=await w.add(root),p=w.get(project.id);
   assert.equal((await w.add(root)).id,project.id);
   await assert.rejects(w.read(p,'../outside.txt'),/outside/);
   await assert.rejects(w.read(p,'.git/config'),/denied/);
   await rename(join(root,'file.txt'),join(root,'renamed.txt'));
   await git(root,['add','-A']);
-  assert.match((await w.status(p)).files[0].reason!,/Rename/);
+  assert.deepEqual((await w.status(p)).files,[]);
   assert.equal((await w.read(p,'file.txt')).exists,false);
+  assert.equal((await w.indexBaseline(p,'file.txt')).exists,false);
+  assert.equal((await w.indexBaseline(p,'renamed.txt')).text,'one\ntwo\nthree\n');
 }));
 test('deleted tracked file is reviewable and can be recreated from a missing snapshot',()=>fixture(async(root,w)=>{
   const p=w.get((await w.add(root)).id);
@@ -196,12 +201,79 @@ test('empty repository and non Git folder',async()=>{
   const root=await mkdtemp(join(tmpdir(),'revu-empty-'));const w=new Workspace();
   try{
     const first=await w.add(root);assert.equal(first.git,false);
+    assert.equal((await w.indexBaseline(w.get(first.id),'new.txt')).exists,false);
     const other=join(root,'repo');
     await import('node:fs/promises').then(fs=>fs.mkdir(other));
     await git(other,['init','-q']);await writeFile(join(other,'new.txt'),'new');
     const p=w.get((await w.add(other)).id);
     assert.equal(p.base,null);assert.equal((await w.status(p)).files[0].status,'A');
-    const baseline=await w.baseline(p,'new.txt');
+    const baseline=await w.indexBaseline(p,'new.txt');
     assert.equal(baseline.text,'');assert.equal(baseline.exists,false);
+    await git(other,['add','new.txt']);
+    assert.equal((await w.indexBaseline(p,'new.txt')).text,'new');
+    assert.deepEqual((await w.status(p)).files,[]);
   }finally{w.dispose();await rm(root,{recursive:true,force:true});}
 });
+
+test('a new staged file in a project subdirectory shows just subsequent unsaved edits',()=>fixture(async(root,w)=>{
+  const folder=join(root,'project');
+  const path='file [1].txt';
+  await mkdir(folder);
+  await writeFile(join(folder,path),'A\n');
+  const p=w.get((await w.add(folder)).id);
+  assert.equal((await w.indexBaseline(p,path)).exists,false);
+  await git(folder,['add','--',path]);
+  const staged=await w.indexBaseline(p,path);
+  assert.deepEqual(staged,await w.read(p,path));
+  const editor='A\nB\nC\n';
+  await writeFile(join(folder,path),'A\nB\n');
+  assert.deepEqual((await diff(staged.text,editor)).map(c=>[c.kind,c.newText]),[['add','B\nC\n']]);
+  await git(folder,['add','--',path]);
+  const next=await w.indexBaseline(p,path);
+  assert.notEqual(next.hash,staged.hash);
+  assert.deepEqual((await diff(next.text,editor)).map(c=>[c.kind,c.newText]),[['add','C\n']]);
+  await git(folder,['restore','--staged','--',path]);
+  assert.equal((await w.indexBaseline(p,path)).exists,false);
+  assert.equal((await w.status(p)).files[0].status,'A');
+  await writeFile(join(folder,path),'');
+  await git(folder,['add','--',path]);
+  const empty=await w.indexBaseline(p,path);
+  assert.equal(empty.exists,true);
+  assert.equal(empty.text,'');
+  assert.notEqual(empty.hash,'missing');
+  await unlink(join(folder,path));
+  assert.equal((await w.status(p)).files[0].status,'D');
+}));
+
+test('an unmerged index is a conflict and becomes a valid baseline on resolution',()=>fixture(async(root,w)=>{
+  const branch=(await git(root,['branch','--show-current'])).toString().trim();
+  await git(root,['checkout','-qb','other']);
+  await writeFile(join(root,'file.txt'),'other\n');
+  await git(root,['commit','-qam','other']);
+  await git(root,['checkout','-q',branch]);
+  await writeFile(join(root,'file.txt'),'ours\n');
+  await git(root,['commit','-qam','ours']);
+  await git(root,['merge','other'],[1]);
+  const p=w.get((await w.add(root)).id);
+  const conflict=await w.indexBaseline(p,'file.txt');
+  assert.equal(conflict.exists,true);
+  assert.match(conflict.reason!,/conflict/i);
+  assert.notEqual(conflict.hash,'missing');
+  assert.equal((await w.status(p)).files[0].status,'U');
+  await writeFile(join(root,'file.txt'),'resolved\n');
+  await git(root,['add','file.txt']);
+  assert.equal((await w.indexBaseline(p,'file.txt')).text,'resolved\n');
+  assert.deepEqual((await w.status(p)).files,[]);
+}));
+
+test('normalized LF blobs compare in working-copy CRLF coordinates',()=>fixture(async(root,w)=>{
+  const p=w.get((await w.add(root)).id);
+  await writeFile(join(root,'.gitattributes'),'*.txt text eol=crlf\n');
+  await writeFile(join(root,'file.txt'),'one\r\ntwo\r\n');
+  await git(root,['add','--','file.txt']);
+  assert.equal((await git(root,['show',':file.txt'])).toString(),'one\ntwo\n');
+  const baseline=await w.indexBaseline(p,'file.txt');
+  assert.deepEqual(baseline,await w.read(p,'file.txt'));
+  assert.deepEqual((await diff(baseline.text,'one\r\nTWO\r\n')).map(c=>[c.start,c.oldText,c.newText]),
+    [[5,'two\r\n','TWO\r\n']]);
+}));

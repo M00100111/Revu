@@ -6,6 +6,10 @@ import { invalidateFileReview, mapRange, reconcile, replaceExact } from '../shar
 import { planBulkReview } from '../shared/bulkReview';
 import { externalSyncKind, rebaseExternalReview, resetForExternalSnapshot } from './externalSync';
 
+function readBaseline(project: Project, path: string) {
+  return api<Snapshot>(project.git ? 'indexBaseline' : 'baseline', { projectId: project.id, path });
+}
+
 export function useWorkspace(onError: (message: string) => void,onNotice:(message:string)=>void,onEdit:(id:string)=>void) {
   const [projects, setProjects] = useState<Project[]>([]);
   const projectRef = useRef(projects);
@@ -26,11 +30,11 @@ export function useWorkspace(onError: (message: string) => void,onNotice:(messag
   async function compute(file: OpenFile) {
     if (!file.project.git || file.reason) { file.computing = false; emit(); return; }
     const version = file.version, text = file.model.getValue(), previous = file.reviewText;
-    const base = file.project.base;
+    const indexHash = file.baselineHash;
     try {
       const result = await api<DiffResult>('diff', { projectId:file.project.id, path:file.path,
-        base, text, previous, version });
-      if (file.version !== version || file.project.base !== base || result.version !== version) return;
+        indexHash, text, previous, version });
+      if (docs.current.get(file.id) !== file || file.version !== version || result.version !== version) return;
       let chunks=result.chunks;
       if(!file.baselineExists&&file.draftExists)chunks=[{
         id:'file-add',kind:'add' as const,oldStart:0,oldEnd:0,start:0,end:text.length,
@@ -40,24 +44,32 @@ export function useWorkspace(onError: (message: string) => void,onNotice:(messag
         id:'file-delete',kind:'delete' as const,oldStart:0,oldEnd:file.baseline.length,start:0,end:0,
         oldText:file.baseline,newText:'',line:1,fileChange:'delete',
       }];
-      const state = reconcile(file.records, chunks, result.changes, text);
+      const state = reconcile(file.records, chunks, result.changes, text, file.reviewBaseChanged);
       file.records = state.records;
       file.chunks = state.chunks.map((chunk, index) => ({...chunk,id:version + ':' + index}));
       file.reviewText = text;
+      file.reviewBaseChanged = false;
       file.computing = false;
       file.diffError = '';
       emit();
     } catch(error) {
-      if (file.version !== version) return;
+      if (docs.current.get(file.id) !== file || file.version !== version) return;
       file.diffError = errorMessage(error); file.computing = false; emit();
+      if (error instanceof ApiError && error.status === 409) {
+        void refreshRef.current(file.project);
+        return;
+      }
       onError('Diff failed: '+file.diffError);
     }
   }
 
   function schedule(file: OpenFile) {
+    // Index refreshes and review actions can supersede a diff without an edit.
+    file.version++;
     clearTimeout(timers.current.get(file.id));
     file.computing = file.project.git && !file.reason;
     emit();
+    if (!file.computing) return;
     timers.current.set(file.id, setTimeout(() => { void compute(file); }, 180));
   }
 
@@ -78,7 +90,7 @@ export function useWorkspace(onError: (message: string) => void,onNotice:(messag
     const task = (async () => {
       const [snapshot, base] = await Promise.all([
         api<Snapshot>('read', {projectId:project.id,path}),
-        api<Snapshot>('baseline', {projectId:project.id,path}),
+        readBaseline(project, path),
       ]);
       if (snapshot.reason) throw new Error(snapshot.reason);
       if(!projectRef.current.some(item=>item.id===project.id))throw new Error('Folder has been closed.');
@@ -100,7 +112,6 @@ export function useWorkspace(onError: (message: string) => void,onNotice:(messag
           file.draftExists=true;
           file.records=invalidateFileReview(file.records);
         }
-        file.version++;
         file.dirty = file.draftExists !== file.synced.exists || model.getValue() !== file.synced.text;
         schedule(file);
       });
@@ -112,37 +123,63 @@ export function useWorkspace(onError: (message: string) => void,onNotice:(messag
     try { return await task; } finally { loading.current.delete(id); }
   }
 
-  async function sync(file: OpenFile) {
+  async function sync(file: OpenFile, listedReason?: string) {
     if (file.syncing || file.saving) return;
     file.syncing = true; file.syncError = ''; emit();
     try {
-      const external = await api<Snapshot>('read',{projectId:file.project.id,path:file.path});
+      const [external, base] = await Promise.all([
+        api<Snapshot>('read',{projectId:file.project.id,path:file.path}),
+        file.project.git ? readBaseline(file.project, file.path) : undefined,
+      ]);
+      if (docs.current.get(file.id) !== file) return;
+      const reason = base?.reason ?? external.reason ?? listedReason;
+      const indexChanged = base !== undefined && file.baselineHash !== base.hash;
+      const reasonChanged = file.reason !== reason;
+      if (indexChanged || reasonChanged) {
+        if (reasonChanged || (base && file.baselineExists !== base.exists)) file.records = [];
+        if (base) {
+          file.baseline = base.text;
+          file.baselineExists = base.exists;
+          file.baselineHash = base.hash;
+        }
+        file.reviewBaseChanged = true;
+        file.reason = reason;
+        file.chunks = [];
+        file.version++;
+      }
       const kind = externalSyncKind(file.synced.hash, external);
-      if (kind === 'unchanged') return;
-      if (kind === 'remove') {
+      if (kind === 'unchanged') {
+        if (indexChanged || reasonChanged || file.diffError) schedule(file);
+        return;
+      }
+      if (kind === 'remove' && !file.baselineExists) {
         if(file.dirty)onNotice(`${file.project.name}/${file.path} was deleted externally while it had unsaved changes.`);
         discardExternalFile(file);
         return;
       }
-      clearTimeout(timers.current.get(file.id));
-      timers.current.delete(file.id);
+      if (!external.exists && base) external.bom = base.bom;
       let review={text:external.text,records:[] as ReviewRecord[]};
-      if(file.project.git&&!file.reason&&!external.reason&&file.records.length){
+      if(external.exists&&file.project.git&&!reason&&file.records.length){
         const result=await api<DiffResult>('diff',{projectId:file.project.id,path:file.path,
-          base:file.project.base,text:external.text,previous:external.text,version:file.version});
+          indexHash:file.baselineHash,text:external.text,previous:external.text,version:file.version});
+        if (docs.current.get(file.id) !== file) return;
         review=rebaseExternalReview(file.records,result.chunks,external.text);
       }
       if(file.dirty&&file.model.getValue()!==review.text){
         onNotice(`${file.project.name}/${file.path}: external changes replaced unsaved edits.`);
       }
       resetForExternalSnapshot(file, external, review);
-      if (external.reason) file.reason = external.reason;
       internalEdits.current.add(file.id);
       try{file.model.setValue(review.text);}finally{internalEdits.current.delete(file.id);}
       file.dirty = review.text !== external.text;
       schedule(file);
     } catch(error) {
       file.syncError = errorMessage(error);
+      if (error instanceof ApiError && error.status === 409) {
+        file.diffError = file.syncError;
+        void refreshRef.current(file.project);
+        return;
+      }
       onError('Sync failed: ' + file.syncError);
     } finally { file.syncing = false; emit(); }
   }
@@ -289,48 +326,21 @@ export function useWorkspace(onError: (message: string) => void,onNotice:(messag
         refreshAgain.current.delete(project.id);
         window.dispatchEvent(new CustomEvent('revu-project-changed',{detail:project.id}));
         let status = await api<ProjectStatus>('status',{projectId:project.id});
-        const affected=[...docs.current.values()].filter(file=>file.project.id===project.id);
         if(status.changedHead){
-          if(affected.some(file=>file.saving||file.syncing)){
-            setStatuses(current=>({...current,[project.id]:status}));
-            continue;
-          }
-          affected.forEach(file=>{
-            file.version++;file.computing=true;
-            clearTimeout(timers.current.get(file.id));timers.current.delete(file.id);
-          });
-          emit();
-          try{
-            const updated=await api<Project>('refreshBase',{projectId:project.id});
-            Object.assign(project,updated);
-            for(const file of affected){
-              const base=await api<Snapshot>('baseline',{
-                projectId:project.id,path:file.path,
-              });
-              file.baseline=base.text;file.baselineHash=base.hash;file.baselineExists=base.exists;file.reason=base.reason;
-              file.records=[];file.chunks=[];file.reviewText=file.model.getValue();schedule(file);
-            }
-            setProjects([...projectRef.current]);
-            status=await api<ProjectStatus>('status',{projectId:project.id});
-          }catch(error){
-            const message=errorMessage(error);
-            affected.forEach(file=>{file.computing=false;file.diffError=message;});
-            emit();
-            throw error;
-          }
+          const updated=await api<Project>('refreshBase',{projectId:project.id});
+          Object.assign(project,updated);
+          setProjects([...projectRef.current]);
+          status=await api<ProjectStatus>('status',{projectId:project.id});
         }
         setStatuses(current => ({...current,[project.id]:status}));
         for(const file of docs.current.values()) {
           if(file.project.id !== project.id || file.saving) continue;
-          file.syncError = '';
           const listed = status.files.find(item => item.path === file.path);
-          file.reason = listed?.reason;
-          await sync(file);
+          await sync(file, listed?.reason);
         }
         for(const item of status.files) {
           if(item.reason) continue;
-          const file = await load(project,item.path);
-          file.reason = item.reason;
+          await load(project,item.path);
         }
         emit();
       } while(refreshAgain.current.has(project.id));

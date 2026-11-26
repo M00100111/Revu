@@ -105,6 +105,41 @@ test('ambiguous zero length boundary is not moved or replaced',async()=>{
   assert.equal(mapRange(2,2,changes),null);
   assert.throws(()=>replaceExact('wrong',0,5,'right','new'));
 });
+test('staging an accepted change clears its Undo and preserves a separately accepted change',async()=>{
+  const original='one\ntwo\nthree\nfour\n';
+  const draft='long first line\ntwo\nthree\nFOUR\n';
+  const records:ReviewRecord[]=(await diff(original,draft)).map((chunk,index)=>({
+    ...chunk,id:'decision-'+index,decision:'accepted',
+  }));
+  const index=draft.replace('FOUR','four');
+  const freshChunks=await diff(index,draft);
+  const rebased=reconcile(records,freshChunks,[],draft,true);
+  assert.deepEqual(rebased.records.map(item=>item.id),['decision-1']);
+  assert.equal(rebased.records[0].oldStart,index.indexOf('four'));
+  assert.equal(rebased.chunks.length,0);
+  assert.equal(reconcile(rebased.records,freshChunks,[],draft).records.length,1);
+  assert.equal(reconcile(rebased.records,[],[],draft,true).records.length,0);
+});
+test('a rejected change keeps Undo across disjoint staging but loses Undo if its baseline changed',async()=>{
+  const original='one\ntwo\nthree\nfour\n';
+  const draft='long first line\ntwo\nthree\nFOUR\n';
+  const [first,last]=await diff(original,draft);
+  const rejected=planBulkReview({text:draft,chunks:[last],records:[]},'reject',()=>'reject');
+  const index=replaceExact(original,first.oldStart,first.oldEnd,first.oldText,first.newText);
+  const rebased=reconcile(rejected.records,await diff(index,rejected.text),[],rejected.text,true);
+  assert.equal(rebased.records[0].oldStart,index.indexOf('four'));
+  assert.equal(planBulkReview({...rebased,text:rejected.text},'undo',()=>'undo').text,draft);
+  const updated=reconcile(rebased.records,await diff(draft,rejected.text),[],rejected.text,true);
+  assert.equal(updated.records.length,0);
+  assert.equal(updated.chunks[0].newText,'four\n');
+});
+test('staging whole-file additions and deletions clears their accepted records, even for empty files',()=>{
+  for(const fileChange of ['add','delete'] as const){
+    const record:ReviewRecord={id:'whole',kind:fileChange,fileChange,oldStart:0,oldEnd:0,start:0,end:0,
+      oldText:'',newText:'',line:1,decision:'accepted'};
+    assert.equal(reconcile([record],[],[],'',true).records.length,0);
+  }
+});
 test('classifies chunks and plans project review actions without partial text edits',async()=>{
   assert.equal(chunkKind('','new'),'add');assert.equal(chunkKind('old',''),'delete');
   assert.equal(chunkKind('old','new'),'modify');

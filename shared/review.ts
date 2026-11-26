@@ -33,7 +33,7 @@ export function replaceExact(text: string, start: number, end: number, expected:
 }
 
 // Only map through disjoint changes. Never search for matching text elsewhere.
-export function mapRange(start: number, end: number, changes: Chunk[]) {
+export function mapRange(start: number, end: number, changes: Pick<Chunk,'oldStart'|'oldEnd'|'start'|'end'>[]) {
   let delta = 0;
   for (const change of changes) {
     const a = change.oldStart, b = change.oldEnd;
@@ -49,19 +49,34 @@ export function invalidateFileReview(records:ReviewRecord[]) {
   return records.filter(record=>!record.fileChange);
 }
 
-export function reconcile(records: ReviewRecord[], chunks: Chunk[], changes: Chunk[], text: string) {
+export function reconcile(records: ReviewRecord[], chunks: Chunk[], changes: Chunk[], text: string, baselineChanged = false) {
+  const draftToBaseline = baselineChanged ? chunks.map(chunk => ({
+    oldStart: chunk.start, oldEnd: chunk.end, start: chunk.oldStart, end: chunk.oldEnd,
+  })) : [];
   const next = records.flatMap(record => {
     if(record.fileChange){
-      return [{...record,start:0,end:text.length,line:1}];
+      return baselineChanged ? [] : [{...record,start:0,end:text.length,line:1}];
     }
     const range = mapRange(record.start, record.end, changes);
     const expected = record.decision === 'accepted' ? record.newText : record.oldText;
     if (!range || text.slice(range.start, range.end) !== expected) return [];
-    const matches = chunks.filter(chunk => chunk.oldStart === record.oldStart &&
-      chunk.oldEnd === record.oldEnd && chunk.oldText === record.oldText &&
-      chunk.newText === record.newText && chunk.start === range.start && chunk.end === range.end);
-    if (record.decision === 'accepted' && matches.length !== 1) return [];
-    return [{ ...record, ...range, line: text.slice(0, range.start).split('\n').length }];
+    const updated = { ...record, ...range, line: text.slice(0, range.start).split('\n').length };
+    if (record.decision === 'accepted') {
+      const matches = chunks.filter(chunk => chunk.oldText === record.oldText && chunk.newText === record.newText &&
+        chunk.start === range.start && chunk.end === range.end &&
+        (baselineChanged || (chunk.oldStart === record.oldStart && chunk.oldEnd === record.oldEnd)));
+      if (matches.length !== 1) return [];
+      updated.oldStart = matches[0].oldStart;
+      updated.oldEnd = matches[0].oldEnd;
+    } else if (baselineChanged) {
+      // A rejected hunk has already been restored. Its draft range must still
+      // belong to an unchanged span in the new baseline for Undo to remain valid.
+      const original = mapRange(range.start, range.end, draftToBaseline);
+      if (!original) return [];
+      updated.oldStart = original.start;
+      updated.oldEnd = original.end;
+    }
+    return [updated];
   });
   const pending = chunks.filter(chunk => !next.some(record => record.decision === 'accepted' &&
     (record.fileChange ? record.fileChange===chunk.fileChange&&record.oldText===chunk.oldText&&record.newText===chunk.newText

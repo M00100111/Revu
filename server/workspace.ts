@@ -28,6 +28,7 @@ export function decode(bytes:Buffer,{referenceEncoding,knownBinary=false}:{refer
 export class Workspace {
   projects = new Map<string, Registered>();
   private locks = new Map<string, Promise<unknown>>();
+  private indexBlobs = new Map<string, Snapshot>();
   constructor(private notify: (projectId: string) => void = () => {}) {}
   private inside(root: string, path: string) {
     const rel = relative(root, path);
@@ -179,6 +180,51 @@ export class Workspace {
     if (!match || !['100644','100755'].includes(match[1])) return { text: '', bom: false, exists:true, hash:'missing', reason: 'Unsupported file type' };
     return decode(await git(p.repo, ['cat-file', 'blob', match[2]]),{referenceEncoding,knownBinary:isKnownBinaryCodePath(path)});
   }
+  async indexBaseline(p: Registered, path: string): Promise<Snapshot> {
+    await this.path(p, path, true);
+    const missing = { text: '', bom: false, exists: false, hash: 'missing' };
+    if (!p.repo) return missing;
+    const repoPath = relative(p.repo, resolve(p.root, path)).split(sep).join('/');
+    const listing = await git(p.repo, ['ls-files', '--stage', '--eol', '-z', '--', repoPath]);
+    const entries = listing.toString().split('\0')
+      .map(line => /^(\d+) ([a-f0-9]+) ([0-3])\t([^\t]*)\t([\s\S]*)$/.exec(line))
+      .filter((entry): entry is RegExpExecArray => entry !== null && entry[5] === repoPath);
+    if (!entries.length) return missing;
+    const current = entries.find(entry => entry[3] === '0');
+    if (!current) return { ...missing, exists: true, hash: 'conflict:' + hash(listing), reason: 'Unresolved Git conflict. Status only.' };
+    const [, mode, oid, , eol] = current;
+    if (mode !== '100644' && mode !== '100755') {
+      return { ...missing, exists: true, hash: mode + ':' + oid, reason: 'Unsupported file type' };
+    }
+
+    // An LF-normalized blob represents CRLF in an editor with a CRLF working copy.
+    // Preserve real line-ending changes when normalization is disabled.
+    let crlf = false;
+    const endings = /^i\/lf\s+w\/crlf\s+attr\/(.*)$/.exec(eol);
+    if (endings) {
+      const attribute = endings[1].trim();
+      if (attribute) crlf = attribute !== '-text';
+      else {
+        const autocrlf = (await git(p.repo, ['config', '--get', 'core.autocrlf'], [0, 1])).toString().trim();
+        crlf = /^(true|yes|on|1|input)$/i.test(autocrlf);
+      }
+    }
+    const knownBinary = isKnownBinaryCodePath(path);
+    const key = [oid, crlf, knownBinary].join(':');
+    const cached = this.indexBlobs.get(key);
+    if (cached) return cached;
+    const bytes = await git(p.repo, ['cat-file', 'blob', oid]);
+    const snapshot = decode(bytes, { knownBinary });
+    if (crlf && !snapshot.reason) {
+      snapshot.text = snapshot.text.replace(/\n/g, '\r\n');
+      snapshot.hash = hash(Buffer.from((snapshot.bom ? '\uFEFF' : '') + snapshot.text));
+    }
+    if (bytes.length <= 1024 * 1024) {
+      if (this.indexBlobs.size >= 32) this.indexBlobs.delete(this.indexBlobs.keys().next().value!);
+      this.indexBlobs.set(key, snapshot);
+    }
+    return snapshot;
+  }
   async codeSnapshot(p:Registered,path:string,expectedHash:string,revision?:string,encoding:CodeEncoding='utf-8'):Promise<Snapshot>{
     let snapshot:Snapshot;
     if(revision)snapshot=await this.baseline(p,path,revision+'^{commit}',encoding);
@@ -195,7 +241,7 @@ export class Workspace {
       ? `${base.hash}:${disk.hash}` : undefined;
   }
   async mixedPreview(p:Registered,path:string,key:string){
-    const [base,disk]=await Promise.all([this.baseline(p,path),this.read(p,path)]);
+    const [base,disk]=await Promise.all([this.indexBaseline(p,path),this.read(p,path)]);
     if(!key||this.mixedPreviewKey(base,disk)!==key)throw new HttpError(409,'File changed. Refresh the review.');
     return diff(base.text.replace(/\r\n/g,'\n'),disk.text.replace(/\r\n/g,'\n'));
   }
@@ -208,29 +254,23 @@ export class Workspace {
       const abs = resolve(p.repo!, repoPath);
       if (!this.inside(p.root, abs)) return;
       const path = relative(p.root, abs).split(sep).join('/');
-      if (path) files.set(path, { path, status, reason });
+      if (path && (status === 'U' || !files.has(path))) files.set(path, { path, status, reason });
     };
-    if (p.base) {
-      const parts = (await git(p.repo, ['diff', '--name-status', '-z', '--find-renames', p.base, '--'])).toString().split('\0');
-      for (let i = 0; i < parts.length && parts[i];) {
-        const status = parts[i++], oldPath = parts[i++];
-        if (status.startsWith('R') || status.startsWith('C')) {
-          const newPath = parts[i++]; add(newPath, status, 'Rename or copy. Status only.');
-        } else add(oldPath, status);
-      }
-    } else {
-      for (const path of (await git(p.repo, ['ls-files', '-z'])).toString().split('\0').filter(Boolean)) add(path, 'A');
+    const parts = (await git(p.repo, ['diff', '--name-status', '-z', '--find-renames', '--'])).toString().split('\0');
+    for (let i = 0; i < parts.length && parts[i];) {
+      const status = parts[i++], oldPath = parts[i++];
+      if (status.startsWith('R') || status.startsWith('C')) {
+        const newPath = parts[i++]; add(newPath, status, 'Rename or copy. Status only.');
+      } else if (status === 'U') add(oldPath, status, 'Unresolved Git conflict. Status only.');
+      else add(oldPath, status);
     }
     for (const path of (await git(p.repo, ['ls-files', '--others', '--exclude-standard', '-z'])).toString().split('\0').filter(Boolean)) {
-      if (!files.has(relative(p.root, resolve(p.repo, path)).split(sep).join('/'))) add(path, 'A');
-    }
-    for (const path of (await git(p.repo, ['diff', '--name-only', '--diff-filter=U', '-z'])).toString().split('\0').filter(Boolean)) {
-      add(path, 'U', 'Unresolved Git conflict. Status only.');
+      add(path, 'A');
     }
     for (const file of files.values()) {
       if (file.reason) continue;
       const snapshot = await this.read(p, file.path);
-      const base = await this.baseline(p, file.path);
+      const base = await this.indexBaseline(p, file.path);
       const previewKey=this.mixedPreviewKey(base,snapshot);
       if(previewKey){
         file.previewKey=previewKey;
@@ -298,5 +338,6 @@ export class Workspace {
   }
   dispose() {
     for (const p of this.projects.values()) { p.watcher?.close(); p.gitWatcher?.close(); }
+    this.indexBlobs.clear();
   }
 }

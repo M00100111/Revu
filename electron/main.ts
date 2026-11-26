@@ -112,6 +112,7 @@ async function invoke(body:Record<string,any>){
     case 'chatDirectory':return workspace.chatDirectory(project,body.prefix??'',body.searchProject===true);
     case 'read':return workspace.read(project,body.path);
     case 'baseline':return {...await workspace.baseline(project,body.path),base:project.base};
+    case 'indexBaseline':return workspace.indexBaseline(project,body.path);
     case 'codeSnapshot':
       if(typeof body.hash!=='string'||!/^[a-f0-9]{64}$/.test(body.hash))throw new HttpError(400,'Invalid content hash');
       if(body.revision!==undefined&&(typeof body.revision!=='string'||!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(body.revision)))throw new HttpError(400,'Invalid commit ID');
@@ -124,8 +125,11 @@ async function invoke(body:Record<string,any>){
     case 'save':return workspace.save(project,body.path,body.expected,body.text,body.bom,body.exists);
     case 'mixedPreview':return workspace.mixedPreview(project,body.path,body.key);
     case 'diff':{
-      if(body.base!==project.base)throw new HttpError(409,'Review base changed');
-      const base=await workspace.baseline(project,body.path);
+      const useIndex=body.indexHash!==undefined;
+      if(!useIndex&&body.base!==project.base)throw new HttpError(409,'Review base changed');
+      const base=useIndex?await workspace.indexBaseline(project,body.path):await workspace.baseline(project,body.path);
+      if(useIndex&&base.hash!==body.indexHash)throw new HttpError(409,'Review index changed');
+      if(base.reason)throw new HttpError(409,base.reason);
       const [chunks,changes]=await Promise.all([diff(base.text,body.text),diff(body.previous,body.text)]);
       return {version:body.version,chunks,changes};
     }

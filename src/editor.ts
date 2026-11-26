@@ -61,6 +61,7 @@ export interface OpenFile {
   baseline: string;
   baselineHash?: string;
   baselineExists: boolean;
+  reviewBaseChanged?: boolean;
   dirty: boolean;
   version: number;
   reviewText: string;
