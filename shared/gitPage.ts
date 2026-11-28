@@ -1,3 +1,6 @@
+import type { GitCommit, GitStagedPreview, GitStatus, GitStatusAction } from './gitStatus';
+import type { Project } from './types';
+
 export type GitCommandSource = 'manual' | 'auto';
 export type GitCommandStatus = 'Running' | 'Succeeded' | 'Conflict' | 'Failed';
 
@@ -10,6 +13,7 @@ export interface GitCommandRecord {
   startedAt: number;
   finishedAt: number | null;
   output: string;
+  steps?: { command: string; status: GitCommandStatus | 'Not run'; output: string }[];
 }
 
 export interface GitRepositoryConfig {
@@ -19,6 +23,13 @@ export interface GitRepositoryConfig {
 }
 
 export interface GitPageApi {
+  watchGitWorktree(projectId: string | null): Promise<void>;
+  onGitWorktreeChanged(listener: (projectId: string) => void): () => void;
+  status(projectId: string): Promise<GitStatus>;
+  statusAction(projectId: string, action: GitStatusAction): Promise<{head: string | null}>;
+  commits(projectId: string, skip?: number): Promise<GitCommit[]>;
+  stagedPreview(projectId: string, path: string): Promise<GitStagedPreview>;
+  navigationProject(projectId: string): Promise<Project>;
   inspect(projectId: string): Promise<{ root: string | null }>;
   initialize(projectId: string): Promise<{ root: string | null }>;
   getConfig(projectId: string): Promise<GitRepositoryConfig>;
@@ -35,6 +46,9 @@ export function concealGitCredentials(text: string) {
 }
 
 export function formatGitCommand(args: string[]) {
+  if (args[0] === 'commit' && args[1] === '-m' && args.length === 3) {
+    return 'git commit -m "' + concealGitCredentials(args[2]).replace(/["\\]/g, '\\$&') + '"';
+  }
   const quote = (arg: string) => /^[\w./:@=+-]+$/.test(arg) ? arg : JSON.stringify(arg);
   return 'git ' + args.map(arg => quote(concealGitCredentials(arg))).join(' ');
 }

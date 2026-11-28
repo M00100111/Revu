@@ -2,7 +2,7 @@
 const {app, BrowserWindow} = require('electron');
 const assert = require('node:assert/strict');
 const {execFileSync} = require('node:child_process');
-const {mkdtempSync, mkdirSync, writeFileSync} = require('node:fs');
+const {existsSync, mkdtempSync, mkdirSync, readFileSync, unlinkSync, writeFileSync} = require('node:fs');
 const {tmpdir} = require('node:os');
 const {join, resolve} = require('node:path');
 const {setTimeout: delay} = require('node:timers/promises');
@@ -168,8 +168,113 @@ async function checkGitPage(win) {
   await until(async () => (await contents(win, sidebar + ' .project-dropdown-trigger')) === 'plain', 'manual project retained with follow disabled');
 }
 
+async function checkStatus(win) {
+  const staged = 'section[aria-label="Staging Area"]';
+  const working = 'section[aria-label="Working Directory"]';
+  const file = 'sample.txt';
+  const fileButton = ' button.git-status-file[aria-label="' + file + '"]';
+  const view = name => click(win, '[aria-label="Git view"] button', name);
+  const execute = () => click(win, dialog + ' button', 'Execute');
+  const closeDialog = async () => {
+    if (await has(win, dialog)) await close(win);
+  };
+
+  await view('History');
+  await until(async () => (await contents(win, '.git-commit-history')).includes('No commits yet'), 'unborn History');
+  await view('Status');
+  writeFileSync(join(plain, file), 'index version\n');
+  writeFileSync(join(plain, 'extra.txt'), 'untracked file\n');
+  await click(win, working + ' button[aria-label="Clear"]');
+  assert.equal(await contents(win, '.git-action-preview'), 'git clean -fd');
+  assert.ok(await has(win, 'dialog label[title="Requires an initial commit."] input:disabled'));
+  await close(win);
+  await click(win, working + ' button[aria-label="Stage ' + file + '"]');
+  await until(() => has(win, staged + fileButton), 'file staged from working directory');
+  writeFileSync(join(plain, file), 'working version\n');
+  await until(() => has(win, working + fileButton), 'staged file with a further working change');
+  assert.ok(await has(win, staged + fileButton));
+  await click(win, staged + fileButton);
+  await until(async () => (await contents(win, '.git-staged-bubble')).includes('index version'), 'staged diff shows index contents');
+  assert.equal((await contents(win, '.git-staged-bubble')).includes('working version'), false);
+  await click(win, '.git-staged-bubble button', 'Open Preview');
+  await until(async () => (await contents(win, '.tab.active')).includes(file + ' · Staged'), 'staged virtual tab selected');
+  await until(async () => (await contents(win, '.main .view-lines')).includes('index'), 'staged virtual editor');
+  await click(win, working + fileButton);
+  await until(async () => (await contents(win, '.tab.active .tab-select')).trim() === file, 'working file in Editor');
+  await until(async () => (await contents(win, '.main .view-lines')).includes('working'), 'Editor displays disk content');
+  const message = 'Stage-two commit\n\nOnly the index belongs in this commit.';
+  await evaluate(win, message => {
+    const field = document.querySelector('textarea[aria-label="Commit message"]');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, message);
+    field.dispatchEvent(new Event('input', {bubbles: true}));
+  }, message);
+  await evaluate(win, css => document.querySelector(css).dispatchEvent(new MouseEvent('dblclick', {bubbles: true, detail: 2})),
+    working + fileButton);
+  await until(() => has(win, '.review-file-row.active button[title="sample.txt"]'), 'double click selects working file in Review');
+  await click(win, '.activity-button[aria-label="Git"]');
+  await until(() => has(win, staged + fileButton), 'staged file remains visible after returning from Review');
+  assert.equal(await evaluate(win, () => document.querySelector('textarea[aria-label="Commit message"]').value), message,
+    'the full multiline commit draft survives a visit to Review');
+  await click(win, 'button[aria-label="Commit"]');
+  await until(() => has(win, '.git-commit-row[aria-pressed=true]'), 'commit opens History with selection');
+  const sha = git(plain, 'rev-parse', 'HEAD');
+  assert.equal(await evaluate(win, () => document.querySelector('.git-commit-row[aria-pressed=true]').dataset.sha), sha);
+  assert.equal(git(plain, 'log', '-1', '--pretty=%B'), message);
+  assert.equal(git(plain, 'show', 'HEAD:' + file), 'index version');
+  assert.equal(readFileSync(join(plain, file), 'utf8').trim(), 'working version');
+  assert.ok(existsSync(join(plain, 'extra.txt')));
+
+  await view('Status');
+  await click(win, working + ' button[aria-label="Stage ' + file + '"]');
+  await until(() => has(win, staged + fileButton), 'modified file staged for clear');
+  const clearCommand = 'git reset --hard HEAD && git clean -fd';
+  await click(win, working + ' button[aria-label="Clear"]');
+  await until(async () => (await contents(win, dialog)).includes(clearCommand), 'combined clear preview');
+  await click(win, 'dialog label', 'Clear Unstaged Changes');
+  assert.equal(await contents(win, '.git-action-preview'), 'git clean -fd');
+  assert.equal(await evaluate(win, () => document.querySelectorAll('dialog input:checked').length), 1);
+  await click(win, 'dialog label', 'Clear Staged Changes');
+  assert.equal(await contents(win, '.git-action-preview'), clearCommand);
+
+  // Hold the fixture index lock so the first command fails. The next step must leave the untracked file intact.
+  const lock = join(plain, '.git', 'index.lock');
+  writeFileSync(lock, '', {flag: 'wx'});
+  try {
+    await execute();
+    await until(async () => (await contents(win, '.git-last-command')).includes('Failed'), 'failed clear recorded');
+    assert.ok(existsSync(join(plain, 'extra.txt')));
+  } finally {
+    unlinkSync(lock);
+  }
+  await closeDialog();
+  await click(win, '.git-last-command');
+  await until(() => has(win, '.git-command-popover .git-command-step [data-status="Not run"]'), 'remaining clear step skipped');
+  await click(win, '.git-last-command');
+  await click(win, working + ' button[aria-label="Clear"]');
+  await execute();
+  await until(async () => (await contents(win, '.git-last-command')).includes('Succeeded'), 'retried clear succeeds');
+  assert.equal(git(plain, 'status', '--porcelain'), '');
+  assert.equal(readFileSync(join(plain, file), 'utf8').trim(), 'index version');
+  assert.equal(existsSync(join(plain, 'extra.txt')), false);
+  await click(win, '[aria-label="Git Command History"]');
+  await click(win, '.git-command-summary');
+  await until(() => evaluate(win, () => document.querySelectorAll('dialog .git-command-step [data-status=Succeeded]').length === 2),
+    'both successful steps share one history entry');
+  assert.equal(await evaluate(win, () => document.querySelectorAll('.git-command-summary').length), 1);
+  await close(win);
+
+  // An opened subdirectory can show and navigate a changed file elsewhere in the same working tree.
+  await chooseProject(win, 'nested');
+  writeFileSync(join(repository, 'sibling.txt'), 'parent working tree\n');
+  const sibling = working + ' button.git-status-file[aria-label="sibling.txt"]';
+  await click(win, sibling);
+  await until(async () => (await contents(win, '.tab.active .tab-select')).includes('sibling.txt'), 'repo-root sibling in Editor');
+  await evaluate(win, css => document.querySelector(css).dispatchEvent(new MouseEvent('dblclick', {bubbles:true, detail:2})), sibling);
+  await until(() => has(win, '.review-file-row.active button[title="sibling.txt"]'), 'repo-root sibling in Review');
+}
+
 app.once('browser-window-created', (_event, win) => {
-  win.once('show', () => checkGitPage(win).then(() => {
+  win.once('show', () => checkGitPage(win).then(() => checkStatus(win)).then(() => {
     console.log('Git page integration checks passed.');
     app.exit(0);
   }).catch(async error => {
@@ -178,6 +283,8 @@ app.once('browser-window-created', (_event, win) => {
       preferences: localStorage.getItem('revu-git-preferences'),
       project: document.querySelector('aside[aria-label="Git"] .project-dropdown-trigger')?.textContent,
       dialog: document.querySelector('dialog')?.innerText,
+      gitDetail: document.querySelector('.git-detail')?.innerText,
+      activeTab: document.querySelector('.tab.active')?.textContent,
     })).catch(() => 'Renderer unavailable.'));
     app.exit(1);
   }));

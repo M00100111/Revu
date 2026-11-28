@@ -14,6 +14,17 @@ async function gitInvoke<T>(action:string,projectId:string,...args:unknown[]):Pr
 }
 
 const git:GitPageApi={
+  status:id=>gitInvoke('status',id),
+  statusAction:(id,action)=>gitInvoke('statusAction',id,action),
+  commits:(id,skip)=>gitInvoke('commits',id,skip),
+  stagedPreview:(id,path)=>gitInvoke('stagedPreview',id,path),
+  navigationProject:id=>gitInvoke('navigationProject',id),
+  watchGitWorktree:id=>gitInvoke('watchGitWorktree',id??''),
+  onGitWorktreeChanged:listener=>{
+    const receive=(_event:Electron.IpcRendererEvent,id:string)=>listener(id);
+    ipcRenderer.on('revu:git-worktree-changed',receive);
+    return ()=>ipcRenderer.removeListener('revu:git-worktree-changed',receive);
+  },
   inspect:id=>gitInvoke('inspect',id),
   initialize:id=>gitInvoke('initialize',id),
   getConfig:id=>gitInvoke('getConfig',id),

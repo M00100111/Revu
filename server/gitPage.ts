@@ -5,6 +5,8 @@ import type { GitCommandRecord, GitCommandSource, GitRepositoryConfig } from '..
 import { concealGitCredentials, formatGitCommand, gitConfigCommands } from '../shared/gitPage';
 import { git, GitExitError } from './git';
 import { GitCommandHistory } from './gitCommandHistory';
+import { statusCommands, type GitStatusAction } from '../shared/gitStatus';
+import { currentHead, ignoreFile, repositoryStatus } from './gitStatus';
 
 // Do not treat a permission error, a bare repository, or broken metadata as an empty folder.
 export async function gitWorktree(folder: string): Promise<string | null> {
@@ -112,22 +114,93 @@ export class GitPageService {
     finally { this.fetches.delete(root); }
   }
 
+  async statusAction(root: string, action: GitStatusAction) {
+    return this.serialize(root, async () => {
+      const status = await repositoryStatus(root);
+      if ('file' in action) {
+        const rows = action.type === 'unstage' ? status.staged : status.working;
+        const file = rows.find(row => row.path === action.file.path);
+        if (!file || file.kind !== action.file.kind || file.untracked !== action.file.untracked)
+          throw new Error('The file status changed. Review the updated list and retry.');
+        if (action.type === 'ignore') {
+          if (!file.untracked) throw new Error('Only untracked files can be ignored.');
+          await ignoreFile(root, file.path);
+          return {head: status.head};
+        }
+        if (action.type === 'discard' && file.untracked) throw new Error('Only tracked changes can be discarded.');
+      }
+      if (action.type === 'clear') {
+        if ([action.staged, action.unstaged, action.untracked].some(value => typeof value !== 'boolean'))
+          throw new Error('Invalid Clear options.');
+        if (action.staged && !status.head) throw new Error('Requires an initial commit.');
+        if (action.staged && !action.unstaged) throw new Error('Clearing staged changes also clears unstaged changes.');
+      }
+      if (action.type === 'commit') {
+        if (typeof action.message !== 'string' || !action.message.trim() || action.message.includes('\0'))
+          throw new Error('Enter a commit message.');
+        if (!status.staged.length) throw new Error('No staged changes to commit.');
+        if (status.conflicts.length || status.operationInProgress) throw new Error('Finish the current Git operation before creating a commit.');
+      }
+      const commands = statusCommands(action, status);
+      if (!commands.length) throw new Error('No changes selected.');
+      requireSuccess(await this.runCommands(root, commands, 'manual', undefined, action.type === 'clear'));
+      return {head: await currentHead(root)};
+    });
+  }
+
   private async run(root: string, args: string[], source: GitCommandSource, started?: (record: GitCommandRecord) => void) {
-    const record = await this.commands.start(root, formatGitCommand(args), source);
+    return this.runCommands(root, [args], source, started);
+  }
+
+  private async runCommands(root: string, commands: string[][], source: GitCommandSource,
+    started?: (record: GitCommandRecord) => void, showSteps = false) {
+    const names = commands.map(formatGitCommand);
+    const record = await this.commands.start(root, names.join(' && '), source);
+    if (showSteps) record.steps = names.map(command => ({command, output: '', status: 'Not run'}));
     started?.(record);
+    try {
+      await this.commands.checkpoint();
+      for (const [index, args] of commands.entries()) {
+        const step = record.steps?.[index];
+        if (step) {
+          step.status = 'Running';
+          this.commands.publish(record);
+          await this.commands.checkpoint();
+        }
+        const succeeded = await this.execute(root, args, output => {
+          if (step) step.output = output;
+          record.output = record.steps ? record.steps.map(item => item.output).filter(Boolean).join('\n') : output;
+          this.commands.publish(record);
+        });
+        if (step) step.status = succeeded ? 'Succeeded' : 'Failed';
+        if (!succeeded) { record.status = 'Failed'; break; }
+      }
+      if (record.status === 'Running') record.status = 'Succeeded';
+    } catch (error) {
+      record.status = 'Failed';
+      const message = error instanceof Error ? error.message : String(error);
+      record.output += (record.output ? '\n' : '') + message;
+      const interrupted = record.steps?.find(step => step.status === 'Running');
+      if (interrupted) { interrupted.status = 'Failed'; interrupted.output += message; }
+    }
+    record.finishedAt = Date.now();
+    this.commands.publish(record);
+    await this.commands.checkpoint();
+    return record;
+  }
+
+  private async execute(root: string, args: string[], onOutput: (text: string) => void) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let output = '';
     const publish = () => {
-      record.output = concealGitCredentials(output);
-      this.commands.publish(record);
+      onOutput(concealGitCredentials(output));
       timer = undefined;
     };
     try {
-      await this.commands.checkpoint();
       const exitCode = await new Promise<number | null>((resolve, reject) => {
         const child = spawn('git', args, {
           cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
-          env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+          env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_LITERAL_PATHSPECS: '1' },
         });
         for (const stream of [child.stdout, child.stderr]) {
           stream.setEncoding('utf8');
@@ -139,16 +212,14 @@ export class GitPageService {
         child.once('error', reject);
         child.once('close', resolve);
       });
-      record.status = exitCode === 0 ? 'Succeeded' : 'Failed';
       if (exitCode !== 0 && !output.trim()) output = 'Git exited with code ' + exitCode + '.';
+      return exitCode === 0;
     } catch (error) {
-      record.status = 'Failed';
       output += (output ? '\n' : '') + (error instanceof Error ? error.message : String(error));
+      return false;
+    } finally {
+      clearTimeout(timer);
+      publish();
     }
-    clearTimeout(timer);
-    record.finishedAt = Date.now();
-    publish();
-    await this.commands.checkpoint();
-    return record;
   }
 }

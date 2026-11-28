@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import {locateCitation,type CiteRequest,type CiteTarget} from '../shared/citations';
+import {locateCitation,projectRelativePath,type CiteRequest,type CiteTarget} from '../shared/citations';
 import { fileMenuTargets, updateFileTabs } from './editorTabs';
 import { defineRevuThemes, monaco, tokenizeSnapshot, type OpenFile, type Project } from './editor';
 import { api, errorMessage } from './files';
@@ -14,6 +14,7 @@ import ReviewDashboard from './ReviewDashboard';
 import GitPage from './GitPage';
 import {useGitPreferences} from './gitPreferences';
 import ReadonlyEditor from './ReadonlyEditor';
+import StagedFileEditor from './StagedFileEditor';
 import SettingsPage, { SettingsSidebar, type SettingsCategory } from './SettingsPage';
 import WindowControls from './WindowControls';
 import PanelWindowControls, {usePanelMaximized} from './PanelWindowControls';
@@ -29,8 +30,9 @@ import type {PinPlacement} from '../shared/pinLayout';
 import {codeLineCount} from '../shared/codeSource';
 
 interface ToolDocument {
-  id:string;projectId:string;sessionId:string;toolCallId:string;name:string;model:monaco.editor.ITextModel;
+  id:string;projectId:string;sessionId?:string;toolCallId?:string;name:string;model:monaco.editor.ITextModel;
   snapshotFile?:OpenFile;
+  stagedPath?:string;
 }
 type AppEditorTab=(EditorTabItem&{kind:'file';file:OpenFile})|(EditorTabItem&{kind:'tool';toolDocument:ToolDocument});
 
@@ -213,6 +215,7 @@ export default function App(){
   const editorRef=useRef<monaco.editor.IStandaloneCodeEditor|null>(null);
   const lastFile=useRef(new Map<string,string>());
   const lastToolDocument=useRef<string|null>(null);
+  const gitNavigation=useRef(0);
   const openFiles=tabs.map(id=>documents.find(file=>file.id===id)).filter((f):f is OpenFile=>!!f);
   const activeFile=openFiles.find(file=>file.id===activeId);
   const activeToolDocument=toolDocuments.find(document=>document.id===activeId);
@@ -240,7 +243,7 @@ export default function App(){
   const fileEditorTabs:AppEditorTab[]=openFiles.map(file=>({kind:'file',file,id:file.id,name:file.name,
     title:file.project.name+'/'+file.path,projectName:file.project.name,groupId:file.project.id,dirty:file.dirty,preview:previews.includes(file.id)}));
   const toolEditorTabs:AppEditorTab[]=toolDocuments.map(toolDocument=>({kind:'tool',toolDocument,id:toolDocument.id,name:toolDocument.name,
-    title:'Other/'+toolDocument.name,projectName:'Other',groupId:null,dirty:false}));
+    title:toolDocument.stagedPath?toolDocument.stagedPath+' · Staged':'Other/'+toolDocument.name,projectName:'Other',groupId:null,dirty:false}));
   const editorTabs:AppEditorTab[]=[...fileEditorTabs,...toolEditorTabs];
   const visibleEditorTabs=mixed?editorTabs:otherSelected?toolEditorTabs:fileEditorTabs.filter(tab=>tab.kind==='file'&&tab.file.project.id===projectId);
   const tabScope=mixed?'mixed':otherSelected?'other':projectId;
@@ -416,6 +419,39 @@ export default function App(){
   function showFile(file:OpenFile,mode:'select'|'keep'|'preview'='select'){
     dispatchTabs({type:'open',id:file.id,projectId:file.project.id,mixed,mode:file.dirty?'keep':mode});
     selectFile(file);
+  }
+  async function openGitFile(source:Project,root:string,path:string,review:boolean){
+    const request=++gitNavigation.current;
+    const absolute=root.replace(/[\\/]$/,'')+'/'+path;
+    const withinProject=projectRelativePath(source.root,absolute);
+    const located=withinProject===undefined
+      ?locateCitation(absolute,source,projects.filter(project=>projectRelativePath(root,project.root)!==undefined))
+      :{project:source,path:withinProject};
+    try{
+      const project=located.project??workspace.adoptProject(await window.revu.git.navigationProject(source.id));
+      const filePath=located.project?located.path:path;
+      if(request!==gitNavigation.current)return;
+      if(review){
+        await workspace.refresh(project);
+        if(request!==gitNavigation.current)return;
+        setReviewFilter(project.id);setReviewSelected(project.id+'/'+filePath);showReview();
+      }else{
+        const file=await workspace.load(project,filePath);
+        if(request!==gitNavigation.current||file.model.isDisposed())return;
+        setPanel(current=>current==='settings'?null:current);
+        showFile(file,'preview');
+      }
+    }catch(error){if(request===gitNavigation.current)notifyError(errorMessage(error));}
+  }
+  function openStagedPreview(project:Project,root:string,path:string){
+    const uri=monaco.Uri.from({scheme:'revu-staged',path:'/'+root.replaceAll('\\','/').replace(/\/$/,'')+'/'+path});
+    const id=uri.toString();
+    setToolDocuments(current=>{
+      if(current.some(document=>document.id===id))return current;
+      const model=monaco.editor.getModel(uri)??monaco.editor.createModel('',undefined,uri);
+      return [...current,{id,projectId:project.id,stagedPath:path,name:path.split('/').pop()+' · Staged',model}];
+    });
+    lastToolDocument.current=id;setActiveId(id);setOtherSelected(!mixed);setReveal(null);showEditor();
   }
   async function openFile(project:Project,path:string,line?:number,mode:'select'|'keep'|'preview'='select'){
     try{
@@ -634,6 +670,7 @@ export default function App(){
       split={reviewSplit} onSplitChange={setReviewSplit}
       chunkWidth={reviewChunkWidth} onChunkResize={setReviewChunkWidth}/>}
     {gitVisible&&<GitPage projects={projects} projectId={selectedGitProject?.id??null} onProjectChange={selectGitProject}
+      onWorkingFile={(project,root,path,review)=>void openGitFile(project,root,path,review)} onStagedPreview={openStagedPreview}
       width={syncWidths?widths.shared:widths.git} onResize={width=>setWidths(current=>syncWidths?{...current,shared:width}:{...current,git:width})}
       detailWidth={gitDetailWidth} onDetailResize={setGitDetailWidth}
       detachedWindow={windows.git} onToggleWindow={()=>void toggleWindow('git')} notify={notify}/>}
@@ -691,7 +728,7 @@ export default function App(){
           {activeFile.computing?' · Updating diff…':''}</span>
           <span>{activeFile.model.getLanguageId()}<span className="status-divider">UTF-8{activeFile.synced.bom?' BOM':''}</span></span></footer>
       </>:activeToolDocument?<>
-        <div className="breadcrumb"><span>{activeToolDocument.snapshotFile?.project.name??'Other'}</span><span>/</span><span>{activeToolDocument.snapshotFile?.path??activeToolDocument.name}</span></div>
+        <div className="breadcrumb"><span>{activeToolDocument.snapshotFile?.project.name??'Other'}</span><span>/</span><span>{activeToolDocument.stagedPath??activeToolDocument.snapshotFile?.path??activeToolDocument.name}</span></div>
         <div className="editor-container">{activeToolDocument.snapshotFile
           ?<EditorArea file={activeToolDocument.snapshotFile} dark={dark} editorRef={editorRef} fontSize={fontSize} tick={tick}
             onAction={workspace.act} onReviewReveal={itemId=>{
@@ -699,8 +736,10 @@ export default function App(){
             }} expandedRecords={expandedReviewRecords} onToggleReviewPreview={toggleReviewPreview}
             readOnly reveal={reveal?.id===activeToolDocument.id?reveal:undefined} pins={pins.byFile.get(activeToolDocument.id)} keptIds={pins.keptIds}
             onPinAction={pins.updatePiece} onPinSource={openPinSource}/>
-          :<ReadonlyEditor model={activeToolDocument.model} dark={dark} editorRef={editorRef} fontSize={fontSize}/>}</div>
-        <footer className="status-bar"><span>Read-only</span><span>{activeToolDocument.snapshotFile?.model.getLanguageId()??'JSON'}<span className="status-divider">{(activeToolDocument.snapshotFile?.synced.encoding??'utf-8').toUpperCase()}</span></span></footer>
+          :activeToolDocument.stagedPath
+            ?<StagedFileEditor key={activeToolDocument.id} projectId={activeToolDocument.projectId} path={activeToolDocument.stagedPath} model={activeToolDocument.model} dark={dark} editorRef={editorRef} fontSize={fontSize}/>
+            :<ReadonlyEditor model={activeToolDocument.model} dark={dark} editorRef={editorRef} fontSize={fontSize}/>}</div>
+        <footer className="status-bar"><span>Read-only</span><span>{activeToolDocument.stagedPath?activeToolDocument.model.getLanguageId():activeToolDocument.snapshotFile?.model.getLanguageId()??'JSON'}<span className="status-divider">{activeToolDocument.stagedPath?'Staged':(activeToolDocument.snapshotFile?.synced.encoding??'utf-8').toUpperCase()}</span></span></footer>
       </>:<div className="empty-state">
         {projects.length?<span className="empty-project-hint">Select a file from the sidebar</span>
           :<button className="open-folder-button" onClick={()=>void addFolder()} disabled={picking}><Icon name="openFolder" size={19}/>{picking?'Opening…':'Open Folder'}</button>}

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { git } from '../server/git';
 import { GitPageService, gitWorktree } from '../server/gitPage';
+import { basicCommits, repositoryStatus, stagedPreview } from '../server/gitStatus';
+import { statusCommandPreview } from '../shared/gitStatus';
 import { Workspace } from '../server/workspace';
 import type { GitCommandRecord } from '../shared/gitPage';
 
@@ -34,6 +36,126 @@ test('initialize only a non-repository, bind the open project and reuse the work
     await mkdir(child);
     assert.equal(await service.initialize(child), folder);
     assert.deepEqual((await service.commands.list(folder)).map(record => record.command), ['git init .']);
+  } finally { workspace.dispose(); }
+}));
+
+test('file-level staging, unborn reset, staged preview, multiline commit and repository history', () => fixture(async (service, root) => {
+  await service.initialize(root);
+  for (const [key, value] of [['user.name','Fixture'],['user.email','fixture@example.test'],['commit.gpgSign','false'],['core.autocrlf','false']])
+    await git(root, ['config', '--local', key, value]);
+  const path = 'sample [ab].txt';
+  await writeFile(join(root, path), 'first\n');
+  await writeFile(join(root, 'sample a.txt'), 'other\n');
+  let state = await repositoryStatus(root);
+  assert.deepEqual(state.author, {name:'Fixture',email:'fixture@example.test'});
+  assert.deepEqual(await basicCommits(root), []);
+  assert.equal(state.head, null);
+  const file = state.working.find(row => row.path === path)!;
+  assert.equal(file.untracked, true);
+  await service.statusAction(root, {type:'stage',file});
+  await writeFile(join(root, path), 'second\n');
+  state = await repositoryStatus(root);
+  assert.deepEqual(state.staged, [{path,kind:'A',untracked:false}]);
+  assert.deepEqual(state.working.find(row => row.path === path), {path,kind:'M',untracked:false});
+  const preview = await stagedPreview(root,path);
+  assert.equal(preview.text, 'first\n');
+  assert.match(preview.patch, /\+first/);
+  await service.statusAction(root, {type:'unstage',file:state.staged[0]});
+  assert.equal((await repositoryStatus(root)).staged.length, 0);
+  assert.equal(await readFile(join(root, path),'utf8'), 'second\n');
+  await service.statusAction(root, {type:'stageAll'});
+  await service.statusAction(root, {type:'unstageAll'});
+  assert.equal((await repositoryStatus(root)).staged.length, 0);
+  await service.statusAction(root, {type:'stage',file});
+  await writeFile(join(root,path),'third\n');
+  const action = {type:'commit',message:'Initial\n\nSome details'} as const;
+  assert.equal(statusCommandPreview(action,state), 'git commit -m "Initial\n\nSome details"');
+  const {head} = await service.statusAction(root, action);
+  const commits = await basicCommits(root);
+  assert.equal(commits[0].sha, head);
+  assert.equal(commits[0].subject, 'Initial');
+  assert.equal(commits[0].author, 'Fixture');
+  assert.deepEqual(await basicCommits(root,1), []);
+  assert.match((await git(root,['log','-1','--format=%B'])).toString(), /Initial\n\nSome details/);
+  state = await repositoryStatus(root);
+  const modified = state.working.find(row => row.path === path)!;
+  await assert.rejects(service.statusAction(root, {type:'remove',file:modified}), /changes|modification/i);
+  await service.statusAction(root, {type:'discard',file:modified});
+  assert.equal(await readFile(join(root,path),'utf8'), 'second\n');
+  await rm(join(root,path));
+  const deleted = (await repositoryStatus(root)).working.find(row => row.path === path)!;
+  await service.statusAction(root, {type:'remove',file:deleted});
+  assert.equal((await repositoryStatus(root)).staged[0].kind, 'D');
+  assert.equal((await stagedPreview(root,path)).text, 'second\n');
+}));
+
+test('Clear honors unborn selections, groups real steps, and stops before cleaning on failure', () => fixture(async (service, root) => {
+  await service.initialize(root);
+  const plain = join(root, 'draft.txt');
+  const clear = {type:'clear',unstaged:true,staged:false,untracked:true} as const;
+  await writeFile(plain,'draft');
+  assert.equal(statusCommandPreview(clear,await repositoryStatus(root)), 'git clean -fd');
+  await assert.rejects(service.statusAction(root,{...clear,staged:true}), /initial commit/);
+  await service.statusAction(root,clear);
+  await assert.rejects(readFile(plain),{code:'ENOENT'});
+  await writeFile(plain,'index');
+  await service.statusAction(root,{type:'stageAll'});
+  await writeFile(plain,'worktree');
+  await service.statusAction(root,{...clear,untracked:false});
+  assert.equal(await readFile(plain,'utf8'),'index');
+  await git(root, ['-c','user.name=Fixture','-c','user.email=a@example.test','-c','commit.gpgSign=false','commit','-m','Initial']);
+  await writeFile(join(root,'scratch'),'keep');
+  await writeFile(join(root,'.git','index.lock'),'');
+  const all = {...clear,staged:true};
+  await assert.rejects(service.statusAction(root,all),/index.lock/);
+  assert.equal(await readFile(join(root,'scratch'),'utf8'),'keep');
+  let record = (await service.commands.list(root))[0];
+  assert.equal(record.command,'git reset --hard HEAD && git clean -fd');
+  assert.deepEqual(record.steps?.map(step=>step.status),['Failed','Not run']);
+  await rm(join(root,'.git','index.lock'));
+  await service.statusAction(root,all);
+  record = (await service.commands.list(root))[0];
+  assert.deepEqual(record.steps?.map(step=>step.status),['Succeeded','Succeeded']);
+  assert.equal(record.status,'Succeeded');
+  await assert.rejects(readFile(join(root,'scratch')),{code:'ENOENT'});
+}));
+
+test('Ignore uses a rooted literal rule and Remove rechecks whether the selected path is still untracked', () => fixture(async (service,root) => {
+  await service.initialize(root);
+  await writeFile(join(root,'.gitignore'),'existing');
+  await mkdir(join(root,'space dir'));
+  const path='space dir/log[1].txt';
+  const other='space dir/log1.txt';
+  await writeFile(join(root,path),'ignored');
+  await writeFile(join(root,other),'kept');
+  const {working} = await repositoryStatus(root);
+  const row = working.find(row=>row.path===path)!;
+  await service.statusAction(root,{type:'ignore',file:row});
+  assert.equal(await readFile(join(root,path),'utf8'),'ignored');
+  assert.equal((await repositoryStatus(root)).working.some(file=>file.path===path),false);
+  assert.ok((await repositoryStatus(root)).working.some(file=>file.path===other));
+  assert.match(await readFile(join(root,'.gitignore'),'utf8'),/^existing\n\//);
+  const untracked = working.find(row=>row.path===other)!;
+  await git(root,['add','--',other]);
+  await assert.rejects(service.statusAction(root,{type:'remove',file:untracked}),/status changed/);
+  await git(root,['reset','--',other]);
+  await service.statusAction(root,{type:'remove',file:untracked});
+  await assert.rejects(readFile(join(root,other)),{code:'ENOENT'});
+}));
+
+test('the navigation project is shared between concurrent opens and staged binary content is reported', () => fixture(async (service,root) => {
+  await service.initialize(root);
+  const workspace = new Workspace();
+  try {
+    const [first, second] = await Promise.all([workspace.add(root), workspace.add(root)]);
+    assert.equal(first.id, second.id);
+    assert.equal(workspace.projects.size, 1);
+    await writeFile(join(root,'data.bin'),Buffer.from([0,193,224]));
+    await service.statusAction(root,{type:'stageAll'});
+    const preview = await stagedPreview(root,'data.bin');
+    assert.match(preview.reason ?? '',/Binary file/);
+    assert.equal(preview.text,'');
+    await assert.rejects(stagedPreview(root,'../data.bin'),/Invalid repository file path/);
   } finally { workspace.dispose(); }
 }));
 

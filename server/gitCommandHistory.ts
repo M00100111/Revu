@@ -36,6 +36,11 @@ export class GitCommandHistory {
         if (record?.status === 'Running') {
           record.status = 'Failed';
           record.output += '\nRevu closed before the command result was recorded.';
+          const interrupted = record.steps?.find(step => step.status === 'Running');
+          if (interrupted) {
+            interrupted.status = 'Failed';
+            interrupted.output += '\nRevu closed before the command result was recorded.';
+          }
         }
       }
       this.repositories.set(root, history);

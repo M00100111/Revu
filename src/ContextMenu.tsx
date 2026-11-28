@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 export interface RevuContextMenuItem<T extends string=string> {
   id:T;
   label:string;
+  title?:string;
   disabled?:boolean;
   separatorBefore?:boolean;
 }
@@ -66,7 +67,7 @@ export default function ContextMenuHost(){
   return createPortal(<div className="revu-context-menu-layer" onPointerDown={event=>{if(event.target===event.currentTarget)finish(null);}} onContextMenu={event=>event.preventDefault()}>
     <div ref={menuRef} className="revu-context-menu" role="menu" style={position} onKeyDown={moveFocus} onPointerDown={event=>event.stopPropagation()}>
       {request.items.map(item=><button type="button" role="menuitem" className={item.separatorBefore?'separator':''} disabled={item.disabled}
-        key={item.id} onClick={()=>finish(item.id)}>{item.label}</button>)}
+        key={item.id} title={item.title} onClick={()=>finish(item.id)}>{item.label}</button>)}
     </div>
   </div>,request.owner.document.body);
 }

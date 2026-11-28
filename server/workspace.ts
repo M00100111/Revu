@@ -27,6 +27,7 @@ export function decode(bytes:Buffer,{referenceEncoding,knownBinary=false}:{refer
 }
 export class Workspace {
   projects = new Map<string, Registered>();
+  private opening = new Map<string, Promise<Project>>();
   private locks = new Map<string, Promise<unknown>>();
   private indexBlobs = new Map<string, Snapshot>();
   constructor(private notify: (projectId: string, updated?: Project) => void = () => {}) {}
@@ -74,6 +75,15 @@ export class Workspace {
   }
   async add(path: string) {
     const root = await realpath(path);
+    const key = process.platform === 'win32' ? root.toLowerCase() : root;
+    const pending = this.opening.get(key);
+    if (pending) return pending;
+    const open = this.register(root);
+    this.opening.set(key, open);
+    try { return await open; }
+    finally { this.opening.delete(key); }
+  }
+  private async register(root: string) {
     if (!(await stat(root)).isDirectory()) throw new HttpError(400, 'Select a folder');
     const existing = [...this.projects.values()].find(p => p.root.toLowerCase() === root.toLowerCase());
     if (existing) return this.public(existing);

@@ -1,9 +1,12 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, shell, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
 import { randomUUID } from 'node:crypto';
+import { watch, type FSWatcher } from 'node:fs';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, normalize } from 'node:path';
+import { dirname, isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { diff } from '../server/git';
 import { GitPageService, gitWorktree } from '../server/gitPage';
+import { basicCommits, repositoryStatus, stagedPreview } from '../server/gitStatus';
+import type { GitStatusAction } from '../shared/gitStatus';
 import type { GitCommandSource, GitRepositoryConfig } from '../shared/gitPage';
 import { HttpError, Workspace } from '../server/workspace';
 import {isCodeEncoding} from '../shared/codeSource';
@@ -147,10 +150,40 @@ ipcMain.handle('revu:invoke',async(_event,body)=>{
     error:error instanceof Error?error.message:String(error)};}
 });
 
+// The workspace already watches each open folder and its Git directory. A project
+// opened below the worktree also needs to see edits in its sibling folders.
+let gitWorktreeWatcher:FSWatcher|undefined;
+function watchGitWorktree(id:string){
+  gitWorktreeWatcher?.close();
+  gitWorktreeWatcher=undefined;
+  if(!id)return;
+  const project=workspace.get(id);
+  if(!project.repo||project.root===project.repo)return;
+  const projectPrefix=relative(project.repo,project.root)+sep;
+  let timer:ReturnType<typeof setTimeout>|undefined;
+  const changed=()=>{
+    if(timer)return;
+    timer=setTimeout(()=>{
+      timer=undefined;
+      mainWindow?.webContents.send('revu:git-worktree-changed',id);
+    },150);
+  };
+  const watcher=watch(project.repo,{recursive:true},(_event,name)=>{
+    if(!name||!(name==='.git'||name.startsWith('.git'+sep)||name.startsWith(projectPrefix)))changed();
+  });
+  watcher.on('error',changed);
+  watcher.on('close',()=>clearTimeout(timer));
+  gitWorktreeWatcher=watcher;
+}
+
 ipcMain.handle('revu:git',async(event,action:string,projectId:string,first?:unknown,second?:unknown)=>{
   try {
     if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame)
       throw new Error('Invalid Git request.');
+    if (action === 'watchGitWorktree') {
+      watchGitWorktree(projectId);
+      return {ok:true};
+    }
     if (action === 'setHistoryLimit') {
       await gitPage.commands.setLimit(first as number);
       return {ok:true};
@@ -163,6 +196,15 @@ ipcMain.handle('revu:git',async(event,action:string,projectId:string,first?:unkn
     }
     const root = await gitPage.repository(project.root);
     switch(action) {
+      case 'status':return {ok:true,value:await repositoryStatus(root)};
+      case 'statusAction':return {ok:true,value:await gitPage.statusAction(root,first as GitStatusAction)};
+      case 'commits':return {ok:true,value:await basicCommits(root,first as number | undefined)};
+      case 'stagedPreview':return {ok:true,value:await stagedPreview(root,first as string)};
+      case 'navigationProject': {
+        const owner=await workspace.add(root);
+        await persistOpenFolders();
+        return {ok:true,value:owner};
+      }
       case 'getConfig':return {ok:true,value:await gitPage.config(root)};
       case 'saveConfig':return {ok:true,value:await gitPage.saveConfig(root,first as GitRepositoryConfig,second as GitRepositoryConfig)};
       case 'fetch':return {ok:true,value:await gitPage.fetch(root,first as GitCommandSource)};
@@ -394,6 +436,6 @@ app.on('before-quit',event=>{
   piManager?.enableStandby(false);piManager?.abandonNew();
   const stopping=piManager?.dispose()??Promise.resolve();
   void stopping.catch(error=>console.warn('Failed to stop Pi Agent',error)).finally(()=>{
-    workspace.dispose();app.quit();
+    watchGitWorktree('');workspace.dispose();app.quit();
   });
 });

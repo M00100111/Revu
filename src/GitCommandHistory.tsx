@@ -9,16 +9,20 @@ function CommandStatus({record}:{record:GitCommandRecord}) {
 }
 
 function GitOutput({record}:{record:GitCommandRecord}) {
-  const output=useRef<HTMLPreElement>(null);
+  const output=useRef<HTMLDivElement>(null);
   const follow=useRef(true);
   useLayoutEffect(()=>{
     const element=output.current;
     if(element && follow.current) element.scrollTop=element.scrollHeight;
-  },[record.output]);
-  return <pre ref={output} className="git-command-output" data-panel-scroll tabIndex={0}
+  },[record.output,record.steps]);
+  return <div ref={output} className="git-command-output" data-panel-scroll tabIndex={0}
     onScroll={({currentTarget})=>{follow.current=currentTarget.scrollHeight-currentTarget.clientHeight-currentTarget.scrollTop<=2;}}>
-    {record.output || (record.status==='Running'?'Waiting for output…':'No output')}
-  </pre>;
+    {record.steps?.length ? record.steps.map((step,index)=><section className="git-command-step" key={index}>
+      <div><code>{step.command}</code><span className="git-command-status" data-status={step.status}>{step.status}</span></div>
+      {step.status!=='Not run' && <pre>{step.output || (step.status==='Running'?'Waiting for output…':'No output')}</pre>}
+    </section>) : record.output || (record.status==='Running'?'Waiting for output…':'No output')}
+    {record.steps?.length && record.status==='Failed' && record.steps.every(step=>step.status==='Not run') ? record.output : null}
+  </div>;
 }
 
 function CommandRow({record}:{record:GitCommandRecord}) {

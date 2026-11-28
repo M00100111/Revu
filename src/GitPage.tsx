@@ -3,6 +3,9 @@ import type {Project} from '../shared/types';
 import GitCommandHistory from './GitCommandHistory';
 import {gitErrorText} from './GitDialog';
 import GitRepositorySettings from './GitRepositorySettings';
+import GitStatus from './GitStatus';
+import GitHistory from './GitHistory';
+import {useGitRefresh} from './useGitRefresh';
 import {useGitPreferences} from './gitPreferences';
 import Icon from './Icon';
 import {PanelPortal} from './PanelPortal';
@@ -22,6 +25,8 @@ interface GitPageProps {
   detachedWindow?:Window|null;
   onToggleWindow:()=>void;
   notify:Notice;
+  onWorkingFile:(project:Project,root:string,path:string,review:boolean)=>void;
+  onStagedPreview:(project:Project,root:string,path:string)=>void;
 }
 const fetchInterval=5*60*1000;
 
@@ -68,7 +73,7 @@ function useFetch(projectId:string|null,root:string|null,enabled:boolean,notify:
   return {busy,fetchNow};
 }
 
-function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth,onDetailResize,detachedWindow,onToggleWindow,notify}:GitPageProps) {
+function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth,onDetailResize,detachedWindow,onToggleWindow,notify,onWorkingFile,onStagedPreview}:GitPageProps) {
   const {autoFetch,commandHistoryLimit}=useGitPreferences();
   const [location,setLocation]=useState<{root:string|null}>();
   const [attempt,setAttempt]=useState(0);
@@ -78,6 +83,13 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
   const [tab,setTab]=useState<'Status'|'History'>('Status');
   const [windowWidth,setWindowWidth]=useState<number>();
   const root=location?.root??null;
+  const [committedSha,setCommittedSha]=useState<string|null>(null);
+  const {revision,refresh}=useGitRefresh(root?projectId:null,detachedWindow??window);
+  useEffect(()=>{
+    if(!projectId||!root)return;
+    void window.revu.git.watchGitWorktree(projectId).catch(error=>notify('error',gitErrorText(error)));
+    return ()=>{void window.revu.git.watchGitWorktree(null).catch(error=>notify('error',gitErrorText(error)));};
+  },[projectId,root,notify]);
   const {busy,fetchNow}=useFetch(projectId,root,autoFetch,notify);
   const retry=useCallback(()=>setAttempt(count=>count+1),[]);
   useEffect(()=>{
@@ -128,6 +140,17 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
     {activeProject && <section className="review-chunk-pane git-detail" aria-label={root?tab:'Repository'}
       style={detachedWindow?undefined:{width:detailWidth}}>
       <header className="explorer-header"><span>{root?tab:''}</span></header>
+      {root && projectId && <>
+        <div className="git-status-view" hidden={tab!=='Status'}>
+          <GitStatus projectId={projectId} root={root} active={tab==='Status'} refreshKey={revision} onChanged={refresh}
+            onOpenFile={path=>onWorkingFile(activeProject,root,path,false)}
+            onReviewFile={path=>onWorkingFile(activeProject,root,path,true)}
+            onOpenPreview={path=>onStagedPreview(activeProject,root,path)}
+            onCommitted={sha=>{setCommittedSha(sha);setTab('History');}}
+            onSettings={()=>setSettings(true)} notify={notify}/>
+        </div>
+        {tab==='History'&&<GitHistory projectId={projectId} selectedSha={committedSha} refreshKey={revision}/>}
+      </>}
       {!location && !error && <p className="sidebar-empty">Checking repository…</p>}
       {location?.root===null && <div className="git-initialize">
         <Icon name="gitLogo" size={126} style={{height:54}}/>
@@ -139,7 +162,7 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
       </div>}
       {!detachedWindow && <ResizeHandle width={detailWidth} onResize={onDetailResize} label="Resize Git detail pane"/>}
     </section>}
-    {settings && projectId && <GitRepositorySettings projectId={projectId} onClose={()=>setSettings(false)}/>}
+    {settings && projectId && <GitRepositorySettings projectId={projectId} onClose={()=>{setSettings(false);refresh();}}/>}
   </>;
 }
 
