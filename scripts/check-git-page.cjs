@@ -424,8 +424,92 @@ async function checkChunks(win) {
   assert.equal(readFileSync(join(plain, empty), 'utf8'), '');
 }
 
+async function checkBranchesAndPush(win) {
+  const original = git(plain, 'branch', '--show-current');
+  const published = 'release-publish';
+  const localRow = name => 'section[aria-label="Local"] [data-branch="' + name + '"]';
+  const pinned = 'section[aria-label="Pinned"]';
+  const pushDialog = 'dialog[aria-label="Push"]';
+  const pushRow = name => pushDialog + ' [data-push-branch="' + name + '"]';
+  const menu = async (selector, action) => {
+    await until(() => evaluate(win, css => {
+      const row = document.querySelector(css);
+      if (!row) return false;
+      row.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, clientX:80, clientY:160}));
+      return true;
+    }, selector), 'context menu for ' + selector);
+    await click(win, '[role="menuitem"]', action);
+  };
+  const execute = () => click(win, 'dialog button', 'Execute');
+  await click(win, '[aria-label="Git view"] button', 'History');
+  await menu(localRow(original), 'Checkout');
+  await input(win, 'New branch name', 'release-draft');
+  await execute();
+  await until(async () => await has(win, '.git-detail[aria-label="Status"]') && await has(win, localRow('release-draft')), 'Checkout updates Status');
+  await menu(localRow('release-draft'), 'Pin');
+  await until(() => has(win, pinned + ' [data-branch="release-draft"]'), 'repository pin');
+  await menu(localRow('release-draft'), 'Rename');
+  await input(win, 'New branch name', published);
+  await execute();
+  await until(() => has(win, pinned + ' [data-branch="' + published + '"]'), 'renamed pin');
+
+  await menu(localRow(original), 'Push');
+  await until(() => has(win, pushRow(published)), 'shared Push dialog');
+  const selected = (name, toggle) => evaluate(win, (row, toggle) =>
+    document.querySelector(row + ' [role="switch"][aria-label="' + toggle + '"]')?.getAttribute('aria-checked'),
+    pushRow(name), toggle);
+  assert.equal(await selected(published, 'Push'), 'true');
+  assert.equal(await selected(original, 'Push'), 'false');
+  assert.equal(await evaluate(win, row => document.querySelector(row + ' input').value, pushRow(published)), published);
+  await execute();
+  await until(async () => !await has(win, pushDialog), 'first publish finishes');
+  const localSha = git(plain, 'rev-parse', 'HEAD');
+  assert.equal(git(remote, 'rev-parse', 'refs/heads/' + published), localSha);
+  assert.equal(git(plain, 'rev-parse', '--symbolic-full-name', '@{upstream}'), 'refs/remotes/backup/' + published);
+
+  await click(win, sidebar + ' button[aria-label="Push"]');
+  const forceSwitch = pushRow(published) + ' [role="switch"][aria-label="Force"]';
+  await click(win, forceSwitch);
+  await until(async () => (await contents(win, pushRow(published))).includes(localSha.slice(0,7)), 'initial lease is visible');
+  const intervening = git(remote, 'rev-parse', 'main');
+  assert.notEqual(localSha, intervening);
+  git(remote, 'update-ref', 'refs/heads/' + published, intervening);
+  // A background fetch may move the tracking ref while the dialog still shows the original lease.
+  git(plain, 'fetch', 'backup');
+  await execute();
+  await until(async () => (await contents(win, pushRow(published))).includes('Remote branch changed. Review and retry.'), 'stale force lease stops the push');
+  assert.equal(git(remote, 'rev-parse', 'refs/heads/' + published), intervening);
+  assert.equal(await selected(published, 'Push'), 'true');
+  await execute();
+  await until(async () => !await has(win, pushDialog), 'retry with reviewed lease');
+  assert.equal(git(remote, 'rev-parse', 'refs/heads/' + published), localSha);
+
+  // The original branch is listed first. Reject that row, then prove that the
+  // following row really ran and that retry sends only the still-selected row.
+  await click(win, sidebar + ' button[aria-label="Push"]');
+  await click(win, pushRow(original) + ' [role="switch"][aria-label="Push"]');
+  const destination = pushRow(original) + ' input[aria-label="Remote branch"]';
+  const setDestination = value => evaluate(win, (css, value) => {
+    const field = document.querySelector(css);
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,value);
+    field.dispatchEvent(new Event('input',{bubbles:true}));
+  }, destination, value);
+  await setDestination('main');
+  await execute();
+  await until(() => has(win, pushRow(original) + ' [role="alert"]'), 'failed row shows the remote rejection');
+  assert.equal(await selected(original, 'Push'), 'true');
+  assert.equal(await selected(published, 'Push'), 'false');
+  const lastManual = () => contents(win, '.git-last-command');
+  await until(async () => (await lastManual()).includes('refs/heads/' + published + 'Succeeded'), 'successful later row is the most recent manual command');
+  await setDestination('retry-publication');
+  await execute();
+  await until(async () => !await has(win, pushDialog), 'only the failed row retried');
+  assert.equal(git(remote, 'rev-parse', 'refs/heads/retry-publication'), git(plain, 'rev-parse', 'refs/heads/' + original));
+  await until(async () => (await lastManual()).includes('refs/heads/retry-publicationSucceeded'), 'retry has its own command result');
+}
+
 app.once('browser-window-created', (_event, win) => {
-  win.once('show', () => checkGitPage(win).then(() => checkStatus(win)).then(() => checkChunks(win)).then(() => {
+  win.once('show', () => checkGitPage(win).then(() => checkStatus(win)).then(() => checkChunks(win)).then(() => checkBranchesAndPush(win)).then(() => {
     console.log('Git page integration checks passed.');
     app.exit(0);
   }).catch(async error => {

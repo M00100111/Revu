@@ -5,6 +5,9 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { diff } from '../server/git';
 import { GitPageService, gitWorktree } from '../server/gitPage';
+import { repositoryBranches } from '../server/gitBranches';
+import type { GitBranchAction } from '../shared/gitBranches';
+import type { GitPushRequest } from '../shared/gitPush';
 import { basicCommits, repositoryStatus, stagedPreview } from '../server/gitStatus';
 import { stageChunk, unstageChunk } from '../server/gitChunks';
 import type { Chunk } from '../shared/types';
@@ -198,6 +201,9 @@ ipcMain.handle('revu:git',async(event,action:string,projectId:string,first?:unkn
     }
     const root = await gitPage.repository(project.root);
     switch(action) {
+      case 'branches':return {ok:true,value:await repositoryBranches(root)};
+      case 'branchAction':return {ok:true,value:await gitPage.branchAction(root,first as GitBranchAction)};
+      case 'pushBranches':return {ok:true,value:await gitPage.pushBranches(root,first as GitPushRequest[])};
       case 'status':return {ok:true,value:await repositoryStatus(root)};
       case 'statusAction':return {ok:true,value:await gitPage.statusAction(root,first as GitStatusAction)};
       case 'commits':return {ok:true,value:await basicCommits(root,first as number | undefined)};

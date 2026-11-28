@@ -1,0 +1,133 @@
+import {useEffect,useRef,useState} from 'react';
+import type {GitBranches,GitLocalBranch} from '../shared/gitBranches';
+import {formatGitCommand} from '../shared/gitPage';
+import {pushArguments,type GitPushRequest,type GitPushResult} from '../shared/gitPush';
+import GitDialog,{gitErrorText} from './GitDialog';
+import Icon from './Icon';
+import './GitPushDialog.css';
+
+interface PushRow extends GitPushRequest {
+  chooseDestination:boolean;
+  selected:boolean;
+  tip:string|null;
+  ahead:number|null;
+  behind:number|null;
+  error?:string;
+}
+
+function initialRow(branch:GitLocalBranch,branches:GitBranches):PushRow {
+  const selected=branch.name===branches.current;
+  const upstream=branch.upstream?.remote==='.'?null:branch.upstream;
+  const defaultRemote=branches.remotes.find(remote=>remote.name==='origin')??branches.remotes[0];
+  return {local:branch.name,selected,remote:upstream?.remote??defaultRemote?.name??'',
+    target:upstream?.branch??(selected?branch.name:''),chooseDestination:!upstream,setUpstream:!branch.upstream,tip:upstream?.sha??null,
+    ahead:upstream?branch.ahead:null,behind:upstream?branch.behind:null,force:false,expectedSha:null};
+}
+
+function refreshRow(current:PushRow|undefined,branch:GitLocalBranch,branches:GitBranches):PushRow {
+  const next=initialRow(branch,branches);
+  if(!current)return next;
+  if(current.chooseDestination!==next.chooseDestination || current.setUpstream!==next.setUpstream ||
+    !next.chooseDestination&&(next.remote!==current.remote || next.target!==current.target))
+    return {...next,selected:current.selected,error:current.error,target:next.chooseDestination&&current.selected?branch.name:next.target};
+  if(current.chooseDestination && current.remote && !branches.remotes.some(remote=>remote.name===current.remote))
+    return {...current,remote:'',error:'The selected remote no longer exists.'};
+  // A failed lease shows the checked push destination, which can differ from
+  // the fetch URL. Keep those counts until the user has reviewed the row.
+  return current.force&&current.error?current:{...current,tip:next.tip,ahead:next.ahead,behind:next.behind};
+}
+
+function afterPush(row:PushRow,result:GitPushResult):PushRow {
+  if(!result.error)return {...row,selected:false,force:false,expectedSha:null,error:undefined};
+  const state=result.remoteState;
+  return {...row,selected:true,error:result.error,
+    ...(state?{tip:state.sha,expectedSha:state.sha??row.expectedSha,ahead:state.ahead,behind:state.behind}:{})};
+}
+
+function RowSwitch({label,on,disabled,onClick,title=label}:{label:string;on:boolean;disabled:boolean;title?:string;onClick:()=>void}){
+  return <button type="button" className="model-setting-switch git-push-switch" role="switch" aria-label={label}
+    aria-checked={on} title={title} disabled={disabled} onClick={onClick}>
+    <span className="git-push-off" aria-hidden="true">{label}</span><span>{label}</span>
+  </button>;
+}
+
+export default function GitPushDialog({projectId,branches,branchError,onClose,onChanged,notify}:{
+  projectId:string;branches:GitBranches|undefined;branchError:string;onClose:()=>void;onChanged:()=>void;
+  notify:(level:'info'|'warning',message:string)=>void;
+}){
+  const [rows,setRows]=useState<PushRow[]>([]);
+  const remotes=branches?.remotes.map(remote=>remote.name)??[];
+  const [error,setError]=useState('');
+  const [busy,setBusy]=useState(false);
+  const inFlight=useRef(false);
+  useEffect(()=>{
+    if(!branches)return;
+    setRows(old=>{
+      const previous=new Map(old.map(row=>[row.local,row]));
+      return branches.local.map(branch=>refreshRow(previous.get(branch.name),branch,branches));
+    });
+  },[branches]);
+
+  function update(local:string,change:Partial<PushRow>){
+    setRows(old=>old.map(row=>row.local===local?{...row,error:undefined,...change}:row));
+  }
+  const selected=rows.filter(row=>row.selected);
+  const canExecute=!busy&&selected.length>0&&selected.every(row=>row.remote);
+  async function execute(){
+    if(!canExecute||inFlight.current)return;
+    inFlight.current=true;setBusy(true);setError('');
+    try{
+      const requests=selected.map(({local,remote,target,setUpstream,force,expectedSha})=>
+        ({local,remote,target:target||local,setUpstream,force,expectedSha}));
+      const results=await window.revu.git.pushBranches(projectId,requests);
+      onChanged();
+      if(results.every(row=>!row.error)){
+        notify('info','Push succeeded.');onClose();return;
+      }
+      notify('warning','Some branches could not be pushed.');
+      const byBranch=new Map(results.map(result=>[result.local,result]));
+      setRows(old=>old.map(row=>{
+        const result=byBranch.get(row.local);
+        return result?afterPush(row,result):row;
+      }));
+    }catch(error){
+      const message=gitErrorText(error);
+      setError(message);notify('warning',message);onChanged();
+    }finally{inFlight.current=false;setBusy(false);}
+  }
+  return <GitDialog title="Push" onClose={onClose} busy={busy}>
+    <div className="git-push-list" data-panel-scroll>
+      {(error||branchError)&&<p className="git-error" role="alert">{error||branchError}</p>}
+      {!branches&&!branchError&&<p className="git-empty">Loading branches…</p>}
+      {branches&&!rows.length&&<p className="git-empty">No local branches to push.</p>}
+      {rows.length>0&&!remotes.length&&<p className="git-empty">Add a remote in Git Settings to push.</p>}
+      {rows.map(row=><section className="git-push-row" data-push-branch={row.local} key={row.local}>
+        <div className="git-push-command" data-failed={!!row.error} aria-label="Command preview">
+          {row.chooseDestination?<><code>{row.setUpstream?'git push -u':'git push'}</code>
+            <select aria-label="Remote" value={row.remote} disabled={busy} onChange={e=>update(row.local,{remote:e.target.value})}>
+              {!row.remote&&<option value="">Remote</option>}
+              {remotes.map(remote=><option key={remote} value={remote}>{remote}</option>)}</select>
+            <code>refs/heads/{row.local}:refs/heads/</code>
+            <input aria-label="Remote branch" disabled={busy} value={row.target}
+              onChange={e=>update(row.local,{target:e.target.value})}
+              onBlur={()=>{if(row.selected&&!row.target)update(row.local,{target:row.local});}}/></>
+            :<code>{formatGitCommand(pushArguments(row))}</code>}
+        </div>
+        <div className="git-push-controls">
+          <span className="git-push-count" title="Pending Pull"><Icon name="gitPullNum" size={12}/>{row.behind??'-'}</span>
+          <span className="git-push-count" title="Pending Push"><Icon name="gitPushNum" size={12}/>{row.ahead??'-'}</span>
+          <RowSwitch label="Push" on={row.selected} disabled={busy} onClick={()=>update(row.local,{
+            selected:!row.selected,target:!row.selected&&!row.target?row.local:row.target,force:false,expectedSha:null
+          })}/>
+          {!row.chooseDestination&&<RowSwitch label="Force" on={row.force} disabled={busy||!row.selected||!row.force&&!row.tip}
+            title={!row.force&&!row.tip?'Fetch the remote branch before enabling Force.':'Force'}
+            onClick={()=>update(row.local,{force:!row.force,expectedSha:row.force?null:row.tip})}/>}
+          {row.force&&<code className="git-push-sha" title={row.expectedSha??undefined}>{row.expectedSha?.slice(0,7)??'–'}</code>}
+        </div>
+        {row.error&&<p className="git-push-error" role="alert">{row.error}</p>}
+      </section>)}
+    </div>
+    <footer><button type="button" className="agent-primary" disabled={!canExecute} onClick={()=>void execute()}>
+      {busy?'Pushing':'Execute'}</button></footer>
+  </GitDialog>;
+}

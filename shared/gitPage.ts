@@ -1,5 +1,7 @@
 import type { GitCommit, GitStagedPreview, GitStageChunkRequest, GitStatus, GitStatusAction } from './gitStatus';
 import type { Chunk, Project } from './types';
+import type { GitBranches, GitBranchAction } from './gitBranches';
+import type { GitPushRequest, GitPushResult } from './gitPush';
 
 export type GitCommandSource = 'manual' | 'auto';
 export type GitCommandStatus = 'Running' | 'Succeeded' | 'Conflict' | 'Failed';
@@ -23,6 +25,9 @@ export interface GitRepositoryConfig {
 }
 
 export interface GitPageApi {
+  branches(projectId: string): Promise<GitBranches>;
+  branchAction(projectId: string, action: GitBranchAction): Promise<void>;
+  pushBranches(projectId: string, rows: GitPushRequest[]): Promise<GitPushResult[]>;
   watchGitWorktree(projectId: string | null): Promise<void>;
   onGitWorktreeChanged(listener: (projectId: string) => void): () => void;
   status(projectId: string): Promise<GitStatus>;

@@ -14,6 +14,9 @@ async function gitInvoke<T>(action:string,projectId:string,...args:unknown[]):Pr
 }
 
 const git:GitPageApi={
+  branches:id=>gitInvoke('branches',id),
+  branchAction:(id,action)=>gitInvoke('branchAction',id,action),
+  pushBranches:(id,rows)=>gitInvoke('pushBranches',id,rows),
   status:id=>gitInvoke('status',id),
   statusAction:(id,action)=>gitInvoke('statusAction',id,action),
   commits:(id,skip)=>gitInvoke('commits',id,skip),

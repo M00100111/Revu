@@ -1,6 +1,9 @@
 import {useCallback, useEffect, useState} from 'react';
 import type {Project} from '../shared/types';
+import type {GitBranches as BranchSnapshot} from '../shared/gitBranches';
 import GitCommandHistory from './GitCommandHistory';
+import GitBranches from './GitBranches';
+import GitPushDialog from './GitPushDialog';
 import {gitErrorText} from './GitDialog';
 import GitRepositorySettings from './GitRepositorySettings';
 import GitStatus from './GitStatus';
@@ -80,11 +83,22 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
   const [error,setError]=useState('');
   const [initializing,setInitializing]=useState(false);
   const [settings,setSettings]=useState(false);
+  const [pushOpen,setPushOpen]=useState(false);
+  const [branches,setBranches]=useState<BranchSnapshot>();
+  const [branchError,setBranchError]=useState('');
   const [tab,setTab]=useState<'Status'|'History'>('Status');
   const [windowWidth,setWindowWidth]=useState<number>();
   const root=location?.root??null;
   const [committedSha,setCommittedSha]=useState<string|null>(null);
   const {revision,refresh}=useGitRefresh(root?projectId:null,detachedWindow??window);
+  useEffect(()=>{
+    if(!projectId||!root)return;
+    let active=true;
+    void window.revu.git.branches(projectId).then(snapshot=>{
+      if(active){setBranches(snapshot);setBranchError('');}
+    }).catch(error=>{if(active)setBranchError(gitErrorText(error));});
+    return ()=>{active=false;};
+  },[projectId,root,revision]);
   useEffect(()=>{
     if(!projectId||!root)return;
     void window.revu.git.watchGitWorktree(projectId).catch(error=>notify('error',gitErrorText(error)));
@@ -126,6 +140,9 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
           <button className="icon-button git-fetch" aria-label="Fetch" title="git fetch --all" disabled={busy} onClick={()=>void fetchNow()}>
             <Icon name="gitFetch" size={16}/>
           </button>
+          <button className="icon-button" aria-label="Push" title="git push" onClick={()=>setPushOpen(true)}>
+            <Icon name="gitPush" size={16}/>
+          </button>
           <div className="model-setting-switch git-view-switch" role="group" aria-label="Git view">
             {(['Status','History'] as const).map(view=><button key={view} aria-pressed={view===tab} className={view===tab?'active':''}
               onClick={()=>setTab(view)}>{view}</button>)}
@@ -133,6 +150,11 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
         </>}
       </div>}
       {!activeProject && <p className="sidebar-empty">Open a project to begin</p>}
+      {root && projectId && <>
+        {branchError && <p className="git-error" role="alert">{branchError} <button onClick={refresh}>Retry</button></p>}
+        {branches && <GitBranches projectId={projectId} branches={branches} onChanged={refresh}
+          onSwitched={()=>setTab('Status')} onPush={()=>setPushOpen(true)} notify={notify}/>}
+      </>}
       {root && projectId && <GitCommandHistory projectId={projectId} root={root} limit={commandHistoryLimit}/>}
       {detachedWindow ? projectId && <ResizeHandle onResize={setWindowWidth} label="Resize Git panes"/>
         : <ResizeHandle width={width} onResize={onResize}/>}
@@ -163,6 +185,8 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
       {!detachedWindow && <ResizeHandle width={detailWidth} onResize={onDetailResize} label="Resize Git detail pane"/>}
     </section>}
     {settings && projectId && <GitRepositorySettings projectId={projectId} onClose={()=>{setSettings(false);refresh();}}/>}
+    {pushOpen && root && projectId && <GitPushDialog projectId={projectId} branches={branches} branchError={branchError} notify={notify}
+      onClose={()=>setPushOpen(false)} onChanged={refresh}/>}
   </>;
 }
 

@@ -7,6 +7,10 @@ import { git, GitExitError } from './git';
 import { GitCommandHistory } from './gitCommandHistory';
 import { chunkCommand, statusCommands, type GitStatusAction } from '../shared/gitStatus';
 import { currentHead, ignoreFile, repositoryStatus } from './gitStatus';
+import { applyBranchAction } from './gitBranches';
+import { pushBranches } from './gitPush';
+import type { GitBranchAction } from '../shared/gitBranches';
+import type { GitPushRequest } from '../shared/gitPush';
 
 // Do not treat a permission error, a bare repository, or broken metadata as an empty folder.
 export async function gitWorktree(folder: string): Promise<string | null> {
@@ -112,6 +116,16 @@ export class GitPageService {
     this.fetches.set(root, task);
     try { return await task.result; }
     finally { this.fetches.delete(root); }
+  }
+
+  async branchAction(root: string, action: GitBranchAction) {
+    return this.serialize(root, () => applyBranchAction(root, action,
+      async args => requireSuccess(await this.run(root, args, 'manual'))));
+  }
+
+  async pushBranches(root: string, rows: GitPushRequest[]) {
+    return this.serialize(root, () => pushBranches(root, rows,
+      async (args, source) => requireSuccess(await this.run(root, args, source))));
   }
 
   async statusAction(root: string, action: GitStatusAction) {

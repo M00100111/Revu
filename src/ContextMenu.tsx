@@ -14,17 +14,18 @@ interface ContextMenuRequest {
   x:number;
   y:number;
   items:readonly RevuContextMenuItem[];
+  heading?:string;
   resolve:(value:string|null)=>void;
 }
 
 let openContextMenu:((request:ContextMenuRequest)=>void)|undefined;
 
-export const showContextMenu=<T extends string>(event:{clientX:number;clientY:number;currentTarget?:EventTarget|null;preventDefault:()=>void},items:readonly RevuContextMenuItem<T>[])=>{
+export const showContextMenu=<T extends string>(event:{clientX:number;clientY:number;currentTarget?:EventTarget|null;preventDefault:()=>void},items:readonly RevuContextMenuItem<T>[],heading?:string)=>{
   event.preventDefault();
   return new Promise<T|null>(resolve=>{
     if(!openContextMenu){resolve(null);return;}
     const owner=(event.currentTarget as Node|null)?.ownerDocument?.defaultView??window;
-    openContextMenu({owner,x:event.clientX,y:event.clientY,items,resolve:value=>resolve(value as T|null)});
+    openContextMenu({owner,x:event.clientX,y:event.clientY,items,heading,resolve:value=>resolve(value as T|null)});
   });
 };
 
@@ -65,7 +66,8 @@ export default function ContextMenuHost(){
     buttons[(current+step+buttons.length)%buttons.length]?.focus();
   };
   return createPortal(<div className="revu-context-menu-layer" onPointerDown={event=>{if(event.target===event.currentTarget)finish(null);}} onContextMenu={event=>event.preventDefault()}>
-    <div ref={menuRef} className="revu-context-menu" role="menu" style={position} onKeyDown={moveFocus} onPointerDown={event=>event.stopPropagation()}>
+    <div ref={menuRef} className="revu-context-menu" role="menu" aria-label={request.heading} style={position} onKeyDown={moveFocus} onPointerDown={event=>event.stopPropagation()}>
+      {request.heading&&<div className="revu-context-menu-heading">{request.heading}</div>}
       {request.items.map(item=><button type="button" role="menuitem" className={item.separatorBefore?'separator':''} disabled={item.disabled}
         key={item.id} title={item.title} onClick={()=>finish(item.id)}>{item.label}</button>)}
     </div>
