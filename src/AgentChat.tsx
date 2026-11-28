@@ -33,7 +33,8 @@ import type {
   PiTreeNavigationResponse,PiUsageStats,RevuPiEvent,
 } from '../shared/piTypes';
 import { mergePiQueues, updatePiQueueItem } from '../shared/piQueue';
-import {citePath,locateCitation,inputText,packInput,unpackInput,referenceText,shiftSelections,type CitationReference,type CiteRequest,type CiteTarget,type DraftSelection} from '../shared/citations';
+import {citePath,locateCitation,inputText,packInput,unpackInput,referenceText,shiftSelections,decodeCitationMessage,isCitationType,type CitationReference,type CiteRequest,type CiteTarget,type DraftSelection} from '../shared/citations';
+import {copyCitationClipboard} from './copyCitationClipboard';
 import {CitationComposer,type ComposerHandle} from './CitationComposer';
 import {CitationBubble,CitationPreviews} from './CitationView';
 import type {SnapshotTokenizer} from './CitationCode';
@@ -65,9 +66,18 @@ const unwrap=<T,>(result:{ok:boolean;value?:T;error?:string})=>{
   if(!result.ok)throw new Error(result.error||'Pi Agent request failed.');return result.value as T;
 };
 const record=(value:unknown):Record<string,unknown>=>value&&typeof value==='object'?value as Record<string,unknown>:{};
+function entryCitations(entries:PiEntriesResponse['entries'],userEntryId:string,text:string){
+  const deliveryId=record(entries.find(entry=>entry.id===userEntryId)?.message).revuDeliveryId;
+  return entries.flatMap(entry=>{
+    if(entry.type!=='custom_message')return [];
+    const details=record(entry.details);
+    return details.userEntryId===userEntryId||(typeof deliveryId==='string'&&deliveryId===details.deliveryId)
+      ?decodeCitationMessage(entry):[];
+  }).filter(item=>text.startsWith(referenceText(item.path,item),item.offset)).sort((a,b)=>a.offset-b.offset);
+}
 const messageKey=(message:unknown)=>{const item=record(message);
   if(item.role==='user'&&typeof item.revuDeliveryId==='string')return `user:${item.revuDeliveryId}`;
-  if(item.role==='custom'&&item.customType==='cite')return `cite:${record(item.details).deliveryId}`;
+  if(item.role==='custom'&&isCitationType(item.customType))return `${item.customType}:${record(item.details).deliveryId}`;
   if(item.role==='toolResult'&&typeof item.toolCallId==='string'&&item.toolCallId)return `toolResult:call:${item.toolCallId}`;
   return `${String(item.role)}:${String(item.timestamp??'')}`;
 };
@@ -204,6 +214,7 @@ export const buildRuns=(state:ChatState):ChatRun[]=>{
     return operation?{...historical,...operation,cost:operation.cost??historical.cost,entryId:operation.entryId??historical.entryId}:historical;
   };
   const runs:ChatRun[]=[];const tools=new Map(state.tools.map(tool=>[tool.id,tool]));const placed=new Set<string>();let current:ChatRun|undefined;let userIndex=0;
+  const hiddenCitations:unknown[]=[];
   const availablePins=new Map<string,CodeReference>();
   const pendingPinCalls=new Set<string>();
   const ensureRun=()=>current??(current={key:runKey(runs.length),user:'',items:[],stats:emptyRunStats()},runs.push(current),current);
@@ -216,8 +227,7 @@ export const buildRuns=(state:ChatState):ChatRun[]=>{
   for(const message of state.messages){const item=record(message);const role=item.role;
     if(role==='user'){availablePins.clear();pendingPinCalls.clear();const text=messageText(message);const found=userEntries.findIndex((entry,index)=>index>=userIndex&&(item.revuDeliveryId?record(entry.message).revuDeliveryId===item.revuDeliveryId:messageText(entry.message)===text));const entry=found>=0?userEntries[found]:undefined;if(found>=0)userIndex=found+1;
       current={key:runKey(runs.length),user:text,userTimestamp:messageTimestamp(message),userEntryId:entry?.id,deliveryId:typeof item.revuDeliveryId==='string'?item.revuDeliveryId:undefined,items:[],stats:emptyRunStats()};runs.push(current);continue;}
-    if(role==='custom'&&item.customType==='cite'&&item.display===false){const details=record(item.details);const owner=runs.find(run=>(!!run.deliveryId&&run.deliveryId===details.deliveryId)||(!!run.userEntryId&&run.userEntryId===details.userEntryId));
-      const content=item.content;if(owner&&Array.isArray(content)&&Array.isArray(details.selections))owner.selections=details.selections.flatMap(selection=>{const text=content[selection?.contentIndex]?.text;return typeof text==='string'?[{...selection,text}]:[];});continue;}
+    if(role==='custom'&&isCitationType(item.customType)&&item.display===false){hiddenCitations.push(message);continue;}
     if(role==='assistant'&&Array.isArray(item.content)){const run=ensureRun();const usage=messageUsage(message);const durationMs=numberValue(item.durationMs);addUsage(run.stats.assistantUsage,usage);
       const answers:RunItem[]=[];
       run.stopReason=assistantStopReason(item.stopReason)??run.stopReason;
@@ -255,6 +265,11 @@ export const buildRuns=(state:ChatState):ChatRun[]=>{
       label:'Compaction Summary',text:String(item.summary??''),meta:tokens===undefined?undefined:`${formatAgentTokens(tokens)} tokens before`,raw:message,summary:summaryFor(message)});}
     if(!KNOWN_MESSAGE_ROLES.has(String(role??''))){const run=ensureRun();run.items.push({type:'fallback',key:`fallback-${run.items.length}`,
       label:String(role??'unknown'),text:messageText(message),raw:message});}
+  }
+  for(const message of hiddenCitations){
+    const details=record(record(message).details);
+    const owner=runs.find(run=>(!!run.deliveryId&&run.deliveryId===details.deliveryId)||(!!run.userEntryId&&run.userEntryId===details.userEntryId));
+    if(owner)owner.selections=[...(owner.selections??[]),...decodeCitationMessage(message)].sort((a,b)=>a.offset-b.offset);
   }
   for(const tool of state.tools){if(placed.has(tool.id))continue;const run=runs.find(candidate=>candidate.key===tool.runKey)??ensureRun();run.items.push({type:'tool',key:tool.id,tool});placed.add(tool.id);}
   const live=ensureRun();if(state.streamThinking)live.items.push({type:'thinking',key:'stream-thinking',text:state.streamThinking,streaming:true});
@@ -820,6 +835,13 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
     }else if(previous.length)onNotice({level:'info',question:false,projectId,sessionId,message:''});
   },[onNotice,clearDone]);
   const selectedProject=projects.find(project=>project.id===selectedProjectId);
+  const checkCitationTarget=useCallback(async(target:CiteTarget)=>{
+    if(!selectedProject)return false;
+    const location=locateCitation(target.path,selectedProject,projects);
+    const checked=await window.revu.invoke({action:location.project?'checkCitation':'checkExternalCitation',
+      projectId:location.project?.id??selectedProject.id,path:location.path,directory:!!target.directory});
+    return checked.ok;
+  },[selectedProject,projects]);
   const current=selectedSessionId?chats[selectedSessionId]:undefined;
   const currentQuestions=selectedSessionId?(questions[selectedSessionId]??current?.extensionRequests??[]):[];
   const activeQuestion=currentQuestions[0];
@@ -1481,9 +1503,12 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
     const rail=runRailRef.current;if(rail){const marker=event.currentTarget.getBoundingClientRect();const bounds=rail.getBoundingClientRect();
       setPreviewTop(Math.max(8,Math.min(marker.top-bounds.top-8,bounds.height-128)));}setPreviewRunKey(key);
   };
-  const copyMessage=async(key:string,text:string)=>{
+  const copyMessage=async(key:string,text:string,snapshot?:DraftSelection)=>{
     try{
-      if(!await window.revu.copyText(text)){notify('error','Could not copy the message.');return;}
+      const copied=snapshot&&selectedProject
+        ?copyCitationClipboard(panelWindow.document,{version:1,text,sourceRoot:selectedProject.root,items:[{...snapshot,offset:0}]})
+        :await window.revu.copyText(text);
+      if(!copied){notify('error','Could not copy the message.');return;}
       setCopiedMessageKey(key);if(copiedTimer.current)clearTimeout(copiedTimer.current);
       copiedTimer.current=setTimeout(()=>setCopiedMessageKey(current=>current===key?'':current),1500);
     }catch{notify('error','Could not copy the message.');}
@@ -1491,19 +1516,20 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
   const toggleMessageSource=(key:string)=>setSourceMessageKeys(current=>{
     const next=new Set(current);if(next.has(key))next.delete(key);else next.add(key);return next;
   });
-  const adoptCreatedSession=async(projectId:string,snapshot:PiSessionSnapshot,draftText:string)=>{
+  const adoptCreatedSession=async(projectId:string,snapshot:PiSessionSnapshot,draftText:string,items:DraftSelection[]=[])=>{
     const entries=await window.revu.agent.getEntries(projectId,snapshot.sessionId).then(unwrap);
     setChats(current=>{const next={...current,[snapshot.sessionId]:withEntries(withSnapshot(snapshot),entries)};chatsRef.current=next;return next;});
     setOpenSessionIds(current=>{const ids=current[projectId]??[];return ids.includes(snapshot.sessionId)?current:{...current,[projectId]:[...ids,snapshot.sessionId]};});
-    savedDrafts.current.set(JSON.stringify([projectId,snapshot.sessionId]),{text:draftText,items:[]});setSelectedProjectId(projectId);setSelectedSessionId(snapshot.sessionId);setSessionDialog(false);await reloadSessions(projectId);
+    savedDrafts.current.set(JSON.stringify([projectId,snapshot.sessionId]),{text:draftText,items});setSelectedProjectId(projectId);setSelectedSessionId(snapshot.sessionId);setSessionDialog(false);await reloadSessions(projectId);
   };
   const refreshTreeBranch=async(response:PiTreeNavigationResponse)=>{
     const entries=await window.revu.agent.getEntries(response.snapshot.projectId,response.snapshot.sessionId).then(unwrap);
     setChats(current=>{const next={...current,[response.snapshot.sessionId]:withEntries(withSnapshot(response.snapshot,current[response.snapshot.sessionId]),entries)};chatsRef.current=next;return next;});
+    return entries;
   };
-  const adoptTreeNavigation=async(response:PiTreeNavigationResponse)=>{
-    await refreshTreeBranch(response);
-    setDraft(response.editorText??'');setTreeDialog(false);await reloadSessions(response.snapshot.projectId);
+  const adoptTreeNavigation=async(response:PiTreeNavigationResponse,entryId:string)=>{
+    const {entries}=await refreshTreeBranch(response),text=response.editorText??'';
+    setDraft(text,entryCitations(entries,entryId,text));setTreeDialog(false);await reloadSessions(response.snapshot.projectId);
   };
   const canRetryRun=(run:ChatRun)=>!!current&&!!run.userEntryId&&!!run.user.trim()&&!dirty&&['idle','error'].includes(current.status)&&!current.isCompacting&&current.bash?.status!=='running';
   const retryRun=async(run:ChatRun)=>{
@@ -1519,7 +1545,7 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
   };
   const forkRun=async(run:ChatRun)=>{
     if(!current||!run.userEntryId)return;
-    try{const response=await window.revu.agent.forkSession(current.projectId,current.sessionId,run.userEntryId).then(unwrap);await adoptCreatedSession(current.projectId,response.snapshot,response.selectedText);}
+    try{const response=await window.revu.agent.forkSession(current.projectId,current.sessionId,run.userEntryId).then(unwrap);await adoptCreatedSession(current.projectId,response.snapshot,response.selectedText,run.selections);}
     catch(error){notify('error',errorMessage(error));}
   };
   const cloneSession=async(session:PiSessionSummary)=>{
@@ -1605,7 +1631,7 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
     }
     setTrustDialogs(items=>items.slice(1));
   };
-  return <PanelPortal targetWindow={detachedWindow}><ScrollbarScope><CitationPreviews epoch={citationEpoch} tokenize={tokenizeSnapshot}>
+  return <PanelPortal targetWindow={detachedWindow}><ScrollbarScope><CitationPreviews epoch={citationEpoch} tokenize={tokenizeSnapshot} checkTarget={open?checkCitationTarget:undefined}>
     <aside className={`agent-chat ${detachedWindow?'detached':''} ${open?'open':''} ${fileDragActive?'file-drag-active':''}`} style={{width:detachedWindow?'100%':open?width:0}} aria-hidden={!open}
       onDragEnter={event=>{if(event.dataTransfer.types.includes('Files'))setFileDragActive(true);}}
       onDragOver={event=>{if(!event.dataTransfer.types.includes('Files'))return;event.preventDefault();event.dataTransfer.dropEffect='copy';setFileDragActive(true);}}
@@ -1699,7 +1725,7 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
             return null;
           };
           return <section className="agent-run" data-panel-anchor key={run.key} ref={element=>{if(element)runRefs.current.set(run.key,element);else runRefs.current.delete(run.key);}}>
-          {run.user&&<article className="agent-message user"><CitationBubble text={run.user} selections={run.selections} epoch={`${current.sessionId}:${runs.at(-1)?.key}:${runs.at(-1)?.userTimestamp}`} onGoto={target=>onGoto(selectedProjectId,target)} onCopy={text=>void copyMessage(messageKey+'-citation',text)}/>
+          {run.user&&<article className="agent-message user"><CitationBubble text={run.user} selections={run.selections} epoch={`${current.sessionId}:${runs.at(-1)?.key}:${runs.at(-1)?.userTimestamp}`} onGoto={target=>onGoto(selectedProjectId,target)} onCopy={(text,snapshot)=>void copyMessage(messageKey+'-citation',text,snapshot)}/>
             <footer className="agent-user-meta">{run.userTimestamp!==undefined&&<time dateTime={new Date(run.userTimestamp).toISOString()} title={formatFullTime(run.userTimestamp)}>{formatTime(run.userTimestamp)}</time>}
               <button type="button" title={copiedMessageKey===messageKey+'-user'?'Copied':'Copy'} aria-label="Copy user message" onClick={()=>void copyMessage(messageKey+'-user',run.user)}>
                 <Icon name={copiedMessageKey===messageKey+'-user'?'check':'copy'} size={12}/></button>
@@ -1756,10 +1782,10 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
         {selectedProjectId&&draft.length>0&&!bashWarningVisible&&<button className="agent-composer-expand" title={composerExpanded?'Collapse Input':'Expand Input'} aria-label={composerExpanded?'Collapse Input':'Expand Input'}
           onClick={()=>{if(composerExpanded){composerExpansionSource.current=null;composerManuallyCollapsed.current=true;setComposerExpanded(false);}
             else{composerExpansionSource.current='manual';composerManuallyCollapsed.current=false;setComposerExpanded(true);}}}><Icon name={composerExpanded?'collapse':'expand'} size={15}/></button>}
-        <CitationComposer ref={textareaRef} value={draft} freshCitationTail={open&&!activeQuestion&&draftState.freshCitationTail} disabled={!selectedProjectId} onPaste={pasteFiles} onGoto={target=>onGoto(selectedProjectId,target)} onEdit={editCitation} onDelete={ref=>replaceCitation(ref,'')}
+        <CitationComposer ref={textareaRef} value={draft} selections={draftState.items} sourceRoot={selectedProject?.root} freshCitationTail={open&&!activeQuestion&&draftState.freshCitationTail} disabled={!selectedProjectId} onPaste={pasteFiles} onGoto={target=>onGoto(selectedProjectId,target)} onEdit={editCitation} onDelete={ref=>replaceCitation(ref,'')}
           onBlur={event=>{if(!composerRef.current?.contains(event.relatedTarget as Node|null)){setMention(null);setCommandMatch(null);}}}
           onCaret={caret=>{setMention(editMatch(draft,caret)??mentionAt(draft,caret));setCommandMatch(piCommandAt(draft,caret));}}
-          onValue={(text,caret)=>{historyIndex.current=null;setDraft(text,undefined,caret);setMention(editMatch(text,caret)??mentionAt(text,caret));setCommandMatch(piCommandAt(text,caret));setCommandIndex(0);}}
+          onValue={(text,caret,items)=>{historyIndex.current=null;setDraft(text,items,caret);setMention(editMatch(text,caret)??mentionAt(text,caret));setCommandMatch(piCommandAt(text,caret));setCommandIndex(0);}}
           onKeyDown={event=>{
             if(commandMatch){
               if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();setCommandIndex(index=>commandOptions.length?(index+(event.key==='ArrowDown'?1:-1)+commandOptions.length)%commandOptions.length:0);return;}
@@ -1872,7 +1898,7 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
           <div className="context-detail-content">{contextProjectionError?<p className="agent-empty">{contextProjectionError}</p>:!contextProjection?<p className="agent-empty">Loading context projection…</p>:contextProjection.entries.length===0?<p className="agent-empty">No context sources yet.</p>:
             <div className="context-source-list">{contextProjection.entries.map((entry,index)=>{const count=entry.messages.length;const roles=sourceRoles(entry.messages);
               return <details key={`${entry.sourceEntry.id}:${index}`}><summary><span className="context-source-line">
-                <span className={count>0?'context-source-type active':'context-source-type'}>{entry.sourceEntry.type==='custom_message'&&record(entry.sourceEntry).customType==='cite'?'cite':entry.sourceEntry.type}</span>
+                <span className={count>0?'context-source-type active':'context-source-type'}>{entry.sourceEntry.type==='custom_message'&&isCitationType(record(entry.sourceEntry).customType)?String(record(entry.sourceEntry).customType):entry.sourceEntry.type}</span>
                 {roles.map((role,roleIndex)=><span className={`context-source-role role-${role}`} key={roleIndex}>{role}</span>)}
                 <span className="context-source-preview">{sourcePreview(entry.sourceEntry)}</span>
                 {count>0&&<small className="context-source-count">{count} {count===1?'message':'messages'}</small>}
@@ -1916,13 +1942,13 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
       onRename={(session,name)=>void renameSession(session.projectId,session.id,name,session.scope).catch(error=>notify('error',errorMessage(error)))}
       onDelete={deleteSession} onClone={cloneSession} onExport={exportSession}
       onFolderChanged={()=>void reloadSessions(selectedProjectId)} onClose={()=>setSessionDialog(false)}/>}
-      {forkTarget&&<ForkDialog key={forkTarget.sessionId} {...forkTarget} onClose={()=>{setForkTarget(null);focusComposer(draftRef.current.length);}} onFork={async entryId=>{
+      {forkTarget&&<ForkDialog key={forkTarget.sessionId} {...forkTarget} onClose={()=>{setForkTarget(null);focusComposer(draftRef.current.length);}} onFork={async (entryId,entries)=>{
         const response=await window.revu.agent.forkSession(forkTarget.projectId,forkTarget.sessionId,entryId).then(unwrap);
-        await adoptCreatedSession(forkTarget.projectId,response.snapshot,response.selectedText);
+        await adoptCreatedSession(forkTarget.projectId,response.snapshot,response.selectedText,entryCitations(entries,entryId,response.selectedText));
       }}/>}
     {treeDialog&&current&&<SessionTreeDialog projectId={current.projectId} sessionId={current.sessionId} onClose={()=>setTreeDialog(false)}
       summaryOperation={current.summaryOperations.filter(operation=>operation.kind==='branchSummary').at(-1)} summaryNow={summaryWaiting?retryClock:Date.now()} onOpenSummaryJson={openSummaryJson}
-      onNavigated={response=>void adoptTreeNavigation(response)} notify={notify}/>}
+      onNavigated={(response,entryId)=>void adoptTreeNavigation(response,entryId)} notify={notify}/>}
     {!!cwdDialogs.length&&<CwdRecoveryDialog key={cwdDialogs[0].id} request={cwdDialogs[0]} onRespond={async accept=>{await window.revu.agent.respondSessionCwd(cwdDialogs[0].id,accept).then(unwrap);setCwdDialogs(items=>items.slice(1));}}/>}
     {!!trustDialogs.length&&<ProjectTrustDialog key={trustDialogs[0].id??`${trustDialogs[0].projectId}:${trustDialogs[0].sessionId}`} trust={trustDialogs[0].trust} onSave={saveTrust} onClose={()=>void closeTrust()}/>}
     {modelDialog&&selectedProjectId&&<ModelDialog projectId={selectedProjectId} sessionId={selectedSessionId??undefined} onClose={()=>setModelDialog(false)}

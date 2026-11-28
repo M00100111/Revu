@@ -7,7 +7,8 @@ import { monaco, type OpenFile } from './editor';
 import { reviewItems, ReviewActions, PinActions, type ActionHandler,type PinActionHandler } from './ReviewActions';
 import DiffPreview from './DiffPreview';
 import type {PinPlacement} from '../shared/pinLayout';
-import type {CiteRequest} from '../shared/citations';
+import type {CiteRequest,DiffSnapshot} from '../shared/citations';
+import {diffCitation,findCitedChunk} from '../shared/chunkCitation';
 import {chunkCommand} from '../shared/gitStatus';
 import StageChunkPrompt,{stageUnavailable,type StageChunkSelection} from './StageChunkPrompt';
 import ConflictEditor from './ConflictEditor';
@@ -20,7 +21,7 @@ export default function EditorArea({file,dark,editorRef,tick,onAction,onReviewRe
   file:OpenFile;dark:boolean;editorRef:MutableRefObject<monaco.editor.IStandaloneCodeEditor|null>;
   tick:number;onAction:ActionHandler;onReviewReveal:(itemId:string)=>void;
   expandedRecords:ReadonlySet<string>;onToggleReviewPreview:(itemId:string)=>void;
-  reveal?:{line:number;lastLine?:number;href?:string;pinId?:string};fontSize:number;pins?:PinPlacement[];keptIds:ReadonlySet<string>;readOnly?:boolean;onCite?:(request:CiteRequest)=>void;
+  reveal?:{line:number;lastLine?:number;href?:string;pinId?:string;diff?:DiffSnapshot};fontSize:number;pins?:PinPlacement[];keptIds:ReadonlySet<string>;readOnly?:boolean;onCite?:(request:CiteRequest)=>void;
   onPinAction:PinActionHandler;onPinSource:(pin:PinPlacement)=>void;
   onStageFinished?:(file:OpenFile,error?:string)=>void;
 }){
@@ -184,6 +185,20 @@ export default function EditorArea({file,dark,editorRef,tick,onAction,onReviewRe
     if(!editor||!reveal||lastReveal.current===reveal)return;
     const go=()=>{
       if(editor.getModel()!==file.model||lastReveal.current===reveal)return;
+      if(reveal.diff){
+        if(file.computing || file.syncing)return;
+        const item=!file.conflict&&!file.diffError&&!file.syncError&&findCitedChunk(reveal.diff,file.baseline,file.model.getValue(),reviewItems(file));
+        if(item){
+          const portal=portals.find(entry=>entry.item===item);
+          if(!portal?.toolbarNode.isConnected)return;
+          const position=file.model.getPositionAt(item.start);
+          editor.setPosition(position);
+          editor.revealLineInCenter(position.lineNumber);
+          for(const entry of portals)entry.toolbarNode.parentElement?.classList.toggle('active',entry===portal);
+        }
+        lastReveal.current=reveal;
+        return;
+      }
       const pin=requestedPin;
       if((reveal.href||reveal.pinId)&&!pin)return;
       const line=Math.max(1,Math.min(pin?.line??reveal.line,file.model.getLineCount()));
@@ -210,6 +225,11 @@ export default function EditorArea({file,dark,editorRef,tick,onAction,onReviewRe
     for(const portal of portals)portal.toolbarNode.parentElement?.classList.toggle('active',portal.item.id===itemId);
     onReviewReveal(itemId);
   };
+  function citeChunk(item:Chunk|ReviewRecord){
+    if(!onCite||stageUnavailable(file)||!reviewItems(file).includes(item))return;
+    const selection=diffCitation(file.path,file.model.getLanguageId(),file.baseline,file.model.getValue(),item);
+    onCite({projectId:file.project.id,path:file.path,selection});
+  }
   return <><Editor path={file.model.uri.toString()} theme={dark?'revu-dark':'revu-light'}
     keepCurrentModel saveViewState
     onMount={instance=>{editorRef.current=instance;setEditor(instance);}}
@@ -225,12 +245,16 @@ export default function EditorArea({file,dark,editorRef,tick,onAction,onReviewRe
       ? createPortal(<PinActions pin={item} kept={keptIds.has(item.id)} onAction={onPinAction} onSource={onPinSource}
         onReveal={()=>revealItem(item.id,item.line)}/>,toolbarNode,item.id):<Fragment key={item.id}>
       {createPortal(<ReviewActions file={file} item={item} onAction={(...args)=>actionRef.current(...args)}
-        chunkActions={workingChunks&&(!('decision' in item)||item.decision==='accepted')&&
+        chunkActions={workingChunks&&<>
+          {(!('decision' in item)||item.decision==='accepted')&&
           <button type="button" className="chunk-stage-button" title={chunkCommand} disabled={!!stageSelection||stageUnavailable(file)}
             onClick={event=>{
               if(stageUnavailable(file)||!file.baselineHash)return;
               setStageSelection({file,anchor:event.currentTarget,request:{indexHash:file.baselineHash,diskHash:file.synced.hash,chunk:{...item}}});
             }}>Stage</button>}
+          {onCite&&<button type="button" className="chunk-cite-button" disabled={stageUnavailable(file)}
+            onClick={()=>citeChunk(item)}>Cite</button>}
+        </>}
         onReveal={()=>revealItem(item.id,file.model.getPositionAt(item.start).lineNumber)}
         detailsExpanded={'decision' in item&&expandedRecords.has(item.id)}
         onToggleDetails={'decision' in item?()=>onToggleReviewPreview(item.id):undefined}
@@ -244,7 +268,7 @@ export default function EditorArea({file,dark,editorRef,tick,onAction,onReviewRe
       {previewNode&&createPortal(<DiffPreview oldText={item.oldText} newText={item.newText}
         showAfter={'decision' in item} highlightChanges={item.kind==='modify'}/>,previewNode)}
     </Fragment>)}
-    {!readOnly&&editor&&file.conflict&&<ConflictEditor editor={editor} file={file} review={file.conflict}/>}
+    {!readOnly&&editor&&file.conflict&&<ConflictEditor editor={editor} file={file} review={file.conflict} onCite={onCite}/>}
     {stageSelection?.file===file&&onStageFinished&&!file.conflict&&<StageChunkPrompt selection={stageSelection}
       toolbar={portals.find(portal=>portal.item.id===stageSelection.request.chunk.id)?.toolbarNode}
       onClose={closeStagePrompt} onFinished={onStageFinished}/>}

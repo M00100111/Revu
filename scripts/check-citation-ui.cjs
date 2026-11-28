@@ -75,11 +75,12 @@ app.whenReady().then(async()=>{
     assert.equal(await evaluate(`document.querySelector('.citation-composer [aria-label="Delete reference"]').click();await wait();return document.querySelector('output').textContent;`),'Review  and  later');
     assert.equal(await evaluate(`const edit=document.querySelector('.citation-composer'),data=new DataTransfer();edit.focus();data.setData('text/plain','@“some dir/a.py”#L3-L4');edit.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));await wait();return edit.querySelector('[data-raw]').dataset.raw;`),'@“some dir/a.py”#L3-L4');
     const chatBundle=buildSync({entryPoints:['tests/fixtures/citationChatUi.tsx'],bundle:true,write:false,jsx:'automatic',define:{'process.env.NODE_ENV':'"production"','import.meta.url':JSON.stringify(pathToFileURL(resolve('src/Icon.tsx')).href)}});
-    const loadChat=async(resetToolbar=false)=>{
+    const loadChat=async(resetToolbar=false, messages=[])=>{
       await window.loadURL(pathToFileURL(resolve('tests/fixtures/citationUi.html')).href);await web.insertCSS(readFileSync('src/styles.css','utf8'));
+      await web.executeJavaScript("localStorage.removeItem('revu-recent-chat-projects')");
       await web.insertCSS('main .agent-chat { height: calc(100vh - 32px); }');
       if(resetToolbar)await web.executeJavaScript("for(const id of ['commands','mention','choose-file','direct-bash'])localStorage.removeItem('revu-show-chat-'+id);");
-      await web.executeJavaScript(`window.calls=[];window.revu={
+      await web.executeJavaScript(`window.calls=[];window.fixtureMessages=${JSON.stringify(messages)};window.revu={
       invoke:async({action,projectId,prefix,searchProject})=>{
         if(action!=='chatDirectory')return {ok:true,value:[]};
         const root='D:/work/'+projectId,other=projectId==='Test1'?'Test2':'Test1';
@@ -93,8 +94,8 @@ app.whenReady().then(async()=>{
         return {ok:true,value:{directory,breadcrumbs,entries:entries.map(path=>({path,kind:path.endsWith('/')?'directory':'file'}))}};
       },
       chooseChatFiles:async(...args)=>{calls.push(['choose',...args]);return window.picked??[];},
-      agent:new Proxy({onEvent:()=>()=>{}},{get:(target,method)=>target[method]??(async(projectId,sessionId)=>{
-        calls.push([method,projectId,sessionId]);const value=method==='latestSession'?{id:'first',ready:true}:['openSession','getSessionSnapshot'].includes(method)?{projectId,sessionId,name:sessionId,messages:[],status:'idle',availableThinkingLevels:[],thinkingLevel:'medium'}:method==='getEntries'?{entries:[],leafId:null}:method==='listSessions'?{sessions:[]}:[];return {ok:true,value};})})};void 0;`);
+      agent:new Proxy({onEvent:()=>()=>{}},{get:(target,method)=>target[method]??(async(projectId,sessionId,...args)=>{
+        calls.push([method,projectId,sessionId,...args]);const value=method==='latestSession'?{id:'first',ready:true}:['openSession','getSessionSnapshot'].includes(method)?{projectId,sessionId,name:sessionId,messages:projectId==='Test1'?window.fixtureMessages:[],status:'idle',availableThinkingLevels:[],thinkingLevel:'medium'}:method==='getEntries'?{entries:[],leafId:null}:method==='listSessions'?{sessions:[]}:[];return {ok:true,value};})})};void 0;`);
       await web.executeJavaScript(chatBundle.outputFiles[0].text);
     };
     await loadChat(true);
@@ -204,11 +205,11 @@ app.whenReady().then(async()=>{
     assert.deepEqual(await toolbarButtons(),labels);
     await evaluate("document.querySelector('details:has(.chat-toolbar-settings)').open=true;");
     for(const [index,label] of labels.entries()){
-      await clickSidebarItem('.chat-toolbar-settings [aria-label="'+label+'"]','left');
+      await clickSidebarItem('.chat-toolbar-settings [aria-label="'+label+'"] [data-option="off"]','left');
       assert.deepEqual(await toolbarButtons(),labels.slice(index+1));
     }
     await loadChat();assert.deepEqual(await toolbarButtons(),[]);
-    assert.equal(await evaluate("return document.querySelectorAll('.chat-toolbar-settings input:checked').length;"),0);
+    assert.equal(await evaluate("return document.querySelectorAll('.chat-toolbar-settings [data-option=off][aria-pressed=true]').length;"),labels.length);
     await clearDraft();await web.insertText('@');assert.deepEqual(await crumbs(),['work','Test1']);
     await clickSidebarItem('.chat-path-choose','left');
     assert.deepEqual(await evaluate("return calls.filter(row=>row[0]==='choose').at(-1);"),['choose','Test1',{startDirectory:'D:/work/Test1'}]);
@@ -217,9 +218,10 @@ app.whenReady().then(async()=>{
     assert.equal(await evaluate("return calls.some(row=>row[0]==='bash');"),true);
     await evaluate("document.querySelector('details:has(.chat-toolbar-settings)').open=true;");
     for(const [index,label] of labels.entries()){
-      await clickSidebarItem('.chat-toolbar-settings [aria-label="'+label+'"]','left');
+      await clickSidebarItem('.chat-toolbar-settings [aria-label="'+label+'"] [data-option="on"]','left');
       assert.deepEqual(await toolbarButtons(),labels.slice(0,index+1));
     }
-    assert.deepEqual(errors,[]);console.log('Citation UI checks passed, including directory return selection, keyboard wrapping and persisted toolbar settings.');
+    await require('./check-citation-snapshots.cjs')({loadChat,web,evaluate,clearDraft});
+    assert.deepEqual(errors,[]);console.log('Citation UI checks passed, including mixed snapshots and cross-chat paste.');
   }finally{window.destroy();}
 }).then(()=>app.exit(0)).catch(error=>{console.error(error);app.exit(1);});

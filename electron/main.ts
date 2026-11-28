@@ -114,13 +114,14 @@ async function invoke(body:Record<string,any>){
   const project=workspace.get(body.projectId);
   switch(body.action){
     case 'checkCitation':
+    case 'checkExternalCitation':
     case 'revealExternalCitation':{
-      const external=body.action==='revealExternalCitation';
+      const external=body.action!=='checkCitation';
       if(typeof body.path!=='string'||(external&&!isAbsolute(body.path)))throw new HttpError(400,'Invalid citation path.');
       const path=external?normalize(body.path):await workspace.path(project,body.path);
       const info=await stat(path);
       if(body.directory?!info.isDirectory():!info.isFile())throw new HttpError(404,'The cited file or folder no longer exists.');
-      if(external){
+      if(body.action==='revealExternalCitation'){
         if(info.isDirectory()){const error=await shell.openPath(path);if(error)throw new Error(error);}
         else shell.showItemInFolder(path);
       }
@@ -352,9 +353,9 @@ ipcMain.handle('revu:open-external',async(_event,value:unknown)=>{
     await shell.openExternal(url.toString());return true;
   }catch{return false;}
 });
-ipcMain.handle('revu:copy-text',(_event,value:unknown)=>{
+ipcMain.handle('revu:copy-text',async(_event,value:unknown)=>{
   if(typeof value!=='string')return false;
-  try{clipboard.writeText(value);return true;}catch{return false;}
+  try{await clipboard.writeText(value);return true;}catch{return false;}
 });
 ipcMain.handle('revu:choose-chat-files',async(event,projectId:unknown,picker?:ChatFilePickerOptions)=>{
   if(typeof projectId!=='string')return [];

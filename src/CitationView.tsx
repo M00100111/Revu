@@ -1,5 +1,5 @@
 import {usePanelWindow} from './PanelPortal';
-import {createContext,Fragment,useContext,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
+import {createContext,Fragment,useContext,useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {copyReference,references,type CitationReference,type CiteTarget,type DraftSelection} from '../shared/citations';
 import Icon from './Icon';
@@ -7,9 +7,29 @@ import {CitationCode,type SnapshotTokenizer} from './CitationCode';
 
 type Preview={anchor:HTMLElement;snapshot:DraftSelection};
 const PreviewContext=createContext<(preview:Preview)=>void>(()=>{});
-export function CitationPreviews({epoch,children,tokenize}:{epoch:string;children:ReactNode;tokenize?:SnapshotTokenizer}){
+type CheckTarget=(ref:CiteTarget,refresh?:boolean)=>Promise<boolean>;
+const TargetContext=createContext<CheckTarget|undefined>(undefined);
+export function CitationPreviews({epoch,children,tokenize,checkTarget}:{epoch:string;children:ReactNode;tokenize?:SnapshotTokenizer;checkTarget?:CheckTarget}){
   const panelWindow=usePanelWindow();
   const [preview,setPreview]=useState<Preview|null>(null),panel=useRef<HTMLElement>(null);
+  const [fileRevision,setFileRevision]=useState(0);
+  useEffect(()=>{
+    if(!checkTarget)return;
+    let timer:number|undefined;
+    const invalidate=()=>{if(timer===undefined)timer=panelWindow.setTimeout(()=>{timer=undefined;setFileRevision(n=>n+1);},120);};
+    const unsubscribe=window.revu?.onProjectChanged?.(invalidate);
+    panelWindow.addEventListener('focus',invalidate);
+    return ()=>{unsubscribe?.();panelWindow.removeEventListener('focus',invalidate);panelWindow.clearTimeout(timer);};
+  },[checkTarget,panelWindow]);
+  const exists=useMemo<CheckTarget|undefined>(()=>{
+    if(!checkTarget)return;
+    const paths=new Map<string,Promise<boolean>>();
+    return (ref,refresh)=>{
+      const cached=paths.get(ref.path);
+      if(cached&&!refresh)return cached;
+      const pending=checkTarget(ref);paths.set(ref.path,pending);return pending;
+    };
+  },[checkTarget,fileRevision]);
   useLayoutEffect(()=>setPreview(null),[epoch]);
   useLayoutEffect(()=>{
     if(!preview||!panel.current)return;
@@ -33,22 +53,45 @@ export function CitationPreviews({epoch,children,tokenize}:{epoch:string;childre
     panelWindow.document.addEventListener('keydown',escape,true);panelWindow.document.addEventListener('pointerdown',dismiss);
     return()=>{observer.disconnect();panelWindow.removeEventListener('scroll',position,true);panelWindow.removeEventListener('resize',position);panelWindow.document.removeEventListener('keydown',escape,true);panelWindow.document.removeEventListener('pointerdown',dismiss);};
   },[preview,panelWindow]);
-  return <PreviewContext.Provider value={next=>setPreview(current=>current?.anchor===next.anchor?null:next)}>{children}
-    {preview&&createPortal(<aside role="dialog" aria-label="Code snapshot" ref={panel} data-app-scrollbars className="citation-preview"><CitationCode snapshot={preview.snapshot} tokenize={tokenize}/></aside>,panelWindow.document.body)}
-  </PreviewContext.Provider>;
+  return <TargetContext.Provider value={exists}><PreviewContext.Provider value={next=>setPreview(current=>current?.anchor===next.anchor?null:next)}>{children}
+    {preview&&createPortal(<aside role="dialog" aria-label={preview.snapshot.customType==='cite_conflict'?'Conflict':preview.snapshot.customType==='cite_diff'?'Diff snapshot':'Code snapshot'} ref={panel} data-app-scrollbars className="citation-preview"><CitationCode snapshot={preview.snapshot} tokenize={tokenize}/></aside>,panelWindow.document.body)}
+  </PreviewContext.Provider></TargetContext.Provider>;
 }
-export function CitationChip({reference,onGoto,onEdit,onCopy,onDelete,onView}:{reference:CitationReference;onGoto:(target:CiteTarget)=>void;onEdit?:()=>void;onCopy?:()=>void;onDelete?:()=>void;onView?:(anchor:HTMLElement)=>void}){
+export function CitationChip({reference,snapshot,onGoto,onEdit,onCopy,onDelete,onView}:{reference:CitationReference;snapshot?:DraftSelection;onGoto:(target:CiteTarget)=>void;onEdit?:()=>void;onCopy?:()=>void;onDelete?:()=>void;onView?:(anchor:HTMLElement)=>void}){
   const chip=useRef<HTMLSpanElement>(null);
-  const label='@'+(reference.path.replace(/\/$/,'').split('/').at(-1)??reference.path)+(reference.directory?'/':'')+(reference.line?`:${reference.line}`+(reference.lastLine!==reference.line?`–${reference.lastLine}`:''):'');
-  return <span ref={chip} className="cite-chip" contentEditable={false} tabIndex={0} role="group" aria-label={reference.raw} title={reference.raw}><span className="cite-label">{label}</span><span className="cite-tools">
-    <button type="button" title="Go to" aria-label="Go to" onClick={()=>onGoto(reference)}><Icon name="goTo" size={16}/></button>
+  const check=useContext(TargetContext);
+  const [available,setAvailable]=useState<boolean|null>(null);
+  const [inspecting,setInspecting]=useState(false);
+  const gitSnapshot=snapshot?.customType==='cite_diff'||snapshot?.customType==='cite_conflict';
+  const {path,directory,line,lastLine}=reference;
+  useEffect(()=>{
+    if(!gitSnapshot||!check)return;
+    let active=true;
+    void check({path,directory},inspecting).then(value=>{if(active)setAvailable(value);})
+      .catch(()=>{if(active)setAvailable(false);});
+    return ()=>{active=false;};
+  },[check,path,directory,gitSnapshot,inspecting]);
+  const filename=(path.replace(/\/$/,'').split('/').at(-1)??path)+(directory?'/':'');
+  const location=filename+(line?':'+line+(lastLine!==line?'–'+lastLine:''):'');
+  let label:ReactNode='@'+location;
+  if(snapshot?.customType==='cite_diff')label=<><strong data-kind={snapshot.kind}>{{add:'A',modify:'M',delete:'D'}[snapshot.kind]}</strong>{' '+location}
+    {snapshot.after.lineCount>0&&<span data-kind="add">{' +'+snapshot.after.lineCount}</span>}
+    {snapshot.before.lineCount>0&&<span data-kind="delete">{' −'+snapshot.before.lineCount}</span>}</>;
+  if(snapshot?.customType==='cite_conflict')label=<><strong data-kind="conflict">C</strong>{' '+location}
+    {snapshot.choice&&' · '+snapshot.choice[0].toUpperCase()+snapshot.choice.slice(1)}</>;
+  return <span ref={chip} className="cite-chip" contentEditable={false} tabIndex={0} role="group" aria-label={reference.raw} title={reference.raw}
+    data-citation-kind={snapshot?.customType??'cite'} onMouseEnter={()=>setInspecting(true)} onMouseLeave={()=>setInspecting(false)}
+    onFocus={()=>setInspecting(true)} onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node|null))setInspecting(false);}}>
+    <span className="cite-label">{label}</span><span className="cite-tools">
+    <button type="button" title="Go to" aria-label="Go to" disabled={!!check&&gitSnapshot&&available!==true}
+      onClick={()=>onGoto(snapshot?{...reference,snapshot}:reference)}><Icon name="goTo" size={16}/></button>
     {onEdit&&!reference.line&&<button type="button" title="Editor" aria-label="Edit reference" onMouseDown={event=>event.preventDefault()} onClick={onEdit}><Icon name="editReference" size={12}/></button>}
     {onView&&<button type="button" title="View snapshot" aria-label="View snapshot" onClick={()=>{if(chip.current)onView(chip.current);}}><span className="citation-view-ink"><Icon name="view" size={13}/></span></button>}
     {onCopy&&<button type="button" title="Copy reference" aria-label="Copy reference" onClick={onCopy}><span className="citation-copy-ink"><Icon name="copy" size={13}/></span></button>}
     {onDelete&&<button type="button" title="Delete reference" aria-label="Delete reference" onClick={onDelete}><Icon name="delete" size={13}/></button>}
   </span></span>;
 }
-export function CitationBubble({text,selections=[],epoch,onGoto,onCopy}:{text:string;selections?:DraftSelection[];epoch:string;onGoto:(target:CiteTarget)=>void;onCopy:(text:string)=>void}){
+export function CitationBubble({text,selections=[],epoch,onGoto,onCopy}:{text:string;selections?:DraftSelection[];epoch:string;onGoto:(target:CiteTarget)=>void;onCopy:(text:string,snapshot?:DraftSelection)=>void}){
   const showPreview=useContext(PreviewContext);
   const [expanded,setExpanded]=useState<Set<number>>(()=>new Set());
   useEffect(()=>setExpanded(new Set()),[epoch]);
@@ -56,7 +99,7 @@ export function CitationBubble({text,selections=[],epoch,onGoto,onCopy}:{text:st
   const parts:React.ReactNode[]=[];
   const renderText=(start:number,end:number)=>{
     let cursor=start;for(const ref of references(text.slice(start,end))){const offset=start+ref.offset;const snapshot=selections.find(item=>item.offset===offset);parts.push(text.slice(cursor,offset));
-      parts.push(<CitationChip key={offset} reference={ref} onGoto={onGoto} onCopy={()=>onCopy(copyReference(ref))}
+      parts.push(<CitationChip key={offset} reference={ref} snapshot={snapshot} onGoto={onGoto} onCopy={()=>onCopy(copyReference(ref),snapshot)}
         onView={snapshot&&ref.line?anchor=>showPreview({anchor,snapshot}):undefined}/>);cursor=offset+ref.raw.length;
     }parts.push(text.slice(cursor,end));
   };

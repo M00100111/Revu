@@ -29,7 +29,7 @@ export function RenameSessionDialog({name,onSave,onClose}:{name:string;onSave:(n
   </div>;
 }
 
-export function ForkDialog({projectId,sessionId,onFork,onClose}:{projectId:string;sessionId:string;onFork:(entryId:string)=>Promise<void>;onClose:()=>void}){
+export function ForkDialog({projectId,sessionId,onFork,onClose}:{projectId:string;sessionId:string;onFork:(entryId:string,entries:PiEntriesResponse['entries'])=>Promise<void>;onClose:()=>void}){
   const [entries,setEntries]=useState<PiEntriesResponse>({entries:[],leafId:null});const [query,setQuery]=useState('');const [selected,setSelected]=useState('');
   const [loading,setLoading]=useState(true);const [busy,setBusy]=useState(false);const [error,setError]=useState('');useEscape(onClose,busy);
   useEffect(()=>{let cancelled=false;void window.revu.agent.getEntries(projectId,sessionId).then(response=>{
@@ -40,7 +40,7 @@ export function ForkDialog({projectId,sessionId,onFork,onClose}:{projectId:strin
     const content=message.content;const text=typeof content==='string'?content:Array.isArray(content)?content.map(block=>block?.type==='text'?String(block.text??''):'').join(''):'';
     return text?[{id:entry.id,text}]:[];
   }).filter(item=>query.toLocaleLowerCase().split(/\s+/).every(term=>item.text.toLocaleLowerCase().includes(term))),[entries,query]);
-  const fork=async(id:string)=>{if(busy)return;setBusy(true);setError('');try{await onFork(id);onClose();}catch(error){setError(errorText(error));}finally{setBusy(false);}};
+  const fork=async(id:string)=>{if(busy)return;setBusy(true);setError('');try{await onFork(id,entries.entries);onClose();}catch(error){setError(errorText(error));}finally{setBusy(false);}};
   return <div className="agent-modal-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget&&!busy)onClose();}}>
     <section className="agent-modal session-tree-dialog fork-dialog" role="dialog" aria-modal="true" aria-label="Fork">
       <header><strong>Fork</strong><button className="agent-icon-button" disabled={busy} onClick={onClose} aria-label="Close"><Icon name="close" size={15}/></button></header>

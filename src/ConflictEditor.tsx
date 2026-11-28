@@ -2,6 +2,8 @@ import {useLayoutEffect,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {conflictEdit,conflictItems,type ConflictChoice,type ConflictItem,type ConflictReview} from '../shared/gitConflicts';
 import {monaco,type OpenFile} from './editor';
+import {conflictCitation} from '../shared/chunkCitation';
+import type {CiteRequest} from '../shared/citations';
 import './ConflictEditor.css';
 
 interface Zone {
@@ -13,8 +15,8 @@ interface Zone {
 }
 const choices:ConflictChoice[]=['Current','Incoming','Both'];
 
-export default function ConflictEditor({editor,file,review}:{
-  editor:monaco.editor.IStandaloneCodeEditor;file:OpenFile;review:ConflictReview;
+export default function ConflictEditor({editor,file,review,onCite}:{
+  editor:monaco.editor.IStandaloneCodeEditor;file:OpenFile;review:ConflictReview;onCite?:(request:CiteRequest)=>void;
 }){
   const [zones,setZones]=useState<Zone[]>([]);
   const model=file.model;
@@ -108,8 +110,15 @@ export default function ConflictEditor({editor,file,review}:{
     editor.setScrollTop(Math.max(0,editor.getTopForLineNumber(zone.first,true)-editor.getLayoutInfo().height/3));
     zone.toolbar.querySelector<HTMLButtonElement>('button:last-child')?.focus({preventScroll:true});
   }
+  const citeUnavailable=()=>file.dirty||file.saving||file.syncing||!!(file.reason||file.syncError);
+  function cite(item:ConflictItem) {
+    if(!onCite||citeUnavailable()||file.conflict!==review||editor.getModel()!==model||
+      model.getValue()!==review.text||!conflictItems(review).includes(item))return;
+    onCite({projectId:file.project.id,path:file.path,selection:conflictCitation(file.path,model.getLanguageId(),review.text,item)});
+  }
   return <>{zones.map(({item,toolbar},i)=>createPortal(<div className="review-actions conflict-actions">
     <span className="review-state">{'choice' in item?'Resolved · '+item.choice:'Conflict'}</span>
+    {onCite&&<button type="button" className="chunk-cite-button" disabled={citeUnavailable()} onClick={()=>cite(item)}>Cite</button>}
     <span className="conflict-toolbar-space"/>
     {('choice' in item?['Undo'] as const:choices).map(action=><button type="button" key={action}
       disabled={file.saving||file.syncing||!!file.reason} onClick={()=>apply(item,action)}>{action}</button>)}

@@ -113,7 +113,7 @@ const activePath=(tree:PiSessionTreeNode[],leafId:string|null)=>{const byId=new 
   const result=new Set<string>();let current=leafId;while(current){const entry=byId.get(current);if(!entry)break;result.add(current);current=entry.parentId;}return result;};
 
 export default function SessionTreeDialog({projectId,sessionId,onClose,onNavigated,notify,summaryOperation,summaryNow,onOpenSummaryJson}:{
-  projectId:string;sessionId:string;onClose:()=>void;onNavigated:(response:PiTreeNavigationResponse)=>void;notify:Notify;
+  projectId:string;sessionId:string;onClose:()=>void;onNavigated:(response:PiTreeNavigationResponse,entryId:string)=>void;notify:Notify;
   summaryOperation?:SummaryOperation;summaryNow:number;onOpenSummaryJson:(operation:SummaryOperation)=>void;
 }){
   const [tree,setTree]=useState<PiSessionTreeResponse>({tree:[],leafId:null});const [loading,setLoading]=useState(true);
@@ -138,7 +138,7 @@ export default function SessionTreeDialog({projectId,sessionId,onClose,onNavigat
     const result=await window.revu.agent.navigateSessionTree(projectId,sessionId,navigationTarget.entry.id,summarize,customInstructions).then(value=>{
       if(!value.ok)throw new Error(value.error||'Session tree navigation failed.');return value.value!;});
     setTree({tree:result.tree,leafId:result.leafId});if(result.cancelled||result.aborted){setNavigationTarget(null);notify('info','Branch navigation cancelled.');return;}
-    onNavigated(result);
+    onNavigated(result,navigationTarget.entry.id);
   }catch(error){notify('error',error instanceof Error?error.message:String(error));}finally{setNavigating(false);setCancelling(false);}};
   const abortNavigation=async()=>{setCancelling(true);try{await window.revu.agent.abortSessionTreeNavigation(projectId,sessionId).then(result=>{
     if(!result.ok)throw new Error(result.error||'Could not cancel branch summarization.');});}catch(error){setCancelling(false);notify('error',error instanceof Error?error.message:String(error));}};

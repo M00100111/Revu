@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import {locateCitation,projectRelativePath,type CiteRequest,type CiteTarget} from '../shared/citations';
+import {locateCitation,projectRelativePath,type CiteRequest,type CiteTarget,type DiffSnapshot} from '../shared/citations';
 import { fileMenuTargets, updateFileTabs } from './editorTabs';
 import { defineRevuThemes, monaco, tokenizeSnapshot, type OpenFile, type Project } from './editor';
 import { api, errorMessage } from './files';
@@ -100,7 +100,7 @@ export default function App(){
   const [agentNavigation,setAgentNavigation]=useState<AgentNavigationRequest|null>(null);
   const [agentWidth,setAgentWidth]=useState(()=>savedWidth('revu-agent-width',400));
   const [picking,setPicking]=useState(false);
-  const [reveal,setReveal]=useState<{id:string;line:number;lastLine?:number;href?:string;pinId?:string}|null>(null);
+  const [reveal,setReveal]=useState<{id:string;line:number;lastLine?:number;href?:string;pinId?:string;diff?:DiffSnapshot}|null>(null);
   const [citeRequest,setCiteRequest]=useState<CiteRequest>();
   const lastRevealedTab=useRef<string|null>(null);
   const [treeTarget,setTreeTarget]=useState<{projectId:string|null;path:string;token:number;fromEditor?:boolean}>();
@@ -515,7 +515,14 @@ export default function App(){
       setPanel('files');expandTreePath(project,path,target.directory);
       setTreeTarget({projectId:project.id,path,token:performance.now()});
       if(target.directory){selectProject(project.id);return;}
-      const file=await workspace.load(project,path);if(file.model.isDisposed())return;showFile(file,'preview');if(target.line)setReveal({id:file.id,line:target.line,lastLine:target.lastLine??target.line});
+      const file=await workspace.load(project,path);
+      if(file.model.isDisposed())return;
+      showFile(file,'preview');
+      if(target.snapshot?.customType==='cite_diff'){
+        setReveal({id:file.id,line:target.snapshot.startLine,diff:target.snapshot});
+      }else if(target.line){
+        setReveal({id:file.id,line:target.line,lastLine:target.lastLine??target.line});
+      }
     }catch(error){notifyError(errorMessage(error));}
   }
   async function openCode(target:PinTarget){

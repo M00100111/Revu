@@ -257,9 +257,9 @@ kbd { font: inherit; border: 1px solid var(--border); border-radius: 3px; paddin
 .inline-review { z-index: 5; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); background: var(--panel); }
 .inline-review-toolbar { max-width: none; }
 .inline-review[data-chunk-id]:not(:hover):not(:focus-within):not(.chunk-hovered) .review-actions button:not(.review-record-toggle) { opacity: 0; pointer-events: none; }
-.inline-review .review-actions .chunk-stage-button { border: 0; background: transparent; color: var(--text); }
-.inline-review .review-actions .chunk-stage-button:hover:enabled { text-decoration: underline; background: transparent; }
-.inline-review .review-actions .chunk-stage-button:disabled { color: var(--muted); }
+.inline-review .review-actions :is(.chunk-stage-button,.chunk-cite-button) { border: 0; background: transparent; color: var(--text); }
+.inline-review .review-actions :is(.chunk-stage-button,.chunk-cite-button):hover:enabled { text-decoration: underline; background: transparent; }
+.inline-review .review-actions :is(.chunk-stage-button,.chunk-cite-button):disabled { color: var(--muted); }
 .stage-chunk-prompt { position: fixed; z-index: 80; padding: 9px 11px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--text); box-shadow: 0 3px 12px #0002; font-size: 12px; }
 .stage-chunk-prompt > div { display: flex; gap: 5px; justify-content: flex-end; margin-top: 7px; }
 .stage-chunk-prompt button { padding: 4px 8px; border-radius: 4px; }
@@ -647,6 +647,21 @@ kbd { font: inherit; border: 1px solid var(--border); border-radius: 3px; paddin
 .cite-details code { display:block; font:12px/1.5 var(--editor-font-family); }
 .citation-preview { position:fixed; z-index:2250; width:max-content; max-width:min(620px,calc(100vw - 16px)); max-height:min(50vh,440px); overflow:auto; border:1px solid var(--border); border-radius:7px; background:var(--bg); color:var(--text); box-shadow:0 3px 12px #0002; user-select:text; }
 .citation-caption { padding:6px 10px 5px; font:400 11px/1.4 var(--ui-font-family); color:var(--muted); overflow-wrap:anywhere; }
+.cite-chip:is([data-citation-kind="cite_diff"],[data-citation-kind="cite_conflict"]) .cite-label { color:var(--text); }
+.cite-label [data-kind="add"] { color:var(--status-done); }
+.cite-label [data-kind="modify"] { color:var(--status-question); }
+.cite-label [data-kind="delete"] { color:var(--status-error); }
+.cite-label [data-kind="conflict"] { color:#806500; }
+:root[data-theme="dark"] .cite-label [data-kind="conflict"] { color:#F2CC60; }
+.cite-tools button:disabled { opacity:.35; cursor:default; }
+.citation-git-preview { min-width:min(230px,100%); }
+.citation-git-preview > header { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px; padding:7px 10px; overflow-wrap:anywhere; font-size:12px; }
+.citation-git-preview > header span,.citation-git-preview small { color:var(--muted); font-weight:400; }
+.citation-git-preview > section { border-top:1px solid var(--border); }
+.citation-git-preview h4 { display:flex; align-items:baseline; gap:6px; margin:0; padding:4px 10px; color:var(--muted); font-size:11px; }
+.citation-git-preview pre { margin:0; padding:0 10px 6px; font:12px/1.5 var(--editor-font-family); tab-size:4; }
+.citation-git-preview [data-side="before"] { background:color-mix(in srgb,var(--status-error) 6%,var(--bg)); }
+.citation-git-preview [data-side="after"] { background:color-mix(in srgb,var(--status-done) 6%,var(--bg)); }
 .citation-listing { display:grid; grid-template-columns:max-content max-content; column-gap:12px; padding:7px 12px 8px 10px; overflow-x:auto; background:color-mix(in srgb,var(--text) 3%,var(--bg)); font:12px/1.6 var(--editor-font-family); text-align:left; }
 .citation-listing pre,.citation-listing code { margin:0; white-space:pre; font:inherit; tab-size:4; }
 .citation-line-numbers { text-align:right; opacity:.65; color:var(--muted); user-select:none; font-variant-numeric:tabular-nums; }

@@ -5,7 +5,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import {CitationBubble} from '../src/CitationView';
 import {snapshotLines} from '../src/CitationCode';
 import {buildRuns,withSnapshot} from '../src/AgentChat';
-import {citePath,copyReference,inputText,locateCitation,packInput,referenceText,references,shiftSelections,unpackInput} from '../shared/citations';
+import {citePath,copyReference,decodeCitationMessage,inputText,isCitationSnapshot,locateCitation,packInput,referenceText,references,shiftSelections,unpackInput,type DraftSelection} from '../shared/citations';
 
 const selected={path:'some dir/price.ts',language:'typescript',text:'price',startLine:12,startColumn:8,endLine:13,endColumn:1,offset:0};
 const token=referenceText(selected.path,selected);
@@ -33,6 +33,32 @@ test('queued snapshots have distinct delivery IDs even for identical text; plain
   const first=packInput(token,[selected]),second=packInput(token,[{...selected,text:'new version'}]);
   assert.notEqual(unpackInput(first)?.deliveryId,unpackInput(second)?.deliveryId);assert.equal(inputText(first),token);
   assert.equal(packInput(token,[]),token);assert.equal(inputText(packInput(first,[])),first);
+});
+test('identical location tokens retain the snapshot at the surviving offset, including an empty resolved conflict',()=>{
+  const base={path:'sample.ts',language:'typescript',startLine:12,endLine:13};
+  const diff:DraftSelection={...base,customType:'cite_diff',offset:0,kind:'delete',reviewState:'rejected',
+    before:{text:'abc\ndef\n',startLine:12,lineCount:2},after:{text:'',startLine:12,lineCount:0}};
+  const token=referenceText(base.path,diff);
+  assert.equal(token,'@"sample.ts"#L12-L13');
+  const conflict:DraftSelection={...base,customType:'cite_conflict',offset:token.length+1,
+    current:{text:'',label:'HEAD'},incoming:{text:'def\n',label:'topic'},choice:'current',result:''};
+  const both=token+' '+token;
+  const shifted=shiftSelections(both,token,[diff,conflict],0);
+  assert.deepEqual(shifted,[{...conflict,offset:0}]);
+  assert.deepEqual(unpackInput(packInput(token,shifted))?.selections,shifted);
+  assert.equal(isCitationSnapshot({...conflict,result:undefined}),false);
+  assert.equal(isCitationSnapshot({...diff,after:{...diff.after,lineCount:-1}}),false);
+  assert.equal(isCitationSnapshot({...diff,customType:'other'}),false);
+});
+test('a damaged stored content index does not turn into a fabricated empty snapshot',()=>{
+  const meta={path:'a.ts',language:'typescript',startLine:1,endLine:1,offset:0,
+    current:{label:'HEAD',contentIndex:0},incoming:{label:'side',contentIndex:1}};
+  const record={customType:'cite_conflict',display:false,content:[{type:'text',text:''},{type:'text',text:'incoming'}],
+    details:{selections:[meta,{...meta,offset:15,current:{label:'HEAD',contentIndex:5}}]}};
+  const restored=decodeCitationMessage(record);
+  assert.equal(restored.length,1);assert.equal(restored[0].customType,'cite_conflict');
+  assert.equal(restored[0].current.text,'');
+  assert.deepEqual(decodeCitationMessage({...record,display:true}),[]);
 });
 test('history joins cite records by ID, not equal message text or adjacency',()=>{
   const user=(id:string)=>({role:'user',content:token,revuDeliveryId:id,timestamp:1});

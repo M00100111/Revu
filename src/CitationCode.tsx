@@ -1,10 +1,10 @@
 import {Fragment,useEffect,useMemo,useState} from 'react';
-import {lastSelectedLine,type DraftSelection} from '../shared/citations';
+import {lastSelectedLine,type SelectionSnapshot,type CitationSnapshot} from '../shared/citations';
 
 interface Token {offset:number;type:string}
 export type SnapshotTokenizer=(text:string,language:string)=>Promise<Token[][]>;
 
-export function snapshotLines(snapshot:DraftSelection){
+export function snapshotLines(snapshot:SelectionSnapshot){
   const parts=snapshot.text.split(/(\r\n|\r|\n)/),lines:{text:string;eol:string}[]=[];
   for(let index=0;index<parts.length;index+=2){
     if(index>0&&index===parts.length-1&&!parts[index])break;
@@ -23,9 +23,9 @@ export function snapshotLines(snapshot:DraftSelection){
   return {lines,indent:indent??''};
 }
 
-export function CitationCode({snapshot,tokenize}:{snapshot:DraftSelection;tokenize?:SnapshotTokenizer}){
+function SelectionCode({snapshot,tokenize}:{snapshot:SelectionSnapshot;tokenize?:SnapshotTokenizer}){
   const {lines,indent}=useMemo(()=>snapshotLines(snapshot),[snapshot]);
-  const [syntax,setSyntax]=useState<{source:DraftSelection;lines:Token[][]}>();
+  const [syntax,setSyntax]=useState<{source:SelectionSnapshot;lines:Token[][]}>();
   useEffect(()=>{
     let active=true;
     if(tokenize)void tokenize(snapshot.text,snapshot.language).then(lines=>{if(active)setSyntax({source:snapshot,lines});}).catch(()=>{});
@@ -43,4 +43,25 @@ export function CitationCode({snapshot,tokenize}:{snapshot:DraftSelection;tokeni
         return <span key={position} data-token={token.type.split('.')[0]}>{text.slice(Math.max(token.offset,hidden.length),end)}</span>;
       }):text.slice(hidden.length)}{eol}</Fragment>;
     })}</code></pre></div></>;
+}
+
+export function CitationCode({snapshot,tokenize}:{snapshot:CitationSnapshot;tokenize?:SnapshotTokenizer}){
+  if(snapshot.customType!=='cite_conflict'&&snapshot.customType!=='cite_diff')
+    return <SelectionCode snapshot={snapshot} tokenize={tokenize}/>;
+  if(snapshot.customType==='cite_diff')return <div className="citation-git-preview">
+    <header><strong>{snapshot.path}</strong><span>{snapshot.reviewState[0].toUpperCase()+snapshot.reviewState.slice(1)}</span></header>
+    {(['before','after'] as const).map(side=><section key={side} data-side={side}>
+      <h4>{side==='before'?'Before':'After'}</h4><pre><code>{snapshot[side].text}</code></pre>
+    </section>)}
+  </div>;
+  return <div className="citation-git-preview">
+    <header><strong>Conflict</strong><span>{snapshot.path}</span></header>
+    {(['current','base','incoming'] as const).map(side=>{
+      const part=snapshot[side];if(!part)return null;
+      return <section key={side} data-side={side}><h4>{side[0].toUpperCase()+side.slice(1)}{part.label&&<small>{part.label}</small>}</h4>
+        <pre><code>{part.text}</code></pre></section>;
+    })}
+    {snapshot.choice&&<section data-side="result"><h4>Result<small>{snapshot.choice[0].toUpperCase()+snapshot.choice.slice(1)}</small></h4>
+      <pre><code>{snapshot.result}</code></pre></section>}
+  </div>;
 }

@@ -15,6 +15,8 @@ const remote = join(profile, 'local remote');
 for (const path of [nested, plain, remote]) mkdirSync(path, {recursive: true});
 process.env.GIT_CONFIG_NOSYSTEM = '1';
 process.env.GIT_CONFIG_GLOBAL = join(profile, 'global.gitconfig');
+process.env.PI_CODING_AGENT_DIR = join(profile, 'pi-agent');
+process.env.PI_CODING_AGENT_SESSION_DIR = join(profile, 'pi-sessions');
 process.env.GIT_TERMINAL_PROMPT = '0';
 delete process.env.REVU_DEV_URL;
 const git = (cwd, ...args) => execFileSync('git', args, {cwd, encoding: 'utf8', windowsHide: true}).trim();
@@ -273,6 +275,35 @@ async function checkStatus(win) {
   await until(() => has(win, '.review-file-row.active button[title="sibling.txt"]'), 'repo-root sibling in Review');
 }
 
+// Read the real composer's structured selection in memory. The fixture sends
+// no prompt to Pi and preserves the desktop clipboard.
+async function lastCitation(win, predicate) {
+  let snapshot;
+  await until(async()=> {
+    snapshot=await evaluate(win,()=>{
+      const composer=document.querySelector('.citation-composer');
+      if(!composer?.querySelector('.cite-chip'))return null;
+      const selection=document.getSelection();
+      const saved=selection.rangeCount?selection.getRangeAt(0).cloneRange():null;
+      const range=document.createRange();
+      range.selectNodeContents(composer);
+      selection.removeAllRanges();selection.addRange(range);
+      try{
+        const data=new DataTransfer();
+        composer.dispatchEvent(new ClipboardEvent('copy',{bubbles:true,cancelable:true,clipboardData:data}));
+        const structured=data.getData('application/x-revu-citations+json');
+        return structured?JSON.parse(structured).items.at(-1):null;
+      }finally{selection.removeAllRanges();if(saved)selection.addRange(saved);}
+    });
+    return snapshot&&predicate(snapshot);
+  },'matching chunk snapshot in Chat');
+  return snapshot;
+}
+
+async function closeCitationChat(win) {
+  await click(win,'.activity-button[aria-label="Chat"][aria-pressed="true"]');
+}
+
 async function checkChunks(win) {
   const file = 'chunk-sample.txt';
   const fixture = (first, last) => [
@@ -334,8 +365,22 @@ async function checkChunks(win) {
   await until(async () => !await exposedStage(), 'chunk actions hidden away from changed code');
   await hoverLine('newFirst_A');
   await until(exposedStage, 'hovering actual changed code reveals the Stage action');
+  assert.ok(await evaluate(win,()=>[...document.querySelectorAll('.chunk-cite-button')].some(button=>
+    button.checkVisibility({opacityProperty:true,visibilityProperty:true})&&!button.disabled)));
+  await pressChunkButton(editorZones,0,'Cite');
+  const pending=await lastCitation(win,s=>s.customType==='cite_diff'&&s.reviewState==='pending');
+  assert.equal(pending.before.text,'oldFirst_A\noldFirst_B\n');
+  assert.equal(pending.after.text,'newFirst_A\nnewFirst_B\n');
+  assert.deepEqual([pending.startLine,pending.endLine],[2,3]);
+  await closeCitationChat(win);
   await pressChunkButton(editorZones, 0, 'Accept');
   await until(async () => (await contents(win, editorZones)).includes('Accepted'), 'accepted chunk retains its review status');
+  await pressChunkButton(editorZones,0,'Cite');
+  await lastCitation(win,s=>s.reviewState==='accepted');
+  await click(win,'.citation-composer .cite-chip [aria-label="Go to"]:enabled');
+  await until(()=>has(win,editorZones+'.active'),'Go to reveals the matching working chunk');
+  await closeCitationChat(win);
+  await click(win,'.activity-button[aria-label="Git"]');
   await pressChunkButton(editorZones, 1, 'Reject');
   await until(() => evaluate(win, css => {
     const zones = document.querySelectorAll(css);
@@ -344,8 +389,16 @@ async function checkChunks(win) {
     return acceptedStage?.disabled && rejected?.textContent.includes('Rejected') &&
       ![...rejected.querySelectorAll('button')].some(item => item.textContent === 'Stage');
   }, editorZones), 'unsaved file disables Stage and rejected chunk offers no Stage');
+  assert.ok(await count(editorZones+' .chunk-cite-button:disabled',2));
   assertVersions(base);
+  await click(win,'button[aria-label="Save file"]');
+  await until(()=>count(editorZones+' .chunk-cite-button:enabled',2),'saved rejection can be cited');
+  await pressChunkButton(editorZones,1,'Cite');
+  const rejected=await lastCitation(win,s=>s.reviewState==='rejected');
+  assert.deepEqual([rejected.before.text,rejected.after.text],['oldLast_A\noldLast_B\n','newLast_A\nnewLast_B\n']);
+  await closeCitationChat(win);
   await pressChunkButton(editorZones, 1, 'Undo');
+  await click(win,'button[aria-label="Save file"]');
   await hoverLine('newFirst_A');
   await pressChunkButton(editorZones, 0, 'Stage');
   await click(win, confirm + ' button', 'Cancel');
@@ -399,6 +452,13 @@ async function checkChunks(win) {
   unlinkSync(filePath);
   await click(win, workingFile);
   await until(async () => await count(editorZones, 1) && (await contents(win, editorZones + ' .review-state')) === 'Delete', 'whole-file deletion');
+  await pressChunkButton(editorZones,0,'Cite');
+  const deleted=await lastCitation(win,s=>s.customType==='cite_diff'&&s.kind==='delete');
+  assert.equal(deleted.before.text,base);
+  assert.equal(deleted.after.lineCount,0);
+  assert.ok(await evaluate(win,()=>[...document.querySelectorAll('.citation-composer .cite-chip')].at(-1)
+    .querySelector('[aria-label="Go to"]').disabled),'Go to is disabled for the deleted file');
+  await closeCitationChat(win);
   await pressChunkButton(editorZones, 0, 'Stage');
   await click(win, confirm + ' button', 'Stage');
   await until(() => git(plain, 'ls-files', '--', file) === '', 'staged deletion removes the index entry');
@@ -568,8 +628,14 @@ async function checkIntegrations(win) {
     field.dispatchEvent(new Event('input',{bubbles:true}));
   });
   const original=read(first);
+  await choose('pending','Cite');
+  const conflict=await lastCitation(win,s=>s.customType==='cite_conflict'&&!s.choice);
+  assert.deepEqual([conflict.startLine,conflict.endLine],[2,8]);
+  assert.deepEqual([conflict.current.text,conflict.base.text,conflict.incoming.text],['currentFirst();\n','baseFirst();\n','incomingFirst();\n']);
+  await closeCitationChat(win);
   await choose('pending','Next');await choose('pending','Prev');
   await choose('pending','Current');await count('resolved',1);
+  assert.equal(await evaluate(win,()=>document.querySelectorAll('.conflict-zone .chunk-cite-button:disabled').length),2);
   assert.equal(read(first),original,'resolution is initially only in the editor');
   await until(()=>has(win,stage(first)+':disabled'),'unsaved conflict resolution cannot be staged');
   await choose('pending','Incoming');await count('resolved',2);await save();
@@ -579,6 +645,11 @@ async function checkIntegrations(win) {
   // A manually edited result still has an Undo that restores its full original block.
   writeFileSync(join(plain,first),chosen.replace('currentFirst','manualFirst'));
   await until(async()=>(await contents(win,'.main .view-lines')).includes('manualFirst'),'manual change loaded in Editor');
+  await choose('resolved','Cite');
+  const resolution=await lastCitation(win,s=>s.customType==='cite_conflict'&&s.choice==='current');
+  assert.deepEqual(resolution.current,conflict.current);
+  assert.deepEqual([resolution.startLine,resolution.endLine,resolution.result],[2,2,'manualFirst();\n']);
+  await closeCitationChat(win);
   await choose('resolved','Undo');await count('pending',1);await count('resolved',1);
   await save();
   await until(()=>read(first).includes('<<<<<<<')&&read(first).includes('|||||||')&&read(first).includes('incomingLast();'),'Undo restored diff3 markers');
@@ -644,6 +715,7 @@ app.once('browser-window-created', (_event, win) => {
       gitDetail: document.querySelector('.git-detail')?.innerText,
       activeTab: document.querySelector('.tab.active')?.textContent,
       chunks: [...document.querySelectorAll('.main .inline-review')].map(zone => zone.textContent),
+      citations: [...document.querySelectorAll('.citation-composer .cite-chip')].map(chip=>chip.textContent),
       chunkPrompt: document.querySelector('[aria-label="Stage this chunk?"]')?.textContent,
     })).catch(() => 'Renderer unavailable.'));
     app.exit(1);
