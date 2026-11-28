@@ -12,6 +12,7 @@ import Sidebar, { type Panel } from './Sidebar';
 import TabBar, { type EditorTabItem, type TabContextAction } from './TabBar';
 import ReviewDashboard from './ReviewDashboard';
 import GitPage from './GitPage';
+import {signalGitIndexChange} from './useGitRefresh';
 import {useGitPreferences} from './gitPreferences';
 import ReadonlyEditor from './ReadonlyEditor';
 import StagedFileEditor from './StagedFileEditor';
@@ -717,6 +718,10 @@ export default function App(){
         <div className="breadcrumb"><span>{activeFile.project.name}</span><span>/</span><span>{activeFile.path}</span></div>
         {(activeFile.reason||activeFile.diffError)&&<div className="review-warning">{activeFile.reason||activeFile.diffError}</div>}
         <div className="editor-container"><EditorArea file={activeFile} dark={dark} editorRef={editorRef} onCite={cite}
+          onStageFinished={(file,error)=>{
+            signalGitIndexChange(file.project.id);
+            if(error)notify('warning',error);
+          }}
           tick={tick} onAction={workspace.act} onReviewReveal={itemId=>{
             showReview();
             focusReviewChunk(activeFile,itemId);

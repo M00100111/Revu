@@ -1,4 +1,5 @@
 import { formatGitCommand } from './gitPage';
+import type { Chunk } from './types';
 
 export interface GitStatusFile {
   path: string;
@@ -31,7 +32,9 @@ export interface GitCommit {
   date: string;
 }
 
-export interface GitStagedPreview { text: string; patch: string; reason?: string }
+export const chunkCommand = 'git update-index -z --index-info';
+export interface GitStageChunkRequest { indexHash: string; diskHash: string; chunk: Chunk }
+export interface GitStagedPreview { text: string; patch: string; reason?: string; chunks: Chunk[]; version: string; deleted: boolean }
 
 export function statusCommands(action: GitStatusAction, status: GitStatus): string[][] {
   switch (action.type) {

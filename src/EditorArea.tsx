@@ -1,6 +1,6 @@
 import Editor from '@monaco-editor/react';
 import { createPortal } from 'react-dom';
-import { Fragment, useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import type { Chunk, ReviewRecord } from '../shared/types';
 import { changedRanges, inlineDiff } from '../shared/inlineDiff';
 import { monaco, type OpenFile } from './editor';
@@ -8,19 +8,26 @@ import { reviewItems, ReviewActions, PinActions, type ActionHandler,type PinActi
 import DiffPreview from './DiffPreview';
 import type {PinPlacement} from '../shared/pinLayout';
 import type {CiteRequest} from '../shared/citations';
+import {chunkCommand} from '../shared/gitStatus';
+import StageChunkPrompt,{stageUnavailable,type StageChunkSelection} from './StageChunkPrompt';
 
 const EDITOR_FONT="'Cascadia Code', Consolas, 'Courier New', monospace";
 const noPins:PinPlacement[]=[];
 type Portal={toolbarNode:HTMLElement;previewNode?:HTMLElement;item:Chunk|ReviewRecord|PinPlacement};
 
-export default function EditorArea({file,dark,editorRef,tick,onAction,onReviewReveal,expandedRecords,onToggleReviewPreview,reveal,fontSize,pins=noPins,keptIds,onPinAction,onPinSource,readOnly=false,onCite}:{
+export default function EditorArea({file,dark,editorRef,tick,onAction,onReviewReveal,expandedRecords,onToggleReviewPreview,reveal,fontSize,pins=noPins,keptIds,onPinAction,onPinSource,readOnly=false,onCite,onStageFinished}:{
   file:OpenFile;dark:boolean;editorRef:MutableRefObject<monaco.editor.IStandaloneCodeEditor|null>;
   tick:number;onAction:ActionHandler;onReviewReveal:(itemId:string)=>void;
   expandedRecords:ReadonlySet<string>;onToggleReviewPreview:(itemId:string)=>void;
   reveal?:{line:number;lastLine?:number;href?:string;pinId?:string};fontSize:number;pins?:PinPlacement[];keptIds:ReadonlySet<string>;readOnly?:boolean;onCite?:(request:CiteRequest)=>void;
   onPinAction:PinActionHandler;onPinSource:(pin:PinPlacement)=>void;
+  onStageFinished?:(file:OpenFile,error?:string)=>void;
 }){
   const [editor,setEditor]=useState<monaco.editor.IStandaloneCodeEditor|null>(null);
+  const [stageSelection,setStageSelection]=useState<StageChunkSelection|null>(null);
+  const closeStagePrompt=useCallback(()=>setStageSelection(null),[]);
+  useEffect(closeStagePrompt,[file.id,closeStagePrompt]);
+  const workingChunks=!!onStageFinished && !readOnly && file.project.git;
   useEffect(()=>{
     if(!editor||!onCite)return;
     const action=editor.addAction({id:'revu.cite',label:'Cite',precondition:'editorHasSelection',contextMenuGroupId:'navigation',contextMenuOrder:1,run:instance=>{
@@ -39,6 +46,14 @@ export default function EditorArea({file,dark,editorRef,tick,onAction,onReviewRe
     if(!editor)return;
     let zones:string[]=[];
     let toolbarNodes:HTMLElement[]=[];
+    let hitRegions:{first:number;last:number;node:HTMLElement}[]=[];
+    let hovered:HTMLElement|undefined;
+    const setHovered=(node?:HTMLElement)=>{
+      if(node===hovered)return;
+      hovered?.classList.remove('chunk-hovered');
+      node?.classList.add('chunk-hovered');
+      hovered=node;
+    };
     const decorations=editor.createDecorationsCollection();
     const selectionDecorations=editor.createDecorationsCollection();
     const renderSelection=()=>{
@@ -58,6 +73,7 @@ export default function EditorArea({file,dark,editorRef,tick,onAction,onReviewRe
     const render=()=>{
       const nextPortals:Portal[]=[];
       editor.changeViewZones(accessor=>{
+        setHovered();hitRegions=[];
         zones.forEach(id=>accessor.removeZone(id));zones=[];
         if(editor.getModel()!==file.model){decorations.clear();return;}
         const marks:monaco.editor.IModelDeltaDecoration[]=[];
@@ -81,6 +97,13 @@ export default function EditorArea({file,dark,editorRef,tick,onAction,onReviewRe
           const line=Math.max(1,Math.min(file.model.getLineCount(),position.lineNumber));
           const record='decision' in item?item:null;
           const node=document.createElement('div');node.className='inline-review '+(record?'reviewed':item.kind);
+          if(workingChunks){
+            node.dataset.chunkId=item.id;
+            if(item.end>item.start){
+              const end=file.model.getPositionAt(item.end);
+              hitRegions.push({first:line,last:Math.max(line,end.lineNumber-(end.column===1?1:0)),node});
+            }
+          }
           const toolbar=document.createElement('div');toolbar.className='inline-review-toolbar';node.append(toolbar);
           const expanded=!!record&&expandedRecords.has(record.id);
           const focusedOldRows=requestedPin?.chunkId===item.id?requestedPin.oldRows:undefined;
@@ -138,14 +161,24 @@ export default function EditorArea({file,dark,editorRef,tick,onAction,onReviewRe
     render();renderSelection();
     const subscription=editor.onDidChangeModel(()=>{render();renderSelection();});
     const selectionSubscription=editor.onDidChangeCursorSelection(renderSelection);
-    const scrollSubscription=editor.onDidScrollChange(event=>{if(event.scrollLeftChanged)layoutToolbars();});
+    const hover=workingChunks?editor.onMouseMove(({target})=>{
+      const zone=target.element?.closest<HTMLElement>('.inline-review');
+      if(zone){setHovered(zone.hasAttribute('data-chunk-id')?zone:undefined);return;}
+      const line=target.position?.lineNumber;
+      setHovered(line===undefined?undefined:hitRegions.find(region=>line>=region.first&&line<=region.last)?.node);
+    }):undefined;
+    const leave=workingChunks?editor.onMouseLeave(()=>setHovered()):undefined;
+    const scrollSubscription=editor.onDidScrollChange(event=>{
+      if(event.scrollLeftChanged)layoutToolbars();
+      if(event.scrollTopChanged)setHovered();
+    });
     const layoutSubscription=editor.onDidLayoutChange(layoutToolbars);
     return ()=>{
-      subscription.dispose();selectionSubscription.dispose();scrollSubscription.dispose();layoutSubscription.dispose();
+      subscription.dispose();selectionSubscription.dispose();scrollSubscription.dispose();layoutSubscription.dispose();hover?.dispose();leave?.dispose();
       decorations.clear();selectionDecorations.clear();
       editor.changeViewZones(accessor=>zones.forEach(id=>accessor.removeZone(id)));
     };
-  },[editor,file.id,tick,expandedRecords,editorLineHeight,pins,requestedPin]);
+  },[editor,file.id,file.chunks,file.records,file.version,workingChunks,expandedRecords,editorLineHeight,pins,requestedPin]);
   useEffect(()=>{
     if(!editor||!reveal||lastReveal.current===reveal)return;
     const go=()=>{
@@ -191,6 +224,12 @@ export default function EditorArea({file,dark,editorRef,tick,onAction,onReviewRe
       ? createPortal(<PinActions pin={item} kept={keptIds.has(item.id)} onAction={onPinAction} onSource={onPinSource}
         onReveal={()=>revealItem(item.id,item.line)}/>,toolbarNode,item.id):<Fragment key={item.id}>
       {createPortal(<ReviewActions file={file} item={item} onAction={(...args)=>actionRef.current(...args)}
+        chunkActions={workingChunks&&(!('decision' in item)||item.decision==='accepted')&&
+          <button type="button" className="chunk-stage-button" title={chunkCommand} disabled={!!stageSelection||stageUnavailable(file)}
+            onClick={event=>{
+              if(stageUnavailable(file)||!file.baselineHash)return;
+              setStageSelection({file,anchor:event.currentTarget,request:{indexHash:file.baselineHash,diskHash:file.synced.hash,chunk:{...item}}});
+            }}>Stage</button>}
         onReveal={()=>revealItem(item.id,file.model.getPositionAt(item.start).lineNumber)}
         detailsExpanded={'decision' in item&&expandedRecords.has(item.id)}
         onToggleDetails={'decision' in item?()=>onToggleReviewPreview(item.id):undefined}
@@ -204,5 +243,8 @@ export default function EditorArea({file,dark,editorRef,tick,onAction,onReviewRe
       {previewNode&&createPortal(<DiffPreview oldText={item.oldText} newText={item.newText}
         showAfter={'decision' in item} highlightChanges={item.kind==='modify'}/>,previewNode)}
     </Fragment>)}
+    {stageSelection?.file===file&&onStageFinished&&<StageChunkPrompt selection={stageSelection}
+      toolbar={portals.find(portal=>portal.item.id===stageSelection.request.chunk.id)?.toolbarNode}
+      onClose={closeStagePrompt} onFinished={onStageFinished}/>}
   </>;
 }

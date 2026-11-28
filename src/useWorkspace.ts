@@ -5,6 +5,7 @@ import type { Chunk, DiffResult, ProjectStatus, ReviewAction, ReviewBulkAction, 
 import { invalidateFileReview, mapRange, reconcile, replaceExact } from '../shared/review';
 import { planBulkReview } from '../shared/bulkReview';
 import { externalSyncKind, rebaseExternalReview, resetForExternalSnapshot } from './externalSync';
+import {onGitIndexChange} from './useGitRefresh';
 
 function readBaseline(project: Project, path: string) {
   return api<Snapshot>(project.git ? 'indexBaseline' : 'baseline', { projectId: project.id, path });
@@ -382,15 +383,17 @@ export function useWorkspace(onError: (message: string) => void,onNotice:(messag
       items.forEach(project=>void refreshRef.current(project));
     }).catch(error=>onError(errorMessage(error))).finally(()=>{if(live)setProjectsLoaded(true);});
     const refreshAll = () => projectRef.current.forEach(project=>void refreshRef.current(project));
-    const unsubscribe=window.revu.onProjectChanged((projectId,updated)=>{
+    const refreshProject=(projectId:string,updated?:Project)=>{
       const project=projectRef.current.find(p=>p.id===projectId);
       if(project) {
         if(updated){Object.assign(project,updated);setProjects([...projectRef.current]);}
         void refreshRef.current(project);
       }
-    });
+    };
+    const unsubscribe=window.revu.onProjectChanged(refreshProject);
+    const unwatchIndex=onGitIndexChange(refreshProject);
     window.addEventListener('focus',refreshAll);
-    return ()=>{live=false;unsubscribe();window.removeEventListener('focus',refreshAll);};
+    return ()=>{live=false;unsubscribe();unwatchIndex();window.removeEventListener('focus',refreshAll);};
   },[onError]);
 
   return { projects, projectsLoaded, documents, statuses, tick, load, addProject, adoptProject, removeProject, save, act, bulk, bulkFile, refresh };

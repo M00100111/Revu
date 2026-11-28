@@ -1,10 +1,9 @@
 import { constants } from 'node:fs';
 import { lstat, open, readdir } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
-import { isKnownBinaryCodePath } from '../shared/codeSource';
-import { gitCommitPageSize, type GitCommit, type GitStagedPreview, type GitStatus, type GitStatusFile } from '../shared/gitStatus';
+import { join } from 'node:path';
+import { gitCommitPageSize, type GitCommit, type GitStatus, type GitStatusFile } from '../shared/gitStatus';
 import { git } from './git';
-import { decode } from './workspace';
+export { stagedPreview } from './gitChunks';
 
 export async function currentHead(root: string) {
   return (await git(root, ['rev-parse', '--verify', '--quiet', 'HEAD'], [0, 1])).toString().trim() || null;
@@ -68,33 +67,6 @@ export async function basicCommits(root: string, skip = 0): Promise<GitCommit[]>
     commits.push({sha: fields[i], shortSha: fields[i + 1], subject: fields[i + 2], author: fields[i + 3], date: fields[i + 4]});
   }
   return commits;
-}
-
-export async function stagedPreview(root: string, path: string): Promise<GitStagedPreview> {
-  if (!path || typeof path !== 'string' || isAbsolute(path) || path.includes('\0') ||
-      path.split(process.platform === 'win32' ? /[\\/]/ : '/').some(part => !part || part === '.' || part === '..' || part.toLowerCase() === '.git')) {
-    throw new Error('Invalid repository file path.');
-  }
-  const [patch, indexed] = await Promise.all([
-    git(root, ['diff', '--cached', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--', path]),
-    git(root, ['ls-files', '--stage', '-z', '--', path]),
-  ]);
-  let blob = indexed.toString().split('\0').map(row => /^(\d+) ([0-9a-f]+) 0\t([\s\S]+)$/.exec(row))
-    .find(match => match && match[3] === path);
-  if (!blob && indexed.length) return {text: '', patch: '', reason: 'No staged file version is available.'};
-  if (!blob) {
-    const head = await currentHead(root);
-    if (head) {
-      const tree = await git(root, ['ls-tree', '-z', head, '--', path]);
-      blob = /^(\d+) \w+ ([0-9a-f]+)\t([^\0]+)\0$/.exec(tree.toString());
-    }
-  }
-  const diffText = patch.toString('utf8');
-  if (!blob) return { text: '', patch: diffText };
-  if (!['100644', '100755', '120000'].includes(blob[1])) return {text: '', patch: diffText, reason: 'Unsupported file type.'};
-  const file = decode(await git(root, ['cat-file', 'blob', blob[2]]), { knownBinary: isKnownBinaryCodePath(path) });
-  // Mixed line endings restrict editing, but the immutable blob is still readable.
-  return { text: file.text, patch: diffText, reason: file.text ? undefined : file.reason };
 }
 
 // Each rule is rooted so similarly named files in other directories remain visible.

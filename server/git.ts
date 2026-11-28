@@ -8,12 +8,14 @@ export class GitExitError extends Error {
     super(stderr || 'Git failed: ' + code);
   }
 }
-export async function git(cwd: string, args: string[], allowed = [0], env?: NodeJS.ProcessEnv) {
+export async function git(cwd: string, args: string[], allowed = [0], env?: NodeJS.ProcessEnv, input?: Buffer) {
   return new Promise<Buffer>((resolve, reject) => {
     const child = spawn('git', ['-c', 'core.quotePath=false', ...args], {
       cwd, windowsHide: true, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_LITERAL_PATHSPECS: '1', ...env },
     });
     const output: Buffer[] = [], errors: Buffer[] = [];
+    child.stdin.on('error', (error: NodeJS.ErrnoException) => { if (error.code !== 'EPIPE') reject(error); });
+    child.stdin.end(input);
     child.stdout.on('data', chunk => output.push(chunk));
     child.stderr.on('data', chunk => errors.push(chunk));
     child.on('error', reject);

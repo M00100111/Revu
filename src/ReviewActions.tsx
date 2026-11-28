@@ -1,4 +1,5 @@
 import type { Chunk, ReviewAction, ReviewRecord } from '../shared/types';
+import type {ReactNode} from 'react';
 import type { OpenFile } from './editor';
 import type {PinPlacement} from '../shared/pinLayout';
 export type ActionHandler=(file:OpenFile,id:string,action:ReviewAction,version:number)=>void;
@@ -18,10 +19,11 @@ export function PinActions({pin,kept,onAction,onSource,onReveal}:{
     <button type="button" onClick={()=>onAction(pin,kept?'close':'hide')}>{kept?'Close':'Hide'}</button>
   </div>;
 }
-export function ReviewActions({file,item,onAction,onNavigate,navigationDisabled=false,detailsExpanded=false,onToggleDetails,onReveal}:{
+export function ReviewActions({file,item,onAction,onNavigate,navigationDisabled=false,detailsExpanded=false,onToggleDetails,onReveal,chunkActions}:{
   file:OpenFile;item:Chunk|ReviewRecord;onAction:ActionHandler;
   onNavigate?:(direction:-1|1)=>void;navigationDisabled?:boolean;
   detailsExpanded?:boolean;onToggleDetails?:()=>void;onReveal?:()=>void;
+  chunkActions?:ReactNode;
 }){
   const record='decision' in item?item:null;
   const version=file.version;
@@ -40,6 +42,7 @@ export function ReviewActions({file,item,onAction,onNavigate,navigationDisabled=
         event.preventDefault();onReveal();
       }}/>
     }
+    {chunkActions}
     {record
       ? <button className="action-undo" disabled={disabled} title={record.decision==='accepted'?'Undo Accept':'Undo Reject'}
           onClick={()=>onAction(file,item.id,'undo',version)}>Undo</button>

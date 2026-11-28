@@ -5,7 +5,7 @@ import type { GitCommandRecord, GitCommandSource, GitRepositoryConfig } from '..
 import { concealGitCredentials, formatGitCommand, gitConfigCommands } from '../shared/gitPage';
 import { git, GitExitError } from './git';
 import { GitCommandHistory } from './gitCommandHistory';
-import { statusCommands, type GitStatusAction } from '../shared/gitStatus';
+import { chunkCommand, statusCommands, type GitStatusAction } from '../shared/gitStatus';
 import { currentHead, ignoreFile, repositoryStatus } from './gitStatus';
 
 // Do not treat a permission error, a bare repository, or broken metadata as an empty folder.
@@ -152,14 +152,10 @@ export class GitPageService {
     return this.runCommands(root, [args], source, started);
   }
 
-  private async runCommands(root: string, commands: string[][], source: GitCommandSource,
+  private runCommands(root: string, commands: string[][], source: GitCommandSource,
     started?: (record: GitCommandRecord) => void, showSteps = false) {
     const names = commands.map(formatGitCommand);
-    const record = await this.commands.start(root, names.join(' && '), source);
-    if (showSteps) record.steps = names.map(command => ({command, output: '', status: 'Not run'}));
-    started?.(record);
-    try {
-      await this.commands.checkpoint();
+    return this.record(root,names.join(' && '),source,async record=>{
       for (const [index, args] of commands.entries()) {
         const step = record.steps?.[index];
         if (step) {
@@ -175,6 +171,23 @@ export class GitPageService {
         if (step) step.status = succeeded ? 'Succeeded' : 'Failed';
         if (!succeeded) { record.status = 'Failed'; break; }
       }
+    },record=>{
+      if (showSteps) record.steps = names.map(command => ({command, output: '', status: 'Not run'}));
+      started?.(record);
+    });
+  }
+
+  async changeChunk(root:string,edit:()=>Promise<void>){
+    await this.serialize(root,async()=>requireSuccess(await this.record(root,chunkCommand,'manual',edit)));
+  }
+
+  private async record(root:string, command:string, source:GitCommandSource, work:(record:GitCommandRecord)=>Promise<void>,
+    started?:(record:GitCommandRecord)=>void) {
+    const record=await this.commands.start(root,command,source);
+    started?.(record);
+    try {
+      await this.commands.checkpoint();
+      await work(record);
       if (record.status === 'Running') record.status = 'Succeeded';
     } catch (error) {
       record.status = 'Failed';

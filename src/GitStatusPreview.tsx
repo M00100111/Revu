@@ -1,8 +1,9 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import type {GitStagedPreview} from '../shared/gitStatus';
-import {gitErrorText} from './GitDialog';
 import {usePanelWindow} from './PanelPortal';
+import DiffPreview from './DiffPreview';
+import StagedChunkActions from './StagedChunkActions';
+import {useStagedChunks} from './useStagedChunks';
 
 interface Props {
   projectId:string;
@@ -16,16 +17,8 @@ interface Props {
 export default function GitStatusPreview({projectId,path,anchor,refreshKey,onClose,onOpenPreview}:Props) {
   const panel=usePanelWindow();
   const bubble=useRef<HTMLElement>(null);
-  const [preview,setPreview]=useState<GitStagedPreview>();
-  const [error,setError]=useState('');
+  const {preview,readError,actionError,unstage,busy}=useStagedChunks(projectId,path,refreshKey);
   const [position,setPosition]=useState({left:0,top:0});
-  useEffect(()=>{
-    let active=true;
-    void window.revu.git.stagedPreview(projectId,path).then(result=>{
-      if(active){setPreview(result);setError('');}
-    }).catch(error=>{if(active){setError(gitErrorText(error));setPreview(undefined);}});
-    return ()=>{active=false;};
-  },[projectId,path,refreshKey]);
   useLayoutEffect(()=>{
     const element=bubble.current;
     if(!element)return;
@@ -58,13 +51,17 @@ export default function GitStatusPreview({projectId,path,anchor,refreshKey,onClo
   return createPortal(<section ref={bubble} className="git-staged-bubble" aria-label="Staged diff" style={position}>
     <header><span title={path}>{path}</span><button type="button" disabled={!preview || !!preview.reason}
       onClick={()=>{onClose();onOpenPreview(path);}}>Open Preview</button></header>
-    {error ? <p className="git-error" role="alert">{error}</p>
+    {actionError&&<p className="git-error" role="alert">{actionError}</p>}
+    {readError ? <p className="git-error" role="alert">{readError}</p>
       : !preview ? <p className="git-empty">Loading diff…</p>
       : preview.reason ? <p className="git-empty">{preview.reason}</p>
-      : <pre className="git-staged-patch" data-panel-scroll tabIndex={0}>{preview.patch.split('\n').map((line,index)=>{
-        const kind=line.startsWith('@@')?'hunk':line.startsWith('+++ ') || line.startsWith('--- ')?undefined
-          :line.startsWith('+')?'add':line.startsWith('-')?'delete':undefined;
-        return <span key={index} data-kind={kind}>{line}{'\n'}</span>;
-      })}</pre>}
+      : preview.chunks.length ? <div className="staged-chunk-list" data-panel-scroll>
+        {preview.chunks.map(chunk=><section key={chunk.id} data-staged-chunk={chunk.id}>
+          <StagedChunkActions chunk={chunk} busy={busy} onUnstage={unstage}/>
+          <DiffPreview oldText={chunk.oldText} newText={chunk.newText} highlightChanges={chunk.kind==='modify'}/>
+        </section>)}
+      </div>
+      : preview.patch ? <pre className="git-staged-patch" data-panel-scroll>{preview.patch}</pre>
+      : <p className="git-empty">No staged changes</p>}
   </section>,panel.document.body);
 }

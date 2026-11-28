@@ -256,6 +256,15 @@ kbd { font: inherit; border: 1px solid var(--border); border-radius: 3px; paddin
 .added { color: #287b46; }
 .inline-review { z-index: 5; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); background: var(--panel); }
 .inline-review-toolbar { max-width: none; }
+.inline-review[data-chunk-id]:not(:hover):not(:focus-within):not(.chunk-hovered) .review-actions button:not(.review-record-toggle) { opacity: 0; pointer-events: none; }
+.inline-review .review-actions .chunk-stage-button { border: 0; background: transparent; color: var(--text); }
+.inline-review .review-actions .chunk-stage-button:hover:enabled { text-decoration: underline; background: transparent; }
+.inline-review .review-actions .chunk-stage-button:disabled { color: var(--muted); }
+.stage-chunk-prompt { position: fixed; z-index: 80; padding: 9px 11px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--text); box-shadow: 0 3px 12px #0002; font-size: 12px; }
+.stage-chunk-prompt > div { display: flex; gap: 5px; justify-content: flex-end; margin-top: 7px; }
+.stage-chunk-prompt button { padding: 4px 8px; border-radius: 4px; }
+.stage-chunk-prompt button:hover:enabled { background: var(--hover); }
+.stage-chunk-prompt .stage-confirm,.stage-chunk-prompt .stage-confirm:hover:enabled { color: var(--button-text); background: var(--button); }
 .inline-review-preview { overflow: hidden; position: relative; }
 .inline-review-preview, .inline-review-preview * { cursor: text; -webkit-user-select: text !important; user-select: text !important; }
 .inline-review .review-actions { min-height: 30px; margin: 0 20px 0 0; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }

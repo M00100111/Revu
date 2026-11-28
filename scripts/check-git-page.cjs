@@ -273,8 +273,159 @@ async function checkStatus(win) {
   await until(() => has(win, '.review-file-row.active button[title="sibling.txt"]'), 'repo-root sibling in Review');
 }
 
+async function checkChunks(win) {
+  const file = 'chunk-sample.txt';
+  const fixture = (first, last) => [
+    'header', first + '_A', first + '_B',
+    'context1', 'context2', 'context3', 'context4', 'context5', 'context6',
+    last + '_A', last + '_B', 'footer', '',
+  ].join('\n');
+  const base = fixture('oldFirst', 'oldLast');
+  const saved = fixture('newFirst', 'newLast');
+  const filePath = join(plain, file);
+  const indexText = () => execFileSync('git', ['show', ':' + file], {cwd:plain, encoding:'utf8', windowsHide:true});
+  const assertVersions = expected => {
+    assert.equal(indexText(), expected, 'only the selected chunk changes in the index');
+    assert.equal(readFileSync(filePath, 'utf8'), saved, 'chunk operations preserve the saved working file');
+  };
+  const workingFile = '[aria-label="Working Directory"] button.git-status-file[aria-label="' + file + '"]';
+  const stagedFile = '[aria-label="Staging Area"] button.git-status-file[aria-label="' + file + '"]';
+  const editorZones = '.main .inline-review[data-chunk-id]';
+  const previewZones = '.main .inline-review[data-staged-chunk]';
+  const bubbleChunks = '[aria-label="Staged diff"] [data-staged-chunk]';
+  const confirm = '[aria-label="Stage this chunk?"]';
+  const count = (selector, length) => evaluate(win, (css, expected) => document.querySelectorAll(css).length === expected, selector, length);
+  const pressChunkButton = (selector, index, name) => until(() => evaluate(win, (css, i, text) => {
+    const zone = document.querySelectorAll(css)[i];
+    const button = [...zone?.querySelectorAll('button') ?? []].find(item => item.textContent.trim() === text);
+    if (!button || button.disabled) return false;
+    button.click();
+    return true;
+  }, selector, index, name), name + ' on chunk ' + (index + 1));
+
+  // Move the real pointer onto added code in Monaco, away from its action bar.
+  async function hoverLine(text) {
+    const findLine = () => evaluate(win, value => {
+      const line = [...document.querySelectorAll('.main .view-lines .view-line')].find(item => item.textContent.includes(value));
+      if (!line) return null;
+      const rect = line.getBoundingClientRect();
+      const x = Math.round(rect.left + 8), y = Math.round(rect.top + rect.height / 2);
+      return line.contains(document.elementFromPoint(x, y)) ? {x, y} : null;
+    }, text);
+    await until(findLine, 'visible editor line ' + text);
+    win.webContents.sendInputEvent({type:'mouseMove', ...await findLine()});
+  }
+  const exposedStage = () => evaluate(win, () => [...document.querySelectorAll('.main .chunk-stage-button')].some(button => {
+    const rect = button.getBoundingClientRect();
+    return !button.disabled && button.checkVisibility({opacityProperty:true,visibilityProperty:true}) &&
+      button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+  }));
+
+  git(plain, 'config', '--local', 'core.autocrlf', 'false');
+  writeFileSync(filePath, base);
+  git(plain, 'add', '--', file);
+  git(plain, 'commit', '-q', '-m', 'Two chunk fixture');
+  writeFileSync(filePath, saved);
+  await click(win, '.activity-button[aria-label="Git"]');
+  await chooseProject(win, 'plain');
+  await click(win, workingFile);
+  await until(() => count(editorZones, 2), 'two working changes');
+  win.webContents.sendInputEvent({type:'mouseMove', x:20, y:50});
+  await until(async () => !await exposedStage(), 'chunk actions hidden away from changed code');
+  await hoverLine('newFirst_A');
+  await until(exposedStage, 'hovering actual changed code reveals the Stage action');
+  await pressChunkButton(editorZones, 0, 'Accept');
+  await until(async () => (await contents(win, editorZones)).includes('Accepted'), 'accepted chunk retains its review status');
+  await pressChunkButton(editorZones, 1, 'Reject');
+  await until(() => evaluate(win, css => {
+    const zones = document.querySelectorAll(css);
+    const acceptedStage = [...zones[0]?.querySelectorAll('button') ?? []].find(item => item.textContent === 'Stage');
+    const rejected = zones[1];
+    return acceptedStage?.disabled && rejected?.textContent.includes('Rejected') &&
+      ![...rejected.querySelectorAll('button')].some(item => item.textContent === 'Stage');
+  }, editorZones), 'unsaved file disables Stage and rejected chunk offers no Stage');
+  assertVersions(base);
+  await pressChunkButton(editorZones, 1, 'Undo');
+  await hoverLine('newFirst_A');
+  await pressChunkButton(editorZones, 0, 'Stage');
+  await click(win, confirm + ' button', 'Cancel');
+  assertVersions(base);
+  await pressChunkButton(editorZones, 0, 'Stage');
+  await click(win, confirm + ' button', 'Stage');
+  await until(() => indexText() === fixture('newFirst', 'oldLast'), 'first complete change staged by itself');
+  assertVersions(fixture('newFirst', 'oldLast'));
+  await until(() => count(editorZones + ' .chunk-stage-button:enabled', 1), 'remaining saved change is ready');
+  await hoverLine('newLast_A');
+  await until(exposedStage, 'Stage exposed on second change');
+  await click(win, editorZones + ' .chunk-stage-button:enabled');
+  await click(win, confirm + ' button', 'Stage');
+  await until(() => indexText() === saved, 'both changes staged');
+  assertVersions(saved);
+
+  await click(win, stagedFile);
+  await until(() => count(bubbleChunks, 2), 'two distinct staged chunks in bubble');
+  await click(win, '[aria-label="Staged diff"] button', 'Open Preview');
+  await until(() => count(previewZones, 2), 'two staged chunks in the full file');
+  assert.deepEqual(await evaluate(win, css => [...document.querySelector(css).querySelectorAll('button')].map(b => b.textContent.trim()), previewZones),
+    ['Unstage', 'Prev', 'Next']);
+  await pressChunkButton(previewZones, 0, 'Next');
+  await until(() => evaluate(win, css => document.querySelectorAll(css)[1]?.classList.contains('active'), previewZones), 'Next navigates to second chunk');
+  await pressChunkButton(previewZones, 1, 'Prev');
+  await until(() => evaluate(win, css => document.querySelector(css)?.classList.contains('active'), previewZones), 'Prev navigates to first chunk');
+  await pressChunkButton(previewZones, 0, 'Unstage');
+  await until(() => indexText() === fixture('oldFirst', 'newLast'), 'first chunk unstaged in virtual tab');
+  assertVersions(fixture('oldFirst', 'newLast'));
+  await until(() => count(previewZones, 1), 'virtual preview updates after unstaging');
+  await click(win, stagedFile);
+  await until(() => count(bubbleChunks, 1), 'remaining staged chunk in bubble');
+  await pressChunkButton(bubbleChunks, 0, 'Unstage');
+  await until(() => indexText() === base, 'last chunk unstaged in bubble');
+  assertVersions(base);
+  await until(async () => !await has(win, stagedFile) && await has(win, workingFile) &&
+    await count(previewZones, 0), 'lists and open virtual tab agree after last unstage');
+
+  await click(win, workingFile);
+  await until(() => count(editorZones, 2), 'working chunks available after unstaging');
+  await pressChunkButton(editorZones, 0, 'Stage');
+  await until(() => has(win, confirm), 'stage confirmation opened for original contents');
+  const changedDuringConfirmation = fixture('changedAgain', 'newLast');
+  writeFileSync(filePath, changedDuringConfirmation);
+  await click(win, confirm + ' button', 'Stage');
+  await until(async () => !await has(win, confirm) && (await contents(win, '.main .view-lines')).includes('changedAgain_A'),
+    'confirming an outdated preview refreshes the working file');
+  assert.equal(indexText(), base);
+  assert.equal(readFileSync(filePath, 'utf8'), changedDuringConfirmation);
+
+  unlinkSync(filePath);
+  await click(win, workingFile);
+  await until(async () => await count(editorZones, 1) && (await contents(win, editorZones + ' .review-state')) === 'Delete', 'whole-file deletion');
+  await pressChunkButton(editorZones, 0, 'Stage');
+  await click(win, confirm + ' button', 'Stage');
+  await until(() => git(plain, 'ls-files', '--', file) === '', 'staged deletion removes the index entry');
+  await click(win, stagedFile);
+  await click(win, '[aria-label="Staged diff"] button', 'Open Preview');
+  await until(async () => await count(previewZones, 1) && (await contents(win, '.main .view-lines')).includes('oldFirst_A'),
+    'deleted file preview uses the complete pre-deletion file');
+  await pressChunkButton(previewZones, 0, 'Unstage');
+  await until(() => git(plain, 'ls-files', '--', file) === file, 'unstaged deletion restores the index entry');
+  assert.equal(indexText(), base);
+  assert.equal(existsSync(filePath), false);
+
+  const empty = 'empty-chunk.txt';
+  writeFileSync(join(plain, empty), '');
+  await click(win, '[aria-label="Working Directory"] button.git-status-file[aria-label="' + empty + '"]');
+  await until(async () => await count(editorZones, 1) && (await contents(win, editorZones + ' .review-state')) === 'Add', 'whole-file empty addition');
+  await pressChunkButton(editorZones, 0, 'Stage');
+  await click(win, confirm + ' button', 'Stage');
+  await until(() => git(plain, 'ls-files', '--', empty) === empty, 'empty addition creates an index entry');
+  await click(win, '[aria-label="Staging Area"] button.git-status-file[aria-label="' + empty + '"]');
+  await pressChunkButton(bubbleChunks, 0, 'Unstage');
+  await until(() => git(plain, 'ls-files', '--', empty) === '', 'empty addition unstaged');
+  assert.equal(readFileSync(join(plain, empty), 'utf8'), '');
+}
+
 app.once('browser-window-created', (_event, win) => {
-  win.once('show', () => checkGitPage(win).then(() => checkStatus(win)).then(() => {
+  win.once('show', () => checkGitPage(win).then(() => checkStatus(win)).then(() => checkChunks(win)).then(() => {
     console.log('Git page integration checks passed.');
     app.exit(0);
   }).catch(async error => {
@@ -285,6 +436,8 @@ app.once('browser-window-created', (_event, win) => {
       dialog: document.querySelector('dialog')?.innerText,
       gitDetail: document.querySelector('.git-detail')?.innerText,
       activeTab: document.querySelector('.tab.active')?.textContent,
+      chunks: [...document.querySelectorAll('.main .inline-review')].map(zone => zone.textContent),
+      chunkPrompt: document.querySelector('[aria-label="Stage this chunk?"]')?.textContent,
     })).catch(() => 'Renderer unavailable.'));
     app.exit(1);
   }));

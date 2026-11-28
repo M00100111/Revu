@@ -1,0 +1,13 @@
+.staged-chunk-list { min-height:0; overflow:auto; }
+.staged-chunk-list section + section { border-top:1px solid var(--border); }
+.staged-chunk-list .diff-preview { min-width:100%; width:max-content; }
+.staged-chunk-list .diff-preview pre { min-height:1em; padding:2px 8px; font-size:12px; line-height:1.5; user-select:text; }
+.staged-chunk-list .staged-chunk-actions { position:sticky; left:0; }
+.review-actions .staged-unstage { border:0; padding-inline:3px; background:transparent; color:var(--text); }
+.review-actions .staged-unstage:hover:enabled { text-decoration:underline; background:transparent; }
+.staged-chunk-navigation { margin-left:auto; display:flex; gap:6px; }
+.staged-readonly-editor { display:flex; flex-direction:column; height:100%; }
+.staged-readonly-model { flex:1; min-height:0; }
+.staged-deleted-line { background:#fbeeee; }
+.staged-deleted-gutter { border-left:3px solid #c75a62; margin-left:5px; }
+:root[data-theme="dark"] .staged-deleted-line { background:#352023; }

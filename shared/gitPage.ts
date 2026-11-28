@@ -1,5 +1,5 @@
-import type { GitCommit, GitStagedPreview, GitStatus, GitStatusAction } from './gitStatus';
-import type { Project } from './types';
+import type { GitCommit, GitStagedPreview, GitStageChunkRequest, GitStatus, GitStatusAction } from './gitStatus';
+import type { Chunk, Project } from './types';
 
 export type GitCommandSource = 'manual' | 'auto';
 export type GitCommandStatus = 'Running' | 'Succeeded' | 'Conflict' | 'Failed';
@@ -29,6 +29,8 @@ export interface GitPageApi {
   statusAction(projectId: string, action: GitStatusAction): Promise<{head: string | null}>;
   commits(projectId: string, skip?: number): Promise<GitCommit[]>;
   stagedPreview(projectId: string, path: string): Promise<GitStagedPreview>;
+  stageChunk(projectId: string, path: string, request: GitStageChunkRequest): Promise<void>;
+  unstageChunk(projectId: string, path: string, version: string, chunk: Chunk): Promise<void>;
   navigationProject(projectId: string): Promise<Project>;
   inspect(projectId: string): Promise<{ root: string | null }>;
   initialize(projectId: string): Promise<{ root: string | null }>;

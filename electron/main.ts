@@ -6,7 +6,9 @@ import { dirname, isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { diff } from '../server/git';
 import { GitPageService, gitWorktree } from '../server/gitPage';
 import { basicCommits, repositoryStatus, stagedPreview } from '../server/gitStatus';
-import type { GitStatusAction } from '../shared/gitStatus';
+import { stageChunk, unstageChunk } from '../server/gitChunks';
+import type { Chunk } from '../shared/types';
+import type { GitStageChunkRequest, GitStatusAction } from '../shared/gitStatus';
 import type { GitCommandSource, GitRepositoryConfig } from '../shared/gitPage';
 import { HttpError, Workspace } from '../server/workspace';
 import {isCodeEncoding} from '../shared/codeSource';
@@ -176,7 +178,7 @@ function watchGitWorktree(id:string){
   gitWorktreeWatcher=watcher;
 }
 
-ipcMain.handle('revu:git',async(event,action:string,projectId:string,first?:unknown,second?:unknown)=>{
+ipcMain.handle('revu:git',async(event,action:string,projectId:string,first?:unknown,second?:unknown,third?:unknown)=>{
   try {
     if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame)
       throw new Error('Invalid Git request.');
@@ -200,6 +202,8 @@ ipcMain.handle('revu:git',async(event,action:string,projectId:string,first?:unkn
       case 'statusAction':return {ok:true,value:await gitPage.statusAction(root,first as GitStatusAction)};
       case 'commits':return {ok:true,value:await basicCommits(root,first as number | undefined)};
       case 'stagedPreview':return {ok:true,value:await stagedPreview(root,first as string)};
+      case 'stageChunk':return {ok:true,value:await gitPage.changeChunk(root,()=>stageChunk(workspace,project,root,first as string,second as GitStageChunkRequest))};
+      case 'unstageChunk':return {ok:true,value:await gitPage.changeChunk(root,()=>unstageChunk(root,first as string,second as string,third as Chunk))};
       case 'navigationProject': {
         const owner=await workspace.add(root);
         await persistOpenFolders();
