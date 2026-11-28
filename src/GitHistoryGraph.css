@@ -1,0 +1,94 @@
+.git-history-graph {
+  display: flex;
+  flex: 1 1 50%;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.git-history-filters, .git-history-filter {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.git-history-filters {
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 6px 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.git-history-filter .model-setting-switch { min-width: 0; }
+.git-history-filter .model-setting-switch button { padding: 3px 6px; min-width: 22px; font-size: 11px; }
+.git-history-fit { margin-left: auto; padding: 4px 6px; border-radius: 4px; font-size: 11px; }
+.git-history-fit:hover, .git-more-commits:hover:enabled { color: var(--text); background: var(--hover); }
+.git-history-scroll { overflow: auto; min-height: 0; flex: 1; }
+.git-history-grid { color: var(--text); font-size: 12px; }
+.git-history-head, .git-history-grid .git-commit-row {
+  display: grid;
+  grid-template-columns: var(--git-history-columns);
+  align-items: stretch;
+  white-space: nowrap;
+  gap: 0;
+  padding: 0;
+}
+.git-history-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg);
+  border-block: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+}
+.git-history-head > div { position: relative; overflow: hidden; text-overflow: ellipsis; padding: 5px 8px; }
+.git-history-divider { position: absolute; inset: 0 0 0 auto; width: 5px; cursor: col-resize; touch-action: none; }
+.git-history-divider:hover { background: var(--active); }
+.git-history-grid .git-commit-row {
+  height: 28px;
+  width: 100%;
+  cursor: pointer;
+  border-radius: 0;
+}
+.git-history-grid .git-commit-row:hover { background: var(--hover); }
+.git-history-grid .git-commit-row[aria-selected="true"] { background: var(--active); }
+.git-history-grid .git-commit-row:focus-visible { outline: 1px solid currentColor; outline-offset: -1px; }
+.git-history-grid [role="gridcell"] {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  padding-inline: 8px;
+  line-height: 28px;
+}
+.git-history-grid [role="gridcell"]:first-child { line-height: 0; padding-inline: 6px; }
+.git-history-lanes path { stroke-width: 1.7; fill: none; }
+.git-history-tag {
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 4px;
+  background: var(--hover);
+  color: var(--text);
+  padding: 1px 5px;
+  font-size: 11px;
+  line-height: 16px;
+}
+.git-history-tag:is(button):hover { text-decoration: underline; }
+.git-history-branch-popup {
+  position: fixed;
+  z-index: 80;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: 0 4px 16px #0002;
+  padding: 5px 8px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.git-history-sha { font-family: var(--editor-font-family), monospace; color: var(--muted); }
+.git-more-commits { width: 100%; padding: 7px; color: var(--muted); font-size: 11px; }

@@ -4,6 +4,9 @@ import type { GitBranches, GitBranchAction } from './gitBranches';
 import type { GitPushRequest, GitPushResult } from './gitPush';
 import type { GitIntegrationAction, GitIntegrationResult } from './gitIntegration';
 import type { GitStashAction, GitStashEntry, GitStashFile } from './gitStash';
+import type { GitGraphPage, GitGraphQuery } from './gitGraph';
+import type { GitCommitChanges, GitCommitFilePreview } from './gitCommitPreview';
+import type { GitCommitAction } from './gitCommitActions';
 
 export type GitCommandSource = 'manual' | 'auto';
 export type GitCommandStatus = 'Running' | 'Succeeded' | 'Conflict' | 'Failed';
@@ -27,6 +30,10 @@ export interface GitRepositoryConfig {
 }
 
 export interface GitPageApi {
+  graph(projectId: string, query: GitGraphQuery): Promise<GitGraphPage>;
+  commitChanges(projectId: string, sha: string, parentNumber: number): Promise<GitCommitChanges>;
+  commitFilePreview(projectId: string, sha: string, parentNumber: number, path: string): Promise<GitCommitFilePreview>;
+  commitAction(projectId: string, action: GitCommitAction): Promise<GitIntegrationResult>;
   integration(projectId:string,action:GitIntegrationAction):Promise<GitIntegrationResult>;
   stashes(projectId:string):Promise<GitStashEntry[]>;
   stashFiles(projectId:string,sha:string):Promise<GitStashFile[]>;

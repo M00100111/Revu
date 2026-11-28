@@ -109,7 +109,7 @@ function validArgument(value: unknown): value is string {
   return typeof value === 'string' && !!value && !value.startsWith('-') && !/[\0\r\n]/.test(value);
 }
 
-async function validateNewName(root: string, branches: GitBranches, name: string) {
+export async function validateNewName(root: string, branches: GitBranches, name: string) {
   if (!validArgument(name) || name.includes('@{')) throw new Error('Enter a valid local branch name.');
   if (branches.local.some(branch => branch.name === name)) throw new Error('A local branch with this name already exists.');
   await git(root, ['check-ref-format', '--branch', name]);

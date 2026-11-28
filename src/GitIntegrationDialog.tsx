@@ -20,13 +20,14 @@ export default function GitIntegrationDialog({projectId,initial,onClose,onResult
   let action:GitIntegrationAction;
   switch(initial.type){
     case 'pull':action={type:'pull',mode:pullMode};break;
-    case 'merge':action={type:'merge',target:initial.target,mode:mergeMode};break;
-    case 'rebase':action={type:'rebase',target:initial.target};break;
+    case 'merge':action={type:'merge',target:initial.target,targetKind:initial.targetKind,mode:mergeMode};break;
+    case 'rebase':action={type:'rebase',target:initial.target,targetKind:initial.targetKind};break;
     case 'abort':action=initial;break;
   }
   const title=initial.type==='abort'?'Abort '+operationTitles[initial.kind]:initial.type==='pull'?'Pull':operationTitles[initial.type];
   const executing={pull:'Pulling',merge:'Merging',rebase:'Rebasing',abort:'Aborting'}[initial.type];
-  const preview=formatGitCommand(integrationCommand(action,'startPoint' in initial?initial.startPoint:undefined));
+  const preview=(initial.type==='abort' && initial.preview) ||
+    formatGitCommand(integrationCommand(action,'startPoint' in initial?initial.startPoint:undefined));
 
   async function execute(){
     if(running.current)return;

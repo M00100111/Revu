@@ -5,11 +5,12 @@ import GitDialog from './GitDialog';
 export type BranchDialogAction=Extract<GitBranchAction,{type:'checkout'|'upstream'|'rename'|'delete'|'deleteRemote'}>;
 const titles={checkout:'Checkout',upstream:'Upstream',rename:'Rename',delete:'Delete',deleteRemote:'Delete'};
 
-export default function GitBranchDialog({action,branches,busy,error,onChange,onClose,onExecute}:{
+export default function GitBranchDialog({action,branches,busy,error,onChange,onClose,onExecute,checkoutCommit}:{
   action:BranchDialogAction; branches:GitBranches; busy:boolean; error:string;
+  checkoutCommit?:string;
   onChange:(action:BranchDialogAction)=>void; onClose:()=>void; onExecute:(action:BranchDialogAction)=>void;
 }){
-  const args=branchCommand(action,branches);
+  const args=action.type==='checkout' && checkoutCommit ? ['checkout','-b',action.name,checkoutCommit] : branchCommand(action,branches);
   const preview=formatGitCommand(args);
   const name=action.type==='rename'?action.newName:action.type==='checkout'?action.name:null;
   const duplicate=name!==null && branches.local.some(branch=>branch.name===name) &&

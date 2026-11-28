@@ -39,7 +39,7 @@ async function headEntry(root:string,head:string,path:string):Promise<BlobEntry|
   return match && match[3]===path ? {mode:match[1],oid:match[2]} : null;
 }
 
-async function readBlob(root:string,path:string,entry:BlobEntry|null) {
+export async function readBlob(root:string,path:string,entry:BlobEntry|null) {
   if (entry && !['100644','100755','120000'].includes(entry.mode))
     return {text:'',bom:false,readOnly:true,reason:'Unsupported file type.'};
   const bytes=entry ? await git(root,['cat-file','blob',entry.oid]) : Buffer.alloc(0);
@@ -50,7 +50,7 @@ async function readBlob(root:string,path:string,entry:BlobEntry|null) {
     reason:blob.text ? undefined : blob.reason};
 }
 
-async function fileChunks(before:string,after:string,hadFile:boolean,hasFile:boolean):Promise<Chunk[]> {
+export async function fileChunks(before:string,after:string,hadFile:boolean,hasFile:boolean):Promise<Chunk[]> {
   if (hadFile===hasFile) return diff(before,after);
   const kind=hasFile?'add':'delete';
   return [{id:'file-'+kind,kind,fileChange:kind,oldStart:0,oldEnd:before.length,start:0,end:after.length,

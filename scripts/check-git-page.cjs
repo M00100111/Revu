@@ -631,7 +631,8 @@ async function checkIntegrations(win) {
 app.once('browser-window-created', (_event, win) => {
   win.once('show', () => checkGitPage(win).then(() => checkStatus(win)).then(() => checkChunks(win)).then(() => checkBranchesAndPush(win))
     .then(()=>checkIntegrations(win))
-    .then(()=>require('./check-git-stash.cjs')({win,plain,git,click,has,contents,evaluate,until,input,close,chooseProject,sidebar,dialog})).then(() => {
+    .then(()=>require('./check-git-stash.cjs')({win,plain,git,click,has,contents,evaluate,until,input,close,chooseProject,sidebar,dialog}))
+    .then(()=>require('./check-git-history.cjs')({win,repository,remote,git,click,has,contents,evaluate,until,input,close,chooseProject})).then(() => {
     console.log('Git page integration checks passed.');
     app.exit(0);
   }).catch(async error => {

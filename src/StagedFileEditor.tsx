@@ -21,10 +21,11 @@ function textRows(text:string){
   return text?text.replace(/\r?\n$/,'').split('\n').length:0;
 }
 
-function StagedTextEditor({preview,busy,onUnstage,...props}:ComponentProps<typeof ReadonlyEditor>&{
-  preview:GitStagedPreview;busy:boolean;onUnstage:(chunk:Chunk)=>void;
+export function GitSnapshotEditor({preview,busy,onUnstage,readOnlyMessage,...props}:ComponentProps<typeof ReadonlyEditor>&{
+  preview:Pick<GitStagedPreview,'text'|'chunks'|'deleted'>;busy?:boolean;onUnstage?:(chunk:Chunk)=>void;
 }){
   const {model,fontSize}=props;
+  const staged=!!onUnstage;
   const [editor,setEditor]=useState<monaco.editor.IStandaloneCodeEditor|null>(null);
   const [zones,setZones]=useState<Zone[]>([]);
   useLayoutEffect(()=>{
@@ -40,14 +41,16 @@ function StagedTextEditor({preview,busy,onUnstage,...props}:ComponentProps<typeo
       for(const chunk of preview.chunks){
         const line=Math.min(model.getLineCount(),Math.max(1,chunk.line));
         const node=document.createElement('div');
-        node.className='inline-review '+chunk.kind;node.dataset.stagedChunk=chunk.id;
+        node.className='inline-review '+chunk.kind;
+        if(staged)node.dataset.stagedChunk=chunk.id;
+        else node.dataset.commitChunk=chunk.id;
         const toolbar=document.createElement('div');
         toolbar.className='inline-review-toolbar';
         node.append(toolbar);
         let before:HTMLDivElement|undefined;
         let height=32;
-        // A staged deletion displays the HEAD file itself. Other removals need
-        // a zone for lines that are absent from the staged model.
+        // Deleted files display the base version itself. Other removals need
+        // a zone for lines that are absent from the displayed model.
         if(chunk.oldText&&!preview.deleted){
           before=document.createElement('div');
           before.className='inline-review-preview';
@@ -80,7 +83,7 @@ function StagedTextEditor({preview,busy,onUnstage,...props}:ComponentProps<typeo
       resized.dispose();scrolled.dispose();decorations.clear();
       editor.changeViewZones(accessor=>handles.forEach(zone=>accessor.removeZone(zone)));
     };
-  },[editor,model,fontSize,preview]);
+  },[editor,model,fontSize,preview,staged]);
 
   const navigate=(index:number,direction:-1|1)=>{
     if(!editor||!zones.length)return;
@@ -93,7 +96,7 @@ function StagedTextEditor({preview,busy,onUnstage,...props}:ComponentProps<typeo
     editor.setScrollTop(Math.max(0,top-editor.getLayoutInfo().height/3));
     editor.focus();
   };
-  return <><ReadonlyEditor {...props} readOnlyMessage="The staged version is read-only." onMount={setEditor}/>
+  return <><ReadonlyEditor {...props} readOnlyMessage={readOnlyMessage} onMount={setEditor}/>
     {zones.map(({chunk,toolbar,before},index)=><Fragment key={chunk.id}>
       {createPortal(<StagedChunkActions chunk={chunk} busy={busy} onUnstage={onUnstage}
         canNavigate={zones.length>1} onNavigate={direction=>navigate(index,direction)}/>,toolbar)}
@@ -112,6 +115,7 @@ export default function StagedFileEditor({projectId,path,...editor}:ComponentPro
   if(message||!preview)return <p className="sidebar-empty" role="status">{message||'Loading staged version…'}</p>;
   return <div className="staged-readonly-editor">
     {actionError&&<p className="git-error" role="alert">{actionError}</p>}
-    <div className="staged-readonly-model"><StagedTextEditor {...editor} preview={preview} busy={busy} onUnstage={unstage}/></div>
+    <div className="staged-readonly-model"><GitSnapshotEditor {...editor} readOnlyMessage="The staged version is read-only."
+      preview={preview} busy={busy} onUnstage={unstage}/></div>
   </div>;
 }

@@ -5,6 +5,10 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { diff } from '../server/git';
 import { GitPageService, gitWorktree } from '../server/gitPage';
+import { repositoryGraph } from '../server/gitGraph';
+import type { GitGraphQuery } from '../shared/gitGraph';
+import { commitChanges, commitFilePreview } from '../server/gitCommitPreview';
+import type { GitCommitAction } from '../shared/gitCommitActions';
 import { listStashes, stashFiles, stashDiff } from '../server/gitStash';
 import type { GitStashAction } from '../shared/gitStash';
 import type { GitIntegrationAction } from '../shared/gitIntegration';
@@ -207,6 +211,10 @@ ipcMain.handle('revu:git',async(event,action:string,projectId:string,first?:unkn
     }
     const root = await gitPage.repository(project.root);
     switch(action) {
+      case 'graph':return {ok:true,value:await repositoryGraph(root,first as GitGraphQuery)};
+      case 'commitChanges':return {ok:true,value:await commitChanges(root,first as string,second as number)};
+      case 'commitFilePreview':return {ok:true,value:await commitFilePreview(root,first as string,second as number,third as string)};
+      case 'commitAction':return {ok:true,value:await gitPage.commitAction(root,first as GitCommitAction)};
       case 'integration':return {ok:true,value:await gitPage.integration(root,first as GitIntegrationAction)};
       case 'stashes':return {ok:true,value:await listStashes(root)};
       case 'stashFiles':return {ok:true,value:await stashFiles(root,first as string)};

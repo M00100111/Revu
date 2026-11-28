@@ -2,6 +2,7 @@ import {useCallback, useEffect, useState} from 'react';
 import type {Project} from '../shared/types';
 import type {GitBranches as BranchSnapshot} from '../shared/gitBranches';
 import type {GitIntegrationDialogAction,GitIntegrationResult} from '../shared/gitIntegration';
+import type {GitCommitFilePreview} from '../shared/gitCommitPreview';
 import GitIntegrationDialog from './GitIntegrationDialog';
 import GitCommandHistory from './GitCommandHistory';
 import GitBranches from './GitBranches';
@@ -32,6 +33,7 @@ interface GitPageProps {
   notify:Notice;
   onWorkingFile:(project:Project,root:string,path:string,review:boolean)=>void;
   onStagedPreview:(project:Project,root:string,path:string)=>void;
+  onCommitPreview:(project:Project,root:string,file:GitCommitFilePreview)=>void;
   hasUnsavedFile:(root:string,path:string)=>boolean;
 }
 const fetchInterval=5*60*1000;
@@ -79,7 +81,7 @@ function useFetch(projectId:string|null,root:string|null,enabled:boolean,notify:
   return {busy,fetchNow};
 }
 
-function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth,onDetailResize,detachedWindow,onToggleWindow,notify,onWorkingFile,onStagedPreview,hasUnsavedFile}:GitPageProps) {
+function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth,onDetailResize,detachedWindow,onToggleWindow,notify,onWorkingFile,onStagedPreview,onCommitPreview,hasUnsavedFile}:GitPageProps) {
   const {autoFetch,commandHistoryLimit}=useGitPreferences();
   const [location,setLocation]=useState<{root:string|null}>();
   const [attempt,setAttempt]=useState(0);
@@ -185,7 +187,9 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
             onCommitted={sha=>{setCommittedSha(sha);setTab('History');}}
             onSettings={()=>setSettings(true)} notify={notify}/>
         </div>
-        {tab==='History'&&<GitHistory projectId={projectId} selectedSha={committedSha} refreshKey={revision}/>}
+        {tab==='History'&&<GitHistory projectId={projectId} selectedSha={committedSha} refreshKey={revision}
+          branches={branches} onSelect={setCommittedSha} onResult={integrationFinished} onIntegration={setIntegration}
+          onOpenPreview={file=>onCommitPreview(activeProject,root,file)} notify={notify}/>}
       </>}
       {!location && !error && <p className="sidebar-empty">Checking repository…</p>}
       {location?.root===null && <div className="git-initialize">

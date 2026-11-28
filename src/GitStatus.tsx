@@ -135,7 +135,9 @@ export default function GitStatus({projectId,root,active=true,refreshKey,onOpenF
   const submit:GitStatusAction|GitIntegrationAction=op
     ? op.kind==='merge'?{type:'mergeCommit',message,operationId:op.id}:{type:'continue',kind:op.kind,operationId:op.id}
     :{type:'commit',message};
-  const command=submit.type==='commit'?statusCommandPreview(submit,status):formatGitCommand(integrationCommand(submit));
+  const command=submit.type==='commit'?statusCommandPreview(submit,status):
+    submit.type==='continue'&&op?.controls?op.controls.continue.map(formatGitCommand).join(' && '):formatGitCommand(integrationCommand(submit));
+  const abortPreview=op?.controls?op.controls.abort.map(formatGitCommand).join(' && '):op?formatGitCommand([op.kind,'--abort']):'';
   const commitBlocked=(status.operationInProgress && !op) || !!status.conflicts.length;
   const canSubmit=!disabled && !commitBlocked && (continuing || !!message.trim()&&(op?.kind==='merge'||status.staged.length>0));
   const commitHint=status.conflicts.length
@@ -166,8 +168,8 @@ export default function GitStatus({projectId,root,active=true,refreshKey,onOpenF
       <header>{status.author.name && status.author.email
         ? <span className="git-author" title={identity}>{identity}</span>
         : <button type="button" className="git-author" title="Git Settings" onClick={onSettings}>{identity}</button>}
-        {op&&<button type="button" className="icon-button" aria-label={'Abort '+operationTitles[op.kind]} title={formatGitCommand([op.kind,'--abort'])}
-          disabled={disabled} onClick={()=>setAbort({type:'abort',kind:op.kind,operationId:op.id})}><Icon name="gitAbort" size={16}/></button>}
+        {op&&<button type="button" className="icon-button" aria-label={'Abort '+operationTitles[op.kind]} title={abortPreview}
+          disabled={disabled} onClick={()=>setAbort({type:'abort',kind:op.kind,operationId:op.id,preview:abortPreview})}><Icon name="gitAbort" size={16}/></button>}
         <button type="button" className="git-commit-button" aria-label={continuing?'Continue':'Commit'} title={command}
           disabled={!canSubmit} onClick={()=>void execute(submit)}>
           <Icon name={continuing?'gitContinue':'gitCommit'} size={15}/>{continuing?'Continue':'Commit'}

@@ -5,28 +5,30 @@ export interface GitOperation {
   initialHead: string | null;
   mergeMessage: string;
   autoCommit: boolean;
+  controls?: {continue:string[][]; abort:string[][]};
 }
 
 interface OperationControl {kind: GitOperationKind; operationId: string}
 
 export type GitIntegrationAction =
   | {type: 'pull'; mode: 'ff' | 'rebase' | 'merge'}
-  | {type: 'merge'; target: string; mode: 'default' | 'ff' | 'commit'}
-  | {type: 'rebase'; target: string}
+  | {type: 'merge'; target: string; targetKind?:'commit'; mode: 'default' | 'ff' | 'commit'}
+  | {type: 'rebase'; target: string; targetKind?:'commit'}
   | ({type: 'continue'} & OperationControl)
   | ({type: 'abort'} & OperationControl)
   | {type: 'mergeCommit'; message: string; operationId: string};
 
 export type GitIntegrationDialogAction =
   | {type: 'pull'}
-  | {type: 'merge' | 'rebase'; target: string; startPoint?: string}
-  | Extract<GitIntegrationAction, {type: 'abort'}>;
+  | {type: 'merge' | 'rebase'; target: string; startPoint?: string; targetKind?:'commit'}
+  | (Extract<GitIntegrationAction, {type: 'abort'}> & {preview?:string});
 
 export interface GitIntegrationResult {
   view: 'keep' | 'Status' | 'History';
   head: string | null;
   conflict: boolean;
   operation: GitOperationKind | null;
+  warning?: string;
 }
 
 export const operationTitles: Record<GitOperationKind, string> = {

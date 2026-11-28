@@ -4,6 +4,8 @@ import {integrationCommand, type GitIntegrationAction, type GitIntegrationResult
 import type {GitCommandRecord} from '../shared/gitPage';
 import {currentHead, git} from './git';
 import {repositoryBranches} from './gitBranches';
+import {commitParents} from './gitCommitObject';
+import {inspectNoCommit,controlNoCommit} from './gitNoCommit';
 
 async function optionalText(path: string) {
   try {return await readFile(path, 'utf8');}
@@ -20,6 +22,10 @@ type OperationState = {operation: GitOperation | null; inProgress: boolean};
 export async function inspectGitOperation(root: string): Promise<OperationState> {
   const dir = (await git(root, ['rev-parse','--absolute-git-dir'])).toString().replace(/\r?\n$/, '');
   const names = new Set(await readdir(dir));
+  if (names.has('revu-no-commit.json') && !['rebase-merge','rebase-apply','MERGE_HEAD','sequencer','CHERRY_PICK_HEAD'].some(name=>names.has(name))) {
+    const managed=await inspectNoCommit(root,dir);
+    if (managed) return {operation:managed,inProgress:true};
+  }
   let kind: GitOperationKind;
   let marker: string;
   let original = '';
@@ -90,13 +96,22 @@ export async function runGitIntegration(root: string, action: GitIntegrationActi
     if (action.type === 'continue' && kind === 'merge') throw new Error('Commit the resolved merge from Status.');
     if (action.type === 'mergeCommit' && (typeof action.message !== 'string' || !action.message.trim() || action.message.includes('\0')))
       throw new Error('Enter a commit message.');
+    if (previous.controls && (action.type==='abort' || action.type==='continue')) {
+      await controlNoCommit(root,action.type,previous,run);
+      return {view:'Status',head:await currentHead(root),conflict:false,operation:null};
+    }
   } else {
     if (state.inProgress || unmerged.length) throw new Error('Finish the current operation or resolve conflicts before starting another one.');
     if (action.type === 'merge' || action.type === 'rebase') {
-      const branches = await repositoryBranches(root);
-      const selected = branches.local.find(branch => branch.name === action.target);
-      if (!selected) throw new Error('The local branch is unavailable. Refresh the branch list.');
-      startPoint = selected.startPoint.startsWith('-') ? 'refs/heads/' + selected.name : selected.startPoint;
+      if (action.targetKind==='commit') {
+        await commitParents(root,action.target);
+        startPoint=action.target;
+      } else {
+        const branches = await repositoryBranches(root);
+        const selected = branches.local.find(branch => branch.name === action.target);
+        if (!selected) throw new Error('The local branch is unavailable. Refresh the branch list.');
+        startPoint = selected.startPoint.startsWith('-') ? 'refs/heads/' + selected.name : selected.startPoint;
+      }
     }
   }
   const record = await run(integrationCommand(action, startPoint));

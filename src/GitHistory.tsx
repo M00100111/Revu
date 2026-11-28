@@ -1,83 +1,83 @@
-import {useEffect, useState} from 'react';
-import {gitCommitPageSize, type GitCommit} from '../shared/gitStatus';
+import {useCallback, useEffect, useRef, useState} from 'react';
+import type {GitBranches} from '../shared/gitBranches';
+import {commitActionLabels} from '../shared/gitCommitActions';
+import type {GitCommitChanges as ChangeList, GitCommitFilePreview} from '../shared/gitCommitPreview';
+import type {GitGraphCommit} from '../shared/gitGraph';
+import {formatGitCommand} from '../shared/gitPage';
+import type {GitIntegrationDialogAction, GitIntegrationResult} from '../shared/gitIntegration';
+import {showContextMenu, type RevuContextMenuItem} from './ContextMenu';
+import GitCommitActionDialog from './GitCommitActionDialog';
+import GitCommitChanges from './GitCommitChanges';
 import {gitErrorText} from './GitDialog';
+import GitHistoryGraph from './GitHistoryGraph';
 import './GitHistory.css';
 
-interface HistoryPage {
-  items: GitCommit[];
-  more: boolean;
+type CommitAction = 'checkout' | 'reset' | 'revert' | 'cherry-pick';
+type MenuAction = CommitAction | 'merge' | 'rebase' | 'short' | 'full';
+function commitMenu({sha, parents}: GitGraphCommit): RevuContextMenuItem<MenuAction>[] {
+  const mainline = parents.length > 1 ? ['-m','1'] : [];
+  return [
+    {id:'checkout', label:commitActionLabels.checkout, title:'git checkout -b <new branch name> ' + sha},
+    {id:'reset', label:commitActionLabels.reset, title:formatGitCommand(['reset','--soft',sha])},
+    {id:'revert', label:commitActionLabels.revert, title:formatGitCommand(['revert','-n',...mainline,sha])},
+    {id:'cherry-pick', label:commitActionLabels['cherry-pick'], title:formatGitCommand(['cherry-pick','-n',...mainline,sha])},
+    {id:'merge', label:commitActionLabels.merge, title:formatGitCommand(['merge',sha])},
+    {id:'rebase', label:commitActionLabels.rebase, title:formatGitCommand(['rebase',sha])},
+    {id:'short', label:'Copy short SHA', separatorBefore:true},
+    {id:'full', label:'Copy full SHA'},
+  ];
 }
 
-const formatDate = new Intl.DateTimeFormat(undefined, {dateStyle: 'short', timeStyle: 'short'});
-function commitDate(iso: string) {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso : formatDate.format(date);
-}
-
-// Retire history-preview.html when the full History graph replaces this commit list.
-export default function GitHistory({projectId, selectedSha, refreshKey}:{
+interface HistoryProps {
   projectId: string;
-  selectedSha?: string | null;
+  selectedSha: string | null;
   refreshKey: number;
-}) {
-  const [page, setPage] = useState<HistoryPage | null>(null);
-  const [selection, setSelection] = useState(selectedSha);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState('');
-  const [retry, setRetry] = useState(0);
+  branches?: GitBranches;
+  onSelect: (sha: string | null) => void;
+  onIntegration: (action: GitIntegrationDialogAction) => void;
+  onResult: (result: GitIntegrationResult) => void;
+  onOpenPreview: (file: GitCommitFilePreview) => void;
+  notify: (level:'info'|'warning'|'error', message:string) => void;
+}
 
-  useEffect(() => setSelection(selectedSha), [selectedSha]);
-  useEffect(() => {
-    let active = true;
-    void window.revu.git.commits(projectId).then(items => {
-      if (!active) return;
-      setError('');
-      setPage(current => {
-        // Keep already loaded pages and the scroll position when unrelated files change.
-        if (current && current.items.length > items.length && items.length === gitCommitPageSize &&
-            items.every((item, i) => current.items[i].sha === item.sha)) return current;
-        return {items, more: items.length === gitCommitPageSize};
-      });
-    }).catch(reason => {if (active) setError(gitErrorText(reason));});
-    return () => {active = false;};
-  }, [projectId, refreshKey, retry]);
+export default function GitHistory({projectId, selectedSha, refreshKey, branches, onSelect, onIntegration, onResult, onOpenPreview, notify}: HistoryProps) {
+  const [selected, setSelected] = useState<GitGraphCommit | null>(null);
+  const [dialog, setDialog] = useState<{type:CommitAction; sha:string; parents:ChangeList['parents']; branches:GitBranches} | null>(null);
+  const menuId = useRef(0);
+  useEffect(() => () => {menuId.current++;}, []);
+  const select = useCallback((commit:GitGraphCommit | null) => {
+    setSelected(commit);
+    onSelect(commit?.sha ?? null);
+  }, [onSelect]);
 
-  async function loadMore() {
-    if (!page || loadingMore) return;
-    setLoadingMore(true);
+  async function openMenu(event: React.MouseEvent, commit: GitGraphCommit) {
+    const request = ++menuId.current;
+    const action = await showContextMenu(event, commitMenu(commit), commit.shortSha);
+    if (!action || request !== menuId.current) return;
     try {
-      // Include the last visible entry so a concurrent change to HEAD cannot splice two different histories.
-      const next = await window.revu.git.commits(projectId, page.items.length - 1);
-      if (next[0]?.sha !== page.items.at(-1)?.sha) {
-        setRetry(value => value + 1);
-        return;
+      if (action === 'short' || action === 'full') {
+        if (!await window.revu.copyText(action === 'short' ? commit.shortSha : commit.sha))
+          throw new Error('Could not copy the commit SHA.');
+      } else if (action === 'merge' || action === 'rebase') {
+        onIntegration({type:action, target:commit.sha, targetKind:'commit'});
+      } else {
+        const needsParents = (action === 'revert' || action === 'cherry-pick') && commit.parents.length > 1;
+        const [details, snapshot] = await Promise.all([
+          needsParents ? window.revu.git.commitChanges(projectId, commit.sha, 1) : null,
+          branches ?? window.revu.git.branches(projectId),
+        ]);
+        if (request === menuId.current) setDialog({type:action, sha:commit.sha, parents:details?.parents ?? [], branches:snapshot});
       }
-      setPage(current => {
-        if (current?.items[0]?.sha !== page.items[0]?.sha || current?.items.length !== page.items.length) return current;
-        return {items: [...current.items, ...next.slice(1)], more: next.length === gitCommitPageSize};
-      });
-      setError('');
-    } catch (reason) {
-      setError(gitErrorText(reason));
-    } finally {
-      setLoadingMore(false);
+    } catch (error) {
+      if (request === menuId.current) notify('error', gitErrorText(error));
     }
   }
 
-  const selected = page?.items.some(item => item.sha === selection) ? selection : page?.items[0]?.sha;
-  return <div className="git-commit-history" aria-label="Commit history" data-panel-scroll>
-    {error && <p className="git-error" role="alert">{error} <button onClick={() => setRetry(value => value + 1)}>Retry</button></p>}
-    {!error && !page && <p className="git-empty">Loading commits…</p>}
-    {!error && page?.items.length === 0 && <p className="git-empty">No commits yet</p>}
-    {page?.items.map(commit => <button key={commit.sha} className="git-commit-row"
-      data-sha={commit.sha} aria-pressed={commit.sha === selected} onClick={() => setSelection(commit.sha)}>
-      <span className="git-commit-subject" title={commit.subject}>{commit.subject}</span>
-      <code title={commit.sha}>{commit.shortSha}</code>
-      <span className="git-commit-author" title={commit.author}>{commit.author}</span>
-      <time dateTime={commit.date} title={commit.date}>{commitDate(commit.date)}</time>
-    </button>)}
-    {page?.more && <button className="git-more-commits" disabled={loadingMore} onClick={() => void loadMore()}>
-      {loadingMore ? 'Loading commits…' : 'Load more'}
-    </button>}
+  return <div className="git-commit-history" aria-label="Commit history">
+    <GitHistoryGraph projectId={projectId} selectedSha={selectedSha} refreshKey={refreshKey}
+      onSelect={select} onContextMenu={openMenu}/>
+    {selected && <GitCommitChanges key={selected.sha} projectId={projectId} sha={selected.sha} onOpenPreview={onOpenPreview}/>}
+    {dialog && <GitCommitActionDialog {...dialog} projectId={projectId}
+      onClose={() => setDialog(null)} onResult={onResult} notify={notify}/>}
   </div>;
 }

@@ -9,6 +9,8 @@ import { chunkCommand, statusCommands, type GitStatusAction } from '../shared/gi
 import { checkConflictResolution, currentHead, ignoreFile, repositoryStatus } from './gitStatus';
 import { applyStashAction } from './gitStash';
 import { runGitIntegration } from './gitIntegration';
+import { runGitCommitAction } from './gitCommitActions';
+import type { GitCommitAction } from '../shared/gitCommitActions';
 import type { GitStashAction } from '../shared/gitStash';
 import type { GitIntegrationAction } from '../shared/gitIntegration';
 import { applyBranchAction } from './gitBranches';
@@ -175,6 +177,10 @@ export class GitPageService {
 
   async integration(root:string,action:GitIntegrationAction) {
     return this.serialize(root,()=>runGitIntegration(root,action,args=>this.runWorkingTreeCommand(root,args,true)));
+  }
+
+  async commitAction(root: string, action: GitCommitAction) {
+    return this.serialize(root, () => runGitCommitAction(root, action, args => this.runWorkingTreeCommand(root, args, true)));
   }
 
   async stashAction(root:string,action:GitStashAction) {
