@@ -1,6 +1,11 @@
 import {useCallback,useEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {statusCommandPreview,type GitStatus as RepositoryStatus,type GitStatusAction} from '../shared/gitStatus';
 import {gitErrorText} from './GitDialog';
+import {formatGitCommand} from '../shared/gitPage';
+import {integrationCommand,operationTitles,type GitIntegrationResult,type GitIntegrationDialogAction,type GitIntegrationAction} from '../shared/gitIntegration';
+import GitIntegrationDialog from './GitIntegrationDialog';
+import GitStash from './GitStash';
+import {signalGitIndexChange} from './useGitRefresh';
 import GitStatusDialog,{type StatusConfirmation} from './GitStatusDialog';
 import GitStatusFiles from './GitStatusFiles';
 import GitStatusPreview from './GitStatusPreview';
@@ -18,6 +23,9 @@ interface GitStatusProps {
   onCommitted:(sha:string)=>void;
   onSettings:()=>void;
   onChanged:()=>void;
+  headerActions:HTMLElement|null;
+  hasUnsavedFile:(path:string)=>boolean;
+  onIntegrationResult:(result:GitIntegrationResult)=>void;
   notify:(level:'info'|'warning'|'error',message:string)=>void;
 }
 
@@ -25,12 +33,12 @@ interface GitStatusProps {
 // so opening a file or switching projects does not clear another draft.
 const drafts=new Map<string,string>();
 const draftChanges=new EventTarget();
-function updateDraft(root:string,text:string){
-  if(text)drafts.set(root,text);else drafts.delete(root);
+function updateDraft(root:string,text?:string){
+  if(text!==undefined)drafts.set(root,text);else drafts.delete(root);
   draftChanges.dispatchEvent(new Event(root));
 }
 
-export default function GitStatus({projectId,root,active=true,refreshKey,onOpenFile,onReviewFile,onOpenPreview,onCommitted,onSettings,onChanged,notify}:GitStatusProps) {
+export default function GitStatus({projectId,root,active=true,refreshKey,onOpenFile,onReviewFile,onOpenPreview,onCommitted,onSettings,onChanged,headerActions,hasUnsavedFile,onIntegrationResult,notify}:GitStatusProps) {
   const [status,setStatus]=useState<RepositoryStatus>();
   const [readError,setReadError]=useState('');
   const [attempt,setAttempt]=useState(0);
@@ -39,11 +47,14 @@ export default function GitStatus({projectId,root,active=true,refreshKey,onOpenF
   const closePreview=useCallback(()=>setPreview(null),[]);
   const [confirmation,setConfirmation]=useState<StatusConfirmation|null>(null);
   const [failure,setFailure]=useState('');
+  const [abort,setAbort]=useState<GitIntegrationDialogAction|null>(null);
+  const op=status?.operation;
+  const draftKey=op?.kind==='merge'?root+'\0'+op.id:root;
   const subscribe=useCallback((changed:()=>void)=>{
-    draftChanges.addEventListener(root,changed);
-    return ()=>draftChanges.removeEventListener(root,changed);
-  },[root]);
-  const message=useSyncExternalStore(subscribe,()=>drafts.get(root)??'');
+    draftChanges.addEventListener(draftKey,changed);
+    return ()=>draftChanges.removeEventListener(draftKey,changed);
+  },[draftKey]);
+  const message=useSyncExternalStore(subscribe,()=>drafts.get(draftKey)??op?.mergeMessage??'');
   const [busy,setBusy]=useState(false);
   const running=useRef(false);
   const mounted=useRef(false);
@@ -57,18 +68,31 @@ export default function GitStatus({projectId,root,active=true,refreshKey,onOpenF
     let current=true;
     void window.revu.git.status(projectId).then(data=>{
       if(!current)return;
+      const mergeKey=data.operation?.kind==='merge'?root+'\0'+data.operation.id:null;
+      for(const key of drafts.keys()){
+        if(key.startsWith(root+'\0') && key!==mergeKey)drafts.delete(key);
+      }
       setStatus(data);setReadError('');
       setPreview(current=>current && !data.staged.some(file=>file.path===current.path)?null:current);
     }).catch(error=>{if(current)setReadError(gitErrorText(error));});
     return ()=>{current=false;};
-  },[projectId,active,refreshKey,attempt]);
+  },[projectId,root,active,refreshKey,attempt]);
 
-  async function execute(action:GitStatusAction) {
+  async function execute(action:GitStatusAction|Extract<GitIntegrationAction,{type:'mergeCommit'|'continue'}>) {
     if(running.current || !mounted.current)return;
     running.current=true;setBusy(true);setFailure('');
     try {
+      if(action.type==='mergeCommit'||action.type==='continue'){
+        const result=await window.revu.git.integration(projectId,action);
+        if(!mounted.current)return;
+        if(action.type==='mergeCommit'){updateDraft(draftKey);updateDraft(root);}
+        if(result.conflict)notify('warning','Resolve conflicts to continue the '+(result.operation??op?.kind)+'.');
+        else if(!result.operation)notify('info',action.type==='mergeCommit'?'Merge committed.':'Operation completed.');
+        onIntegrationResult(result);return;
+      }
       const result=await window.revu.git.statusAction(projectId,action);
-      if(action.type==='commit'&&drafts.get(root)===action.message)updateDraft(root,'');
+      if(action.type==='commit'&&drafts.get(root)===action.message)updateDraft(root);
+      if(action.type==='resolve'||action.type==='stageAll')signalGitIndexChange(projectId);
       onChanged();
       if(!mounted.current)return;
       setConfirmation(null);
@@ -82,7 +106,7 @@ export default function GitStatus({projectId,root,active=true,refreshKey,onOpenF
     } catch(error) {
       const reason=gitErrorText(error);
       if(mounted.current) {
-        if(confirmation || action.type==='commit')setFailure(reason);
+        if(confirmation || action.type==='commit'||action.type==='continue'||action.type==='mergeCommit')setFailure(reason);
         else notify('error',reason);
       }
       // An earlier step of a compound Clear may already have succeeded.
@@ -95,6 +119,9 @@ export default function GitStatus({projectId,root,active=true,refreshKey,onOpenF
   function request(action:GitStatusAction) {
     if(running.current || !mounted.current || readError)return;
     setFailure('');
+    if(action.type==='stageAll' && status?.conflicts.some(hasUnsavedFile)){
+      notify('warning','Save your conflict resolutions before staging.');return;
+    }
     if(action.type==='clear')setConfirmation(action);
     else if(action.type==='remove' || action.type==='discard')setConfirmation({type:action.type,file:action.file});
     else void execute(action);
@@ -104,33 +131,55 @@ export default function GitStatus({projectId,root,active=true,refreshKey,onOpenF
   if(!status)return readError ? <p className="git-error" role="alert">{readError} {retry}</p> : <p className="git-empty">Loading changes…</p>;
   const disabled=busy || !!readError;
   const identity=(status.author.name || 'Name not set')+' <'+(status.author.email || 'Email not set')+'>';
-  const commit:GitStatusAction={type:'commit',message};
-  const commitBlocked=status.operationInProgress || !!status.conflicts.length;
+  const continuing=!!op&&op.kind!=='merge';
+  const submit:GitStatusAction|GitIntegrationAction=op
+    ? op.kind==='merge'?{type:'mergeCommit',message,operationId:op.id}:{type:'continue',kind:op.kind,operationId:op.id}
+    :{type:'commit',message};
+  const command=submit.type==='commit'?statusCommandPreview(submit,status):formatGitCommand(integrationCommand(submit));
+  const commitBlocked=(status.operationInProgress && !op) || !!status.conflicts.length;
+  const canSubmit=!disabled && !commitBlocked && (continuing || !!message.trim()&&(op?.kind==='merge'||status.staged.length>0));
   const commitHint=status.conflicts.length
     ? status.conflicts.length+' '+(status.conflicts.length===1?'file has':'files have')+' unresolved conflicts.'
     : 'Finish the current Git operation before creating a commit.';
   return <div className="git-status">
     {readError && <p className="git-error" role="alert">{readError} {retry}</p>}
     <div className="git-status-lists" data-panel-scroll>
+      <GitStash projectId={projectId} refreshKey={refreshKey} active={active} headerActions={headerActions} onChanged={onChanged} notify={notify}/>
+      {status.conflicts.length>0&&<section className="git-status-group" aria-label="Conflicts">
+        <header><h3>Conflicts</h3></header>
+        {status.conflicts.map(path=><div className={'git-status-row'+(selected===path?' selected':'')} key={path}>
+          <button type="button" className="git-status-file" aria-label={path} title={path} onClick={()=>{setSelected(path);onOpenFile(path);}}>
+            <span className="git-file-kind" data-kind="U">U</span><span className="git-file-path">{path}</span>
+          </button>
+          <button type="button" className="icon-button" aria-label={'Stage '+path}
+            disabled={disabled||hasUnsavedFile(path)} title={hasUnsavedFile(path)?'Save the file before staging.':formatGitCommand(['add','--',path])}
+            onClick={()=>request({type:'resolve',path})}><Icon name="gitStage" size={15}/></button>
+        </div>)}
+      </section>}
       <GitStatusFiles status={status} staged busy={disabled} selected={preview?.path??null} onAction={request}
         onSelect={(file,anchor)=>setPreview({path:file.path,anchor})}/>
       <GitStatusFiles status={status} staged={false} busy={disabled} selected={selected} onAction={request}
+        blockStageAll={status.conflicts.some(hasUnsavedFile)}
         onSelect={file=>{setSelected(file.path);onOpenFile(file.path);}} onReview={onReviewFile}/>
     </div>
     <section className="git-commit-box" aria-label="Commit changes">
       <header>{status.author.name && status.author.email
         ? <span className="git-author" title={identity}>{identity}</span>
         : <button type="button" className="git-author" title="Git Settings" onClick={onSettings}>{identity}</button>}
-        <button type="button" className="git-commit-button" aria-label="Commit" title={statusCommandPreview(commit,status)}
-          disabled={disabled || !message.trim() || !status.staged.length || commitBlocked} onClick={()=>void execute(commit)}>
-          <Icon name="gitCommit" size={15}/>Commit
+        {op&&<button type="button" className="icon-button" aria-label={'Abort '+operationTitles[op.kind]} title={formatGitCommand([op.kind,'--abort'])}
+          disabled={disabled} onClick={()=>setAbort({type:'abort',kind:op.kind,operationId:op.id})}><Icon name="gitAbort" size={16}/></button>}
+        <button type="button" className="git-commit-button" aria-label={continuing?'Continue':'Commit'} title={command}
+          disabled={!canSubmit} onClick={()=>void execute(submit)}>
+          <Icon name={continuing?'gitContinue':'gitCommit'} size={15}/>{continuing?'Continue':'Commit'}
         </button>
       </header>
-      <textarea rows={1} aria-label="Commit message" placeholder="Commit message" value={message} disabled={busy}
-        onChange={event=>updateDraft(root,event.target.value)}/>
+      {!continuing&&<textarea rows={1} aria-label="Commit message" placeholder="Commit message" value={message} disabled={busy}
+        onChange={event=>updateDraft(draftKey,event.target.value)}/>}
       {commitBlocked && <p className="git-commit-hint" role="status" title={status.conflicts.join('\n')}>{commitHint}</p>}
       {failure && !confirmation && <p className="git-error" role="alert">{failure}</p>}
     </section>
+    {abort&&<GitIntegrationDialog projectId={projectId} initial={abort} onClose={()=>setAbort(null)} notify={notify}
+      onResult={result=>{if(draftKey!==root)updateDraft(draftKey);setFailure('');onIntegrationResult(result);}}/>}
     {confirmation && <GitStatusDialog action={confirmation} status={status} busy={busy} error={failure}
       onChange={action=>{setConfirmation(action);setFailure('');}} onExecute={action=>void execute(action)}
       onClose={()=>{setConfirmation(null);setFailure('');}}/>}

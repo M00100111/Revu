@@ -1,0 +1,64 @@
+import {useEffect,useRef,useState} from 'react';
+import {formatGitCommand} from '../shared/gitPage';
+import {integrationCommand,operationTitles,type GitIntegrationAction,type GitIntegrationDialogAction,type GitIntegrationResult} from '../shared/gitIntegration';
+import GitDialog,{gitErrorText} from './GitDialog';
+import './GitIntegrationDialog.css';
+
+const pullModes = [{id:'ff',label:'Fast-forward'},{id:'rebase',label:'Rebase'},{id:'merge',label:'Merge'}] as const;
+const mergeModes = [{id:'default',label:'Default'},{id:'ff',label:'Fast-forward'},{id:'commit',label:'With Commit'}] as const;
+
+export default function GitIntegrationDialog({projectId,initial,onClose,onResult,notify}:{
+  projectId:string;initial:GitIntegrationDialogAction;onClose:()=>void;
+  onResult:(result:GitIntegrationResult)=>void;notify:(level:'warning'|'info',message:string)=>void;
+}){
+  const [pullMode,setPullMode]=useState<(typeof pullModes)[number]['id']>('ff');
+  const [mergeMode,setMergeMode]=useState<(typeof mergeModes)[number]['id']>('default');
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  const running=useRef(false),mounted=useRef(false);
+  useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
+  let action:GitIntegrationAction;
+  switch(initial.type){
+    case 'pull':action={type:'pull',mode:pullMode};break;
+    case 'merge':action={type:'merge',target:initial.target,mode:mergeMode};break;
+    case 'rebase':action={type:'rebase',target:initial.target};break;
+    case 'abort':action=initial;break;
+  }
+  const title=initial.type==='abort'?'Abort '+operationTitles[initial.kind]:initial.type==='pull'?'Pull':operationTitles[initial.type];
+  const executing={pull:'Pulling',merge:'Merging',rebase:'Rebasing',abort:'Aborting'}[initial.type];
+  const preview=formatGitCommand(integrationCommand(action,'startPoint' in initial?initial.startPoint:undefined));
+
+  async function execute(){
+    if(running.current)return;
+    running.current=true;setBusy(true);setError('');
+    try{
+      const result=await window.revu.git.integration(projectId,action);
+      if(!mounted.current)return;
+      if(result.conflict)notify('warning',result.operation?'Resolve conflicts to continue the '+result.operation+'.':'Resolve conflicts in Status.');
+      else if(initial.type!=='abort')notify('info',result.operation?'Continue the '+result.operation+' in Status.':title+' completed.');
+      onClose();onResult(result);
+    }catch(error){
+      if(mounted.current)setError(gitErrorText(error));
+    }finally{
+      running.current=false;if(mounted.current)setBusy(false);
+    }
+  }
+
+  return <GitDialog title={title} onClose={onClose} busy={busy}>
+    <div className="git-integration-body">
+      <pre className="git-action-preview" aria-label="Command preview">{preview}</pre>
+      {error&&<p className="git-error" role="alert">{error}</p>}
+    </div>
+    <footer>
+      {(initial.type==='merge'||initial.type==='pull')&&<div className="git-integration-mode">
+        <span>Mode</span><div className="model-setting-switch" role="group" aria-label="Mode">
+          {initial.type==='merge'?mergeModes.map(mode=><button type="button" key={mode.id} disabled={busy} className={mergeMode===mode.id?'active':''}
+            aria-pressed={mergeMode===mode.id} onClick={()=>{setMergeMode(mode.id);setError('');}}>{mode.label}</button>):
+          pullModes.map(mode=><button type="button" key={mode.id} disabled={busy} className={pullMode===mode.id?'active':''}
+            aria-pressed={pullMode===mode.id} onClick={()=>{setPullMode(mode.id);setError('');}}>{mode.label}</button>)}
+        </div>
+      </div>}
+      <button type="button" disabled={busy} className="agent-primary" title={preview} onClick={()=>void execute()}>{busy?executing:'Execute'}</button>
+    </footer>
+  </GitDialog>;
+}

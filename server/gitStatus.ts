@@ -1,12 +1,28 @@
 import { constants } from 'node:fs';
-import { lstat, open, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat, open, readFile, realpath } from 'node:fs/promises';
+import { isAbsolute, join, relative, sep } from 'node:path';
 import { gitCommitPageSize, type GitCommit, type GitStatus, type GitStatusFile } from '../shared/gitStatus';
-import { git } from './git';
+import { git, currentHead } from './git';
+import { inspectGitOperation } from './gitIntegration';
+import { parseConflictBlocks } from '../shared/gitConflicts';
+export { currentHead } from './git';
 export { stagedPreview } from './gitChunks';
 
-export async function currentHead(root: string) {
-  return (await git(root, ['rev-parse', '--verify', '--quiet', 'HEAD'], [0, 1])).toString().trim() || null;
+// A missing path resolves a delete/modify conflict. Binary files and symlinks
+// have no editable marker blocks and can be explicitly staged at file level.
+export async function checkConflictResolution(root:string,path:string) {
+  const file=join(root,path);
+  try {
+    if(!(await lstat(file)).isFile())return;
+    const resolved=await realpath(file);
+    const inside=relative(root,resolved);
+    if(inside==='..'||inside.startsWith('..'+sep)||isAbsolute(inside))throw new Error('File is outside the repository.');
+    const content=await readFile(resolved);
+    if(!content.includes(0) && parseConflictBlocks(content.toString('utf8').replace(/^\uFEFF/, '')).length)
+      throw new Error('Resolve and save the conflict blocks in '+path+' before staging.');
+  }catch(error){
+    if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;
+  }
 }
 
 async function readAuthor(root: string) {
@@ -19,19 +35,12 @@ async function readAuthor(root: string) {
   return author;
 }
 
-const operationMarkers = new Set(['MERGE_HEAD', 'REVERT_HEAD', 'CHERRY_PICK_HEAD', 'rebase-merge', 'rebase-apply', 'sequencer']);
-
-async function operationInProgress(root: string) {
-  const directory = (await git(root, ['rev-parse', '--absolute-git-dir'])).toString().replace(/\r?\n$/, '');
-  return (await readdir(directory)).some(name => operationMarkers.has(name));
-}
-
 export async function repositoryStatus(root: string): Promise<GitStatus> {
   const [output, author, pending] = await Promise.all([
     git(root, ['status', '--porcelain=v2', '--branch', '--no-ahead-behind', '-z', '--untracked-files=all', '--no-renames']),
-    readAuthor(root), operationInProgress(root),
+    readAuthor(root), inspectGitOperation(root),
   ]);
-  const status: GitStatus = { head: null, staged: [], working: [], conflicts: [], author, operationInProgress: pending };
+  const status: GitStatus = { head: null, staged: [], working: [], conflicts: [], author, operationInProgress: pending.inProgress, operation:pending.operation };
   function add(files: GitStatusFile[], code: string, path: string) {
     if (code !== '.') files.push({path, kind: code === 'A' ? 'A' : code === 'D' ? 'D' : 'M', untracked: false});
   }

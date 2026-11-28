@@ -672,6 +672,7 @@ export default function App(){
       chunkWidth={reviewChunkWidth} onChunkResize={setReviewChunkWidth}/>}
     {gitVisible&&<GitPage projects={projects} projectId={selectedGitProject?.id??null} onProjectChange={selectGitProject}
       onWorkingFile={(project,root,path,review)=>void openGitFile(project,root,path,review)} onStagedPreview={openStagedPreview}
+      hasUnsavedFile={(root,path)=>documents.some(file=>file.dirty && projectRelativePath(root,file.project.root+'/'+file.path)===path)}
       width={syncWidths?widths.shared:widths.git} onResize={width=>setWidths(current=>syncWidths?{...current,shared:width}:{...current,git:width})}
       detailWidth={gitDetailWidth} onDetailResize={setGitDetailWidth}
       detachedWindow={windows.git} onToggleWindow={()=>void toggleWindow('git')} notify={notify}/>}
@@ -730,6 +731,7 @@ export default function App(){
           onPinAction={pins.updatePiece} onPinSource={openPinSource}
           fontSize={fontSize}/></div>
         <footer className="status-bar"><span>{activeFile.dirty?'Unsaved':'Saved'}
+          {activeFile.conflict?' · Unmerged':''}
           {activeFile.computing?' · Updating diff…':''}</span>
           <span>{activeFile.model.getLanguageId()}<span className="status-divider">UTF-8{activeFile.synced.bom?' BOM':''}</span></span></footer>
       </>:activeToolDocument?<>

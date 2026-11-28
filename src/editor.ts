@@ -49,6 +49,7 @@ defineRevuThemes();
 export { monaco };
 export type { Project } from '../shared/types';
 import type { Project, Snapshot, Chunk, ReviewRecord } from '../shared/types';
+import type { ConflictReview } from '../shared/gitConflicts';
 export interface OpenFile {
   id: string;
   project: Project;
@@ -67,6 +68,7 @@ export interface OpenFile {
   reviewText: string;
   chunks: Chunk[];
   records: ReviewRecord[];
+  conflict?: ConflictReview;
   computing: boolean;
   syncing: boolean;
   saving: boolean;

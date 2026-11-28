@@ -9,6 +9,7 @@ interface FileListProps {
   status:GitStatus;
   staged:boolean;
   busy:boolean;
+  blockStageAll?:boolean;
   selected:string|null;
   onAction:(action:GitStatusAction)=>void;
   onSelect:(file:GitStatusFile, anchor:HTMLElement)=>void;
@@ -19,7 +20,7 @@ export function defaultClear(status:GitStatus):Extract<GitStatusAction,{type:'cl
   return {type:'clear', unstaged:true, staged:!!status.head, untracked:true};
 }
 
-export default function GitStatusFiles({status,staged,busy,selected,onAction,onSelect,onReview}:FileListProps) {
+export default function GitStatusFiles({status,staged,busy,blockStageAll=false,selected,onAction,onSelect,onReview}:FileListProps) {
   const title=staged?'Staging Area':'Working Directory';
   const files=staged?status.staged:status.working;
   const verb=staged?'Unstage':'Stage';
@@ -41,8 +42,8 @@ export default function GitStatusFiles({status,staged,busy,selected,onAction,onS
     <header><h3>{title}</h3>
       {!staged && <button type="button" className="icon-button" aria-label="Clear" title={statusCommandPreview(clear,status)||'Clear'}
         disabled={busy || !status.staged.length && !status.working.length} onClick={()=>onAction(clear)}><Icon name="clear" size={16}/></button>}
-      <button type="button" className="icon-button" aria-label={verb+' all files'} title={statusCommandPreview(all,status)}
-        disabled={busy || !files.length} onClick={()=>onAction(all)}><Icon name={staged?'gitUnstageAll':'gitStageAll'} size={16}/></button>
+      <button type="button" className="icon-button" aria-label={verb+' all files'} title={blockStageAll?'Save your conflict resolutions before staging.':statusCommandPreview(all,status)}
+        disabled={busy || blockStageAll || (!files.length && (staged || !status.conflicts.length))} onClick={()=>onAction(all)}><Icon name={staged?'gitUnstageAll':'gitStageAll'} size={16}/></button>
     </header>
     {files.map(file=>{
       const action:GitStatusAction={type:staged?'unstage':'stage',file};

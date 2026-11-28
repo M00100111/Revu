@@ -6,7 +6,11 @@ import { concealGitCredentials, formatGitCommand, gitConfigCommands } from '../s
 import { git, GitExitError } from './git';
 import { GitCommandHistory } from './gitCommandHistory';
 import { chunkCommand, statusCommands, type GitStatusAction } from '../shared/gitStatus';
-import { currentHead, ignoreFile, repositoryStatus } from './gitStatus';
+import { checkConflictResolution, currentHead, ignoreFile, repositoryStatus } from './gitStatus';
+import { applyStashAction } from './gitStash';
+import { runGitIntegration } from './gitIntegration';
+import type { GitStashAction } from '../shared/gitStash';
+import type { GitIntegrationAction } from '../shared/gitIntegration';
 import { applyBranchAction } from './gitBranches';
 import { pushBranches } from './gitPush';
 import type { GitBranchAction } from '../shared/gitBranches';
@@ -131,6 +135,13 @@ export class GitPageService {
   async statusAction(root: string, action: GitStatusAction) {
     return this.serialize(root, async () => {
       const status = await repositoryStatus(root);
+      if (action.type === 'resolve') {
+        if (!status.conflicts.includes(action.path)) throw new Error('The file is no longer in conflict. Refresh Status.');
+        await checkConflictResolution(root,action.path);
+      }
+      if (action.type === 'stageAll') {
+        for (const path of status.conflicts) await checkConflictResolution(root,path);
+      }
       if ('file' in action) {
         const rows = action.type === 'unstage' ? status.staged : status.working;
         const file = rows.find(row => row.path === action.file.path);
@@ -159,6 +170,28 @@ export class GitPageService {
       if (!commands.length) throw new Error('No changes selected.');
       requireSuccess(await this.runCommands(root, commands, 'manual', undefined, action.type === 'clear'));
       return {head: await currentHead(root)};
+    });
+  }
+
+  async integration(root:string,action:GitIntegrationAction) {
+    return this.serialize(root,()=>runGitIntegration(root,action,args=>this.runWorkingTreeCommand(root,args,true)));
+  }
+
+  async stashAction(root:string,action:GitStashAction) {
+    return this.serialize(root,()=>applyStashAction(root,action,(args,detect)=>this.runWorkingTreeCommand(root,args,detect)));
+  }
+
+  private async runWorkingTreeCommand(root:string,args:string[],detectConflicts:boolean) {
+    const unmerged=async()=>(await git(root,['ls-files','--unmerged','-z'])).toString().split('\0').filter(Boolean);
+    return this.record(root,formatGitCommand(args),'manual',async record=>{
+      const before=detectConflicts?new Set(await unmerged()):null;
+      const succeeded=await this.execute(root,args,output=>{
+        record.output=output;
+        this.commands.publish(record);
+      },{GIT_EDITOR:'true',GIT_SEQUENCE_EDITOR:'true',GIT_MERGE_AUTOEDIT:'no',GIT_LITERAL_PATHSPECS:'0',LC_ALL:'C'});
+      const created=before && (await unmerged()).some(entry=>!before.has(entry));
+      if(created)record.status='Conflict';
+      else if(!succeeded)record.status='Failed';
     });
   }
 
@@ -216,7 +249,7 @@ export class GitPageService {
     return record;
   }
 
-  private async execute(root: string, args: string[], onOutput: (text: string) => void) {
+  private async execute(root: string, args: string[], onOutput: (text: string) => void, env?:NodeJS.ProcessEnv) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let output = '';
     const publish = () => {
@@ -227,7 +260,7 @@ export class GitPageService {
       const exitCode = await new Promise<number | null>((resolve, reject) => {
         const child = spawn('git', args, {
           cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
-          env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_LITERAL_PATHSPECS: '1' },
+          env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_LITERAL_PATHSPECS: '1', ...env },
         });
         for (const stream of [child.stdout, child.stderr]) {
           stream.setEncoding('utf8');

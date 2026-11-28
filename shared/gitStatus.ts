@@ -1,5 +1,6 @@
 import { formatGitCommand } from './gitPage';
 import type { Chunk } from './types';
+import type { GitOperation } from './gitIntegration';
 
 export interface GitStatusFile {
   path: string;
@@ -14,11 +15,13 @@ export interface GitStatus {
   author: { name: string; email: string };
   conflicts: string[];
   operationInProgress: boolean;
+  operation: GitOperation | null;
 }
 
 export type GitStatusAction =
   | { type: 'stage' | 'unstage' | 'discard' | 'remove' | 'ignore'; file: GitStatusFile }
   | { type: 'stageAll' | 'unstageAll' }
+  | { type: 'resolve'; path:string }
   | { type: 'clear'; unstaged: boolean; staged: boolean; untracked: boolean }
   | { type: 'commit'; message: string };
 
@@ -41,6 +44,7 @@ export function statusCommands(action: GitStatusAction, status: GitStatus): stri
     case 'stageAll': return [['add', '.']];
     case 'unstageAll': return [['reset']];
     case 'stage': return [['add', '--', action.file.path]];
+    case 'resolve': return [['add', '--', action.path]];
     case 'unstage': return [['reset', '--', action.file.path]];
     case 'discard': return [['restore', '--', action.file.path]];
     case 'remove': return [action.file.untracked ? ['clean', '-f', '--', action.file.path] : ['rm', '--', action.file.path]];

@@ -1,6 +1,7 @@
 import {Fragment,useEffect,useMemo,useRef,useState,type MouseEvent,type ReactNode} from 'react';
 import {branchCommand,type GitBranchAction,type GitBranches as Branches,type GitLocalBranch} from '../shared/gitBranches';
 import {formatGitCommand} from '../shared/gitPage';
+import type {GitIntegrationDialogAction} from '../shared/gitIntegration';
 import {showContextMenu,type RevuContextMenuItem} from './ContextMenu';
 import GitBranchDialog,{type BranchDialogAction} from './GitBranchDialog';
 import {gitErrorText} from './GitDialog';
@@ -9,6 +10,7 @@ import './GitBranches.css';
 
 interface Props {
   projectId:string; branches:Branches; onChanged:()=>void; onSwitched:()=>void; onPush:()=>void;
+  onIntegration:(action:GitIntegrationDialogAction)=>void;
   notify:(level:'info'|'warning'|'error',message:string)=>void;
 }
 type Branch=GitLocalBranch|{name:string;remote:string};
@@ -34,7 +36,7 @@ const primaryRank=(node:TreeNode)=>node.branch&&node.path==='main'?0:node.branch
 const fullName=(branch:Branch)=>'remote' in branch?branch.remote+'/'+branch.name:branch.name;
 type MenuAction='Switch'|'Checkout'|'Merge'|'Rebase'|'Pull'|'Push'|'Upstream'|'Pin'|'Unpin'|'Copy'|'Rename'|'Delete';
 
-export default function GitBranches({projectId,branches,onChanged,onSwitched,onPush,notify}:Props){
+export default function GitBranches({projectId,branches,onChanged,onSwitched,onPush,onIntegration,notify}:Props){
   const [folded,setFolded]=useState<Set<string>>(()=>new Set());
   const [selection,setSelection]=useState('');
   const [dialog,setDialog]=useState<BranchDialogAction|null>(null);
@@ -97,7 +99,9 @@ export default function GitBranches({projectId,branches,onChanged,onSwitched,onP
     const upstream:BranchDialogAction={type:'upstream',name,remote:upstreamRemote,branch:!remote&&upstreamRemote===branch.upstream?.remote?branch.upstream.branch:''};
     const entries:RevuContextMenuItem<MenuAction>[]=remote?[checkoutItem,deleteItem]:[
       {id:'Switch',label:'Switch',disabled:isCurrent,title:command({type:'switch',name})},checkoutItem,
-      {id:'Merge',label:'Merge',disabled:true},{id:'Rebase',label:'Rebase',disabled:true},{id:'Pull',label:'Pull',disabled:true},
+      {id:'Merge',label:'Merge',title:formatGitCommand(['merge',remote?name:branch.startPoint])},
+      {id:'Rebase',label:'Rebase',title:formatGitCommand(['rebase',remote?name:branch.startPoint])},
+      {id:'Pull',label:'Pull',title:'git pull',disabled:!isCurrent},
       {id:'Push',label:'Push',title:'git push'},{id:'Upstream',label:'Upstream',disabled:!branches.remotes.length,title:command(upstream)},
       {id:pin,label:pin},{id:'Copy',label:'Copy'},{id:'Rename',label:'Rename',title:command({type:'rename',name,newName:'<new-branch>'})},deleteItem,
     ];
@@ -106,6 +110,10 @@ export default function GitBranches({projectId,branches,onChanged,onSwitched,onP
     switch(choice){
       case 'Switch':activate(branch);break;
       case 'Checkout':openDialog(source);break;
+      case 'Merge':case 'Rebase':
+        if(!remote)onIntegration({type:choice==='Merge'?'merge':'rebase',target:name,startPoint:branch.startPoint});
+        break;
+      case 'Pull':onIntegration({type:'pull'});break;
       case 'Push':onPush();break;
       case 'Upstream':openDialog(upstream);break;
       case 'Pin':case 'Unpin':void execute({type:'pin',name,pinned:choice==='Pin'});break;

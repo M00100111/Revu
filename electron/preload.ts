@@ -14,6 +14,11 @@ async function gitInvoke<T>(action:string,projectId:string,...args:unknown[]):Pr
 }
 
 const git:GitPageApi={
+  integration:(id,action)=>gitInvoke('integration',id,action),
+  stashes:id=>gitInvoke('stashes',id),
+  stashFiles:(id,sha)=>gitInvoke('stashFiles',id,sha),
+  stashDiff:(id,sha,path)=>gitInvoke('stashDiff',id,sha,path),
+  stashAction:(id,action)=>gitInvoke('stashAction',id,action),
   branches:id=>gitInvoke('branches',id),
   branchAction:(id,action)=>gitInvoke('branchAction',id,action),
   pushBranches:(id,rows)=>gitInvoke('pushBranches',id,rows),

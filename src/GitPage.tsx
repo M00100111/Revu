@@ -1,6 +1,8 @@
 import {useCallback, useEffect, useState} from 'react';
 import type {Project} from '../shared/types';
 import type {GitBranches as BranchSnapshot} from '../shared/gitBranches';
+import type {GitIntegrationDialogAction,GitIntegrationResult} from '../shared/gitIntegration';
+import GitIntegrationDialog from './GitIntegrationDialog';
 import GitCommandHistory from './GitCommandHistory';
 import GitBranches from './GitBranches';
 import GitPushDialog from './GitPushDialog';
@@ -30,6 +32,7 @@ interface GitPageProps {
   notify:Notice;
   onWorkingFile:(project:Project,root:string,path:string,review:boolean)=>void;
   onStagedPreview:(project:Project,root:string,path:string)=>void;
+  hasUnsavedFile:(root:string,path:string)=>boolean;
 }
 const fetchInterval=5*60*1000;
 
@@ -76,7 +79,7 @@ function useFetch(projectId:string|null,root:string|null,enabled:boolean,notify:
   return {busy,fetchNow};
 }
 
-function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth,onDetailResize,detachedWindow,onToggleWindow,notify,onWorkingFile,onStagedPreview}:GitPageProps) {
+function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth,onDetailResize,detachedWindow,onToggleWindow,notify,onWorkingFile,onStagedPreview,hasUnsavedFile}:GitPageProps) {
   const {autoFetch,commandHistoryLimit}=useGitPreferences();
   const [location,setLocation]=useState<{root:string|null}>();
   const [attempt,setAttempt]=useState(0);
@@ -84,6 +87,8 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
   const [initializing,setInitializing]=useState(false);
   const [settings,setSettings]=useState(false);
   const [pushOpen,setPushOpen]=useState(false);
+  const [integration,setIntegration]=useState<GitIntegrationDialogAction|null>(null);
+  const [headerActions,setHeaderActions]=useState<HTMLSpanElement|null>(null);
   const [branches,setBranches]=useState<BranchSnapshot>();
   const [branchError,setBranchError]=useState('');
   const [tab,setTab]=useState<'Status'|'History'>('Status');
@@ -91,6 +96,11 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
   const root=location?.root??null;
   const [committedSha,setCommittedSha]=useState<string|null>(null);
   const {revision,refresh}=useGitRefresh(root?projectId:null,detachedWindow??window);
+  function integrationFinished(result:GitIntegrationResult){
+    refresh();
+    if(result.view==='History')setCommittedSha(result.head);
+    if(result.view!=='keep')setTab(result.view);
+  }
   useEffect(()=>{
     if(!projectId||!root)return;
     let active=true;
@@ -140,6 +150,9 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
           <button className="icon-button git-fetch" aria-label="Fetch" title="git fetch --all" disabled={busy} onClick={()=>void fetchNow()}>
             <Icon name="gitFetch" size={16}/>
           </button>
+          <button className="icon-button" aria-label="Pull" title="git pull" disabled={branches?.current===null} onClick={()=>setIntegration({type:'pull'})}>
+            <Icon name="gitPull" size={16}/>
+          </button>
           <button className="icon-button" aria-label="Push" title="git push" onClick={()=>setPushOpen(true)}>
             <Icon name="gitPush" size={16}/>
           </button>
@@ -153,7 +166,7 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
       {root && projectId && <>
         {branchError && <p className="git-error" role="alert">{branchError} <button onClick={refresh}>Retry</button></p>}
         {branches && <GitBranches projectId={projectId} branches={branches} onChanged={refresh}
-          onSwitched={()=>setTab('Status')} onPush={()=>setPushOpen(true)} notify={notify}/>}
+          onSwitched={()=>setTab('Status')} onPush={()=>setPushOpen(true)} onIntegration={setIntegration} notify={notify}/>}
       </>}
       {root && projectId && <GitCommandHistory projectId={projectId} root={root} limit={commandHistoryLimit}/>}
       {detachedWindow ? projectId && <ResizeHandle onResize={setWindowWidth} label="Resize Git panes"/>
@@ -161,10 +174,11 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
     </aside>
     {activeProject && <section className="review-chunk-pane git-detail" aria-label={root?tab:'Repository'}
       style={detachedWindow?undefined:{width:detailWidth}}>
-      <header className="explorer-header"><span>{root?tab:''}</span></header>
+      <header className="explorer-header"><span>{root?tab:''}</span><span ref={setHeaderActions} className="review-header-actions"/></header>
       {root && projectId && <>
         <div className="git-status-view" hidden={tab!=='Status'}>
           <GitStatus projectId={projectId} root={root} active={tab==='Status'} refreshKey={revision} onChanged={refresh}
+            headerActions={headerActions} hasUnsavedFile={path=>hasUnsavedFile(root,path)} onIntegrationResult={integrationFinished}
             onOpenFile={path=>onWorkingFile(activeProject,root,path,false)}
             onReviewFile={path=>onWorkingFile(activeProject,root,path,true)}
             onOpenPreview={path=>onStagedPreview(activeProject,root,path)}
@@ -187,6 +201,8 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
     {settings && projectId && <GitRepositorySettings projectId={projectId} onClose={()=>{setSettings(false);refresh();}}/>}
     {pushOpen && root && projectId && <GitPushDialog projectId={projectId} branches={branches} branchError={branchError} notify={notify}
       onClose={()=>setPushOpen(false)} onChanged={refresh}/>}
+    {integration && root && projectId && <GitIntegrationDialog projectId={projectId} initial={integration}
+      onClose={()=>setIntegration(null)} onResult={integrationFinished} notify={notify}/>}
   </>;
 }
 

@@ -5,6 +5,9 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { diff } from '../server/git';
 import { GitPageService, gitWorktree } from '../server/gitPage';
+import { listStashes, stashFiles, stashDiff } from '../server/gitStash';
+import type { GitStashAction } from '../shared/gitStash';
+import type { GitIntegrationAction } from '../shared/gitIntegration';
 import { repositoryBranches } from '../server/gitBranches';
 import type { GitBranchAction } from '../shared/gitBranches';
 import type { GitPushRequest } from '../shared/gitPush';
@@ -141,6 +144,9 @@ async function invoke(body:Record<string,any>){
       if(!useIndex&&body.base!==project.base)throw new HttpError(409,'Review base changed');
       const base=useIndex?await workspace.indexBaseline(project,body.path):await workspace.baseline(project,body.path);
       if(useIndex&&base.hash!==body.indexHash)throw new HttpError(409,'Review index changed');
+      if(base.unmerged && body.conflictEdits===true) {
+        return {version:body.version,chunks:[],changes:await diff(body.previous,body.text)};
+      }
       if(base.reason)throw new HttpError(409,base.reason);
       const [chunks,changes]=await Promise.all([diff(base.text,body.text),diff(body.previous,body.text)]);
       return {version:body.version,chunks,changes};
@@ -201,6 +207,11 @@ ipcMain.handle('revu:git',async(event,action:string,projectId:string,first?:unkn
     }
     const root = await gitPage.repository(project.root);
     switch(action) {
+      case 'integration':return {ok:true,value:await gitPage.integration(root,first as GitIntegrationAction)};
+      case 'stashes':return {ok:true,value:await listStashes(root)};
+      case 'stashFiles':return {ok:true,value:await stashFiles(root,first as string)};
+      case 'stashDiff':return {ok:true,value:await stashDiff(root,first as string,second as string)};
+      case 'stashAction':return {ok:true,value:await gitPage.stashAction(root,first as GitStashAction)};
       case 'branches':return {ok:true,value:await repositoryBranches(root)};
       case 'branchAction':return {ok:true,value:await gitPage.branchAction(root,first as GitBranchAction)};
       case 'pushBranches':return {ok:true,value:await gitPage.pushBranches(root,first as GitPushRequest[])};

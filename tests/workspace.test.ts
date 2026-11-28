@@ -257,12 +257,18 @@ test('an unmerged index is a conflict and becomes a valid baseline on resolution
   const p=w.get((await w.add(root)).id);
   const conflict=await w.indexBaseline(p,'file.txt');
   assert.equal(conflict.exists,true);
+  assert.equal(conflict.unmerged,true);
   assert.match(conflict.reason!,/conflict/i);
   assert.notEqual(conflict.hash,'missing');
   assert.equal((await w.status(p)).files[0].status,'U');
   await writeFile(join(root,'file.txt'),'resolved\n');
+  assert.equal((await w.indexBaseline(p,'file.txt')).hash,conflict.hash);
+  await writeFile(join(root,'file.txt'),'');
+  assert.equal((await w.indexBaseline(p,'file.txt')).hash,conflict.hash);
+  await writeFile(join(root,'file.txt'),'resolved\n');
   await git(root,['add','file.txt']);
   assert.equal((await w.indexBaseline(p,'file.txt')).text,'resolved\n');
+  assert.equal((await w.indexBaseline(p,'file.txt')).unmerged,undefined);
   assert.deepEqual((await w.status(p)).files,[]);
 }));
 

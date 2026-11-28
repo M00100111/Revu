@@ -23,6 +23,10 @@ export async function git(cwd: string, args: string[], allowed = [0], env?: Node
       : reject(new GitExitError(code, Buffer.concat(errors).toString('utf8'))));
   });
 }
+export async function currentHead(root: string) {
+  return (await git(root, ['rev-parse', '--verify', '--quiet', 'HEAD'], [0, 1])).toString().trim() || null;
+}
+
 export async function diff(before: string, after: string) {
   if (before === after) return [];
   const dir = await mkdtemp(join(tmpdir(), 'revu-diff-'));

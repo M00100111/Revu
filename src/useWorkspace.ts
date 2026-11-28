@@ -6,6 +6,7 @@ import { invalidateFileReview, mapRange, reconcile, replaceExact } from '../shar
 import { planBulkReview } from '../shared/bulkReview';
 import { externalSyncKind, rebaseExternalReview, resetForExternalSnapshot } from './externalSync';
 import {onGitIndexChange} from './useGitRefresh';
+import {conflictReview,updateConflictReview} from '../shared/gitConflicts';
 
 function readBaseline(project: Project, path: string) {
   return api<Snapshot>(project.git ? 'indexBaseline' : 'baseline', { projectId: project.id, path });
@@ -29,7 +30,7 @@ export function useWorkspace(onError: (message: string) => void,onNotice:(messag
   const emit = useCallback(() => { setDocuments([...docs.current.values()]); setTick(v => v + 1); }, []);
 
   async function compute(file: OpenFile) {
-    if (!file.project.git || file.reason) { file.computing = false; emit(); return; }
+    if (!file.project.git || file.reason || file.conflict) { file.computing = false; emit(); return; }
     const version = file.version, text = file.model.getValue(), previous = file.reviewText;
     const indexHash = file.baselineHash;
     try {
@@ -68,7 +69,7 @@ export function useWorkspace(onError: (message: string) => void,onNotice:(messag
     // Index refreshes and review actions can supersede a diff without an edit.
     file.version++;
     clearTimeout(timers.current.get(file.id));
-    file.computing = file.project.git && !file.reason;
+    file.computing = file.project.git && !file.reason && !file.conflict;
     emit();
     if (!file.computing) return;
     timers.current.set(file.id, setTimeout(() => { void compute(file); }, 180));
@@ -103,11 +104,13 @@ export function useWorkspace(onError: (message: string) => void,onNotice:(messag
       }
       const file: OpenFile = {
         id, project, path, name:path.split('/').pop()!, model, synced:snapshot,draftExists:snapshot.exists,
-        baseline:base.text,baselineHash:base.hash,baselineExists:base.exists, reason:base.reason, dirty:false, version:1, reviewText:snapshot.text,
+        baseline:base.text,baselineHash:base.hash,baselineExists:base.exists, reason:base.unmerged?undefined:base.reason, dirty:false, version:1, reviewText:snapshot.text,
+        conflict:base.unmerged?conflictReview(model.getValue()):undefined,
         chunks:[], records:[], computing:false, syncing:false, saving:false,
         diffError:'', subscription:{dispose(){}},
       };
-      file.subscription = model.onDidChangeContent(() => {
+      file.subscription = model.onDidChangeContent(event => {
+        if(file.conflict)file.conflict=updateConflictReview(file.conflict,model.getValue(),event.changes);
         if(!internalEdits.current.has(file.id)){
           onEdit(file.id);
           file.draftExists=true;
@@ -133,11 +136,13 @@ export function useWorkspace(onError: (message: string) => void,onNotice:(messag
         file.project.git ? readBaseline(file.project, file.path) : undefined,
       ]);
       if (docs.current.get(file.id) !== file) return;
-      const reason = base?.reason ?? external.reason ?? listedReason;
+      const reason = base?.unmerged ? external.reason : base?.reason ?? external.reason ?? listedReason;
       const indexChanged = base !== undefined && file.baselineHash !== base.hash;
       const reasonChanged = file.reason !== reason;
       if (indexChanged || reasonChanged) {
-        if (reasonChanged || (base && file.baselineExists !== base.exists)) file.records = [];
+        if(file.conflict || base?.unmerged || reasonChanged || (base && file.baselineExists !== base.exists)) file.records = [];
+        file.conflict=base?.unmerged&&!reason?conflictReview(file.model.getValue()):undefined;
+        file.diffError='';
         if (base) {
           file.baseline = base.text;
           file.baselineExists = base.exists;
@@ -160,6 +165,16 @@ export function useWorkspace(onError: (message: string) => void,onNotice:(messag
       }
       if (!external.exists && base) external.bom = base.bom;
       let review={text:external.text,records:[] as ReviewRecord[]};
+      if(file.conflict?.records.length && file.conflict.text!==external.text) {
+        const previous=file.conflict;
+        const result=await api<DiffResult>('diff',{projectId:file.project.id,path:file.path,indexHash:file.baselineHash,
+          text:external.text,previous:previous.text,version:file.version,conflictEdits:true});
+        if(docs.current.get(file.id)!==file)return;
+        if(file.conflict!==previous){void refreshRef.current(file.project);return;}
+        file.conflict=updateConflictReview(previous,external.text,result.changes.map(change=>({
+          rangeOffset:change.oldStart,rangeLength:change.oldEnd-change.oldStart,text:change.newText,
+        })));
+      }
       if(external.exists&&file.project.git&&!reason&&file.records.length){
         const result=await api<DiffResult>('diff',{projectId:file.project.id,path:file.path,
           indexHash:file.baselineHash,text:external.text,previous:external.text,version:file.version});

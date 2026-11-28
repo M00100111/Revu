@@ -508,8 +508,130 @@ async function checkBranchesAndPush(win) {
   await until(async () => (await lastManual()).includes('refs/heads/retry-publicationSucceeded'), 'retry has its own command result');
 }
 
+async function checkIntegrations(win) {
+  // This fixture is local to the isolated Electron profile. Preserve earlier
+  // test results in a commit before creating the two diverging branches.
+  if (git(plain,'status','--porcelain')) {
+    git(plain,'add','-A'); git(plain,'commit','-qm','State after previous checks');
+  }
+  const mine='phase-five-main', theirs='phase-five-incoming', replay='phase-five-replay';
+  const first='conflict-example.ts', second='conflict-other.ts';
+  const context=Array.from({length:12},(_,i)=>'// context '+i);
+  const contentsOf=(a,b)=>['// begin',...a,...context,...b,'// end',''].join('\n');
+  const writeSide=side=>{
+    writeFileSync(join(plain,first),contentsOf([side+'First();'],[side+'Last();']));
+    writeFileSync(join(plain,second),side+'Other();\n');
+    git(plain,'add','--',first,second); git(plain,'commit','-qm',side+' changes');
+  };
+  git(plain,'switch','-qc',mine);git(plain,'config','merge.conflictStyle','diff3');git(plain,'config','rerere.enabled','false');
+  writeSide('base');git(plain,'switch','-qc',theirs);writeSide('incoming');
+  const incomingHead=git(plain,'rev-parse','HEAD');
+  git(plain,'switch','-q',mine);writeSide('current');
+  const oursHead=git(plain,'rev-parse','HEAD');git(plain,'branch',replay);
+  const conflictGroup='section[aria-label="Conflicts"]';
+  const fileRow=name=>conflictGroup+' button[aria-label="'+name+'"]';
+  const stage=name=>conflictGroup+' button[aria-label="Stage '+name+'"]';
+  const setView=name=>click(win,'[aria-label="Git view"] button',name);
+  const read=name=>readFileSync(join(plain,name),'utf8');
+  const zones='.main [data-conflict-state]';
+  const count=(state,n)=>until(()=>evaluate(win,(css,n)=>document.querySelectorAll(css).length===n,
+    zones+'[data-conflict-state="'+state+'"]',n),n+' '+state+' conflict blocks');
+  const choose=(state,label)=>click(win,zones+'[data-conflict-state="'+state+'"] button',label);
+  const save=()=>click(win,'button[aria-label="Save file"]');
+  const stageFile=async name=>{
+    await click(win,stage(name));await until(async()=>!await has(win,fileRow(name)),name+' marked resolved');
+  };
+  const integrate=async action=>{
+    const row='section[aria-label="Local"] button[data-branch="'+theirs+'"]';
+    await until(()=>has(win,row),theirs+' in branch tree');
+    await evaluate(win,css=>document.querySelector(css).dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:90,clientY:130})),row);
+    await click(win,'[role="menuitem"]',action);
+    await click(win,'dialog[aria-label="'+action+'"] button','Execute');
+    await until(async()=>!await has(win,'dialog[open]')&&await has(win,fileRow(first)),action+' switched to conflicted Status');
+    assert.ok((await contents(win,'.git-last-command')).includes('Conflict'));
+  };
+
+  await setView('History');await integrate('Merge');
+  assert.ok(await has(win,fileRow(second)));
+  await click(win,'button[aria-label="Abort Merge"]');
+  await click(win,'dialog button','Execute');
+  await until(async()=>!await has(win,conflictGroup)&&await has(win,'.git-detail[aria-label="Status"]'),'Abort remains in Status');
+  assert.equal(git(plain,'rev-parse','HEAD'),oursHead);
+  assert.equal(read(first),contentsOf(['currentFirst();'],['currentLast();']));
+
+  await integrate('Merge');await click(win,fileRow(first));await count('pending',2);
+  assert.ok(await has(win,'.conflict-section-base'));
+  await until(()=>evaluate(win,()=>!!document.querySelector('textarea[aria-label="Commit message"]')?.value.trim()),'merge message populated');
+  await evaluate(win,()=>{
+    const field=document.querySelector('textarea[aria-label="Commit message"]');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,'Resolve conflicts in Revu');
+    field.dispatchEvent(new Event('input',{bubbles:true}));
+  });
+  const original=read(first);
+  await choose('pending','Next');await choose('pending','Prev');
+  await choose('pending','Current');await count('resolved',1);
+  assert.equal(read(first),original,'resolution is initially only in the editor');
+  await until(()=>has(win,stage(first)+':disabled'),'unsaved conflict resolution cannot be staged');
+  await choose('pending','Incoming');await count('resolved',2);await save();
+  const chosen=contentsOf(['currentFirst();'],['incomingLast();']);
+  await until(()=>read(first)===chosen,'both choices saved');
+  await count('resolved',2);
+  // A manually edited result still has an Undo that restores its full original block.
+  writeFileSync(join(plain,first),chosen.replace('currentFirst','manualFirst'));
+  await until(async()=>(await contents(win,'.main .view-lines')).includes('manualFirst'),'manual change loaded in Editor');
+  await choose('resolved','Undo');await count('pending',1);await count('resolved',1);
+  await save();
+  await until(()=>read(first).includes('<<<<<<<')&&read(first).includes('|||||||')&&read(first).includes('incomingLast();'),'Undo restored diff3 markers');
+  await choose('pending','Both');await count('resolved',2);await save();
+  const merged=contentsOf(['currentFirst();','incomingFirst();'],['incomingLast();']);
+  await until(()=>read(first)===merged,'Both preserves Current then Incoming');
+  await stageFile(first);await count('resolved',0);
+  await click(win,fileRow(second));await count('pending',1);await choose('pending','Incoming');await save();await stageFile(second);
+  assert.equal(await evaluate(win,()=>document.querySelector('textarea[aria-label="Commit message"]').value),'Resolve conflicts in Revu',
+    'the edited merge message survives resolving and staging both files');
+  await click(win,'button[aria-label="Commit"]');
+  await until(()=>has(win,'.git-detail[aria-label="History"]'),'merge commit selected in History');
+  assert.equal(git(plain,'show','-s','--format=%P','HEAD'),oursHead+' '+incomingHead);
+  assert.equal(git(plain,'show','-s','--format=%s','HEAD'),'Resolve conflicts in Revu');
+  assert.equal(git(plain,'show','HEAD:'+first),merged.trimEnd());
+
+  git(plain,'switch','-q',replay);await integrate('Rebase');
+  assert.ok(await has(win,'button[aria-label="Continue"]:disabled'));
+  await click(win,fileRow(first));await count('pending',2);await choose('pending','Both');await choose('pending','Both');await save();await stageFile(first);
+  await click(win,fileRow(second));await count('pending',1);await choose('pending','Incoming');await save();await stageFile(second);
+  await click(win,'button[aria-label="Continue"]');
+  await until(()=>has(win,'.git-detail[aria-label="History"]'),'completed rebase switches to History');
+  assert.equal(git(plain,'branch','--show-current'),replay);
+  assert.equal(git(plain,'rev-parse','HEAD^'),incomingHead);
+
+  const upstream='phase-five-pull';
+  git(plain,'push','-u','backup',replay+':refs/heads/'+upstream);
+  git(remote,'switch','-q',upstream);
+  git(remote,'-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','Remote fast-forward','--allow-empty');
+  const fastForward=git(remote,'rev-parse','HEAD');
+  git(remote,'switch','-q','main');
+  await setView('Status');
+  const currentRow='section[aria-label="Local"] button[data-branch="'+replay+'"][aria-current="true"]';
+  await until(()=>has(win,currentRow),'rebased branch is current');
+  await evaluate(win,css=>document.querySelector(css).dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:90,clientY:130})),currentRow);
+  await click(win,'[role="menuitem"]','Pull');
+  const pull='dialog[aria-label="Pull"]';
+  assert.equal(await contents(win,pull+' .git-action-preview'),'git pull --ff-only');
+  await click(win,pull+' button','Execute');
+  await until(()=>has(win,'.git-commit-row[aria-pressed="true"][data-sha="'+fastForward+'"]'),'fast-forward selects the updated HEAD in History');
+  assert.equal(git(plain,'rev-parse','HEAD'),fastForward);
+  await setView('Status');await click(win,sidebar+' button[aria-label="Pull"]');
+  assert.equal(await contents(win,pull+' .git-action-preview'),'git pull --ff-only');
+  await click(win,pull+' button','Execute');
+  await until(async()=>!await has(win,pull),'up-to-date Pull completes');
+  assert.ok(await has(win,'.git-detail[aria-label="Status"]'));
+  assert.equal(git(plain,'rev-parse','HEAD'),fastForward);
+}
+
 app.once('browser-window-created', (_event, win) => {
-  win.once('show', () => checkGitPage(win).then(() => checkStatus(win)).then(() => checkChunks(win)).then(() => checkBranchesAndPush(win)).then(() => {
+  win.once('show', () => checkGitPage(win).then(() => checkStatus(win)).then(() => checkChunks(win)).then(() => checkBranchesAndPush(win))
+    .then(()=>checkIntegrations(win))
+    .then(()=>require('./check-git-stash.cjs')({win,plain,git,click,has,contents,evaluate,until,input,close,chooseProject,sidebar,dialog})).then(() => {
     console.log('Git page integration checks passed.');
     app.exit(0);
   }).catch(async error => {

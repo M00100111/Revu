@@ -2,6 +2,8 @@ import type { GitCommit, GitStagedPreview, GitStageChunkRequest, GitStatus, GitS
 import type { Chunk, Project } from './types';
 import type { GitBranches, GitBranchAction } from './gitBranches';
 import type { GitPushRequest, GitPushResult } from './gitPush';
+import type { GitIntegrationAction, GitIntegrationResult } from './gitIntegration';
+import type { GitStashAction, GitStashEntry, GitStashFile } from './gitStash';
 
 export type GitCommandSource = 'manual' | 'auto';
 export type GitCommandStatus = 'Running' | 'Succeeded' | 'Conflict' | 'Failed';
@@ -25,6 +27,11 @@ export interface GitRepositoryConfig {
 }
 
 export interface GitPageApi {
+  integration(projectId:string,action:GitIntegrationAction):Promise<GitIntegrationResult>;
+  stashes(projectId:string):Promise<GitStashEntry[]>;
+  stashFiles(projectId:string,sha:string):Promise<GitStashFile[]>;
+  stashDiff(projectId:string,sha:string,path:string):Promise<string>;
+  stashAction(projectId:string,action:GitStashAction):Promise<'Succeeded'|'Conflict'>;
   branches(projectId: string): Promise<GitBranches>;
   branchAction(projectId: string, action: GitBranchAction): Promise<void>;
   pushBranches(projectId: string, rows: GitPushRequest[]): Promise<GitPushResult[]>;

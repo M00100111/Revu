@@ -11,6 +11,7 @@
 .git-file-kind[data-kind="A"] { color:var(--status-done); }
 .git-file-kind[data-kind="M"] { color:var(--status-question); }
 .git-file-kind[data-kind="D"] { color:var(--status-error); }
+.git-file-kind[data-kind="U"] { color:var(--status-question); }
 .git-file-path,.git-author { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .git-commit-box { flex:0 0 auto; padding:6px 10px 10px; border-top:1px solid var(--border); }
 .git-author { flex:1; min-width:0; padding:0; color:var(--muted); text-align:left; font-size:11px; }

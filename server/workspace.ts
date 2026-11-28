@@ -218,7 +218,14 @@ export class Workspace {
       .filter((entry): entry is RegExpExecArray => entry !== null && entry[5] === repoPath);
     if (!entries.length) return missing;
     const current = entries.find(entry => entry[3] === '0');
-    if (!current) return { ...missing, exists: true, hash: 'conflict:' + hash(listing), reason: 'Unresolved Git conflict. Status only.' };
+    if (!current) {
+      // ls-files --eol includes the disk line endings. Only the index stages
+      // identify the conflict, even when the user saves an empty resolution.
+      const identity=entries.map(([,mode,oid,stage])=>[mode,oid,stage].join(' ')).join('\n');
+      const regular=entries.every(([,mode])=>mode==='100644'||mode==='100755');
+      return {...missing,exists:true,hash:'conflict:'+hash(Buffer.from(identity)),unmerged:regular,
+        reason:regular?'Unresolved Git conflict.':'Unresolved Git conflict. Unsupported file type.'};
+    }
     const [, mode, oid, , eol] = current;
     if (mode !== '100644' && mode !== '100755') {
       return { ...missing, exists: true, hash: mode + ':' + oid, reason: 'Unsupported file type' };
@@ -288,7 +295,7 @@ export class Workspace {
       const status = parts[i++], oldPath = parts[i++];
       if (status.startsWith('R') || status.startsWith('C')) {
         const newPath = parts[i++]; add(newPath, status, 'Rename or copy. Status only.');
-      } else if (status === 'U') add(oldPath, status, 'Unresolved Git conflict. Status only.');
+      } else if (status === 'U') add(oldPath, status, 'Unresolved Git conflict.');
       else add(oldPath, status);
     }
     for (const path of (await git(p.repo, ['ls-files', '--others', '--exclude-standard', '-z'])).toString().split('\0').filter(Boolean)) {

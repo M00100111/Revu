@@ -10,6 +10,7 @@ import type {PinPlacement} from '../shared/pinLayout';
 import type {CiteRequest} from '../shared/citations';
 import {chunkCommand} from '../shared/gitStatus';
 import StageChunkPrompt,{stageUnavailable,type StageChunkSelection} from './StageChunkPrompt';
+import ConflictEditor from './ConflictEditor';
 
 const EDITOR_FONT="'Cascadia Code', Consolas, 'Courier New', monospace";
 const noPins:PinPlacement[]=[];
@@ -27,7 +28,7 @@ export default function EditorArea({file,dark,editorRef,tick,onAction,onReviewRe
   const [stageSelection,setStageSelection]=useState<StageChunkSelection|null>(null);
   const closeStagePrompt=useCallback(()=>setStageSelection(null),[]);
   useEffect(closeStagePrompt,[file.id,closeStagePrompt]);
-  const workingChunks=!!onStageFinished && !readOnly && file.project.git;
+  const workingChunks=!!onStageFinished && !readOnly && file.project.git && !file.conflict;
   useEffect(()=>{
     if(!editor||!onCite)return;
     const action=editor.addAction({id:'revu.cite',label:'Cite',precondition:'editorHasSelection',contextMenuGroupId:'navigation',contextMenuOrder:1,run:instance=>{
@@ -243,7 +244,8 @@ export default function EditorArea({file,dark,editorRef,tick,onAction,onReviewRe
       {previewNode&&createPortal(<DiffPreview oldText={item.oldText} newText={item.newText}
         showAfter={'decision' in item} highlightChanges={item.kind==='modify'}/>,previewNode)}
     </Fragment>)}
-    {stageSelection?.file===file&&onStageFinished&&<StageChunkPrompt selection={stageSelection}
+    {!readOnly&&editor&&file.conflict&&<ConflictEditor editor={editor} file={file} review={file.conflict}/>}
+    {stageSelection?.file===file&&onStageFinished&&!file.conflict&&<StageChunkPrompt selection={stageSelection}
       toolbar={portals.find(portal=>portal.item.id===stageSelection.request.chunk.id)?.toolbarNode}
       onClose={closeStagePrompt} onFinished={onStageFinished}/>}
   </>;

@@ -23,6 +23,8 @@ export interface Snapshot {
   bom: boolean;
   reason?: string;
   encoding?: CodeEncoding;
+  /** True when the index has unmerged stages for a regular text-file candidate. */
+  unmerged?: boolean;
 }
 export interface ChangeFile { path: string; status: string; reason?: string; previewKey?: string }
 export interface ProjectStatus {
