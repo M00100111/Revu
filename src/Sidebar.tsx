@@ -1,12 +1,13 @@
 import Icon from './Icon';
-export type Panel='files'|'review'|'settings'|null;
+export type Panel='files'|'review'|'git'|'settings'|null;
 export default function Sidebar({ panel, setPanel, dark, toggleTheme,showThemeSwitcher,agentOpen,toggleAgent,notificationCount,notificationsOpen,toggleNotifications,
-  chatAtTop,showDock,onDockAll,reviewDetached,chatDetached,onFocusReview,onFocusChat }: {
+  chatAtTop,showDock,onDockAll,reviewDetached,chatDetached,gitDetached,onFocusReview,onFocusChat,onFocusGit }: {
   panel:Panel; setPanel:(panel:Panel)=>void;
   dark:boolean;toggleTheme:()=>void;showThemeSwitcher:boolean;
   chatAtTop:boolean;agentOpen:boolean;toggleAgent:()=>void;
   notificationCount:number;notificationsOpen:boolean;toggleNotifications:()=>void;
   showDock?:boolean;onDockAll?:()=>void;reviewDetached?:boolean;chatDetached?:boolean;onFocusReview?:()=>void;onFocusChat?:()=>void;
+  gitDetached?:boolean;onFocusGit:()=>void;
 }) {
   const chat=<button className="activity-button activity-chat" title="Chat" aria-label="Chat"
     aria-pressed={chatDetached?undefined:agentOpen} onClick={chatDetached?onFocusChat:toggleAgent}>
@@ -20,6 +21,9 @@ export default function Sidebar({ panel, setPanel, dark, toggleTheme,showThemeSw
       <button className={'activity-button '+(panel==='review'?'selected':'')} title="Review"
         aria-label="Review" aria-pressed={reviewDetached?undefined:panel==='review'} onClick={reviewDetached?onFocusReview:()=>setPanel(panel==='review'?null:'review')}>
         <Icon name="review" size={21}/></button>
+      <button className={'activity-button '+(panel==='git'?'selected':'')} title="Git"
+        aria-label="Git" aria-pressed={gitDetached?undefined:panel==='git'} onClick={gitDetached?onFocusGit:()=>setPanel(panel==='git'?null:'git')}>
+        <Icon name="git" size={21}/></button>
     </div>
     <div className="activity-footer">
       {showDock&&<button className="activity-button" title="Merge all windows" aria-label="Merge all windows" onClick={onDockAll}>

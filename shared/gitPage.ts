@@ -1,0 +1,84 @@
+export type GitCommandSource = 'manual' | 'auto';
+export type GitCommandStatus = 'Running' | 'Succeeded' | 'Conflict' | 'Failed';
+
+export interface GitCommandRecord {
+  id: string;
+  root: string;
+  command: string;
+  source: GitCommandSource;
+  status: GitCommandStatus;
+  startedAt: number;
+  finishedAt: number | null;
+  output: string;
+}
+
+export interface GitRepositoryConfig {
+  userName: string;
+  email: string;
+  remotes: { name: string; url: string }[];
+}
+
+export interface GitPageApi {
+  inspect(projectId: string): Promise<{ root: string | null }>;
+  initialize(projectId: string): Promise<{ root: string | null }>;
+  getConfig(projectId: string): Promise<GitRepositoryConfig>;
+  saveConfig(projectId: string, original: GitRepositoryConfig, edited: GitRepositoryConfig): Promise<GitRepositoryConfig>;
+  fetch(projectId: string, source: GitCommandSource): Promise<GitCommandRecord>;
+  history(projectId: string): Promise<GitCommandRecord[]>;
+  latestManual(projectId: string): Promise<GitCommandRecord | null>;
+  setHistoryLimit(limit: number): Promise<void>;
+  onCommand(listener: (record: GitCommandRecord) => void): () => void;
+}
+
+export function concealGitCredentials(text: string) {
+  return text.replace(/(https?:\/\/)[^\s/@]+@/gi, '$1***@');
+}
+
+export function formatGitCommand(args: string[]) {
+  const quote = (arg: string) => /^[\w./:@=+-]+$/.test(arg) ? arg : JSON.stringify(arg);
+  return 'git ' + args.map(arg => quote(concealGitCredentials(arg))).join(' ');
+}
+
+function validText(value: unknown): value is string {
+  return typeof value === 'string' && !/[\0\r\n]/.test(value);
+}
+
+function remoteMap(config: GitRepositoryConfig) {
+  if (!config || !validText(config.userName) || !validText(config.email) || !Array.isArray(config.remotes))
+    throw new Error('Invalid Git settings.');
+  const remotes = new Map<string, string>();
+  for (const remote of config.remotes) {
+    if (!remote || !validText(remote.name) || !validText(remote.url)) throw new Error('Invalid remote.');
+    if (remotes.has(remote.name)) throw new Error('Remote names must be unique.');
+    remotes.set(remote.name, remote.url);
+  }
+  return remotes;
+}
+
+// Compute the edits before executing them. Retrying a partly completed Save skips steps that already succeeded.
+export function gitConfigCommands(original: GitRepositoryConfig, edited: GitRepositoryConfig, current: GitRepositoryConfig = original) {
+  const before = remoteMap(original);
+  const desired = remoteMap(edited);
+  const actual = remoteMap(current);
+  const commands: string[][] = [];
+  function change<T>(old: T, next: T, now: T) {
+    if (next === old || now === next) return false;
+    if (now !== old) throw new Error('Git settings changed. Reopen settings to review the current values.');
+    return true;
+  }
+  for (const [field, key] of [['userName', 'user.name'], ['email', 'user.email']] as const) {
+    if (change(original[field], edited[field], current[field])) {
+      commands.push(edited[field] ? ['config', '--local', key, edited[field]] : ['config', '--local', '--unset-all', key]);
+    }
+  }
+  for (const [name, url] of desired) {
+    if (!before.has(name) && (!name.trim() || !url.trim())) continue;
+    if (!change(before.get(name), url, actual.get(name))) continue;
+    if (!url.trim()) throw new Error('Enter a URL for the remote.');
+    commands.push(['remote', before.has(name) ? 'set-url' : 'add', '--', name, url]);
+  }
+  for (const [name, url] of before) {
+    if (!desired.has(name) && change(url, undefined, actual.get(name))) commands.push(['remote', 'remove', '--', name]);
+  }
+  return commands;
+}

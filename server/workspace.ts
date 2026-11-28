@@ -29,7 +29,7 @@ export class Workspace {
   projects = new Map<string, Registered>();
   private locks = new Map<string, Promise<unknown>>();
   private indexBlobs = new Map<string, Snapshot>();
-  constructor(private notify: (projectId: string) => void = () => {}) {}
+  constructor(private notify: (projectId: string, updated?: Project) => void = () => {}) {}
   private inside(root: string, path: string) {
     const rel = relative(root, path);
     return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep));
@@ -96,6 +96,23 @@ export class Workspace {
     return this.public(project);
   }
   public(p: Registered): Project { return { id: p.id, name: p.name, root: p.root, git: p.git, base: p.base }; }
+  async syncRepository(project: Registered, repo: string | null) {
+    if (project.repo === repo) return;
+    const [base, directory] = repo
+      ? await Promise.all([this.head(repo), git(repo, ['rev-parse', '--absolute-git-dir'])])
+      : [null, null];
+    if (project.repo === repo || !this.projects.has(project.id)) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const changed = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => this.notify(project.id), 180);
+    };
+    const watcher = directory ? watch(directory.toString().trim(), { recursive: true }, changed) : undefined;
+    watcher?.on('error', changed);
+    project.gitWatcher?.close();
+    Object.assign(project, { repo, git: !!repo, base, gitWatcher: watcher });
+    this.notify(project.id, this.public(project));
+  }
   remove(id:string) {
     const project=this.get(id);
     project.watcher?.close();project.gitWatcher?.close();

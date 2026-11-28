@@ -5,6 +5,10 @@ const assets={
   editReference:new URL('../assets/icons/chat/editor.svg',import.meta.url).href,
   readAll:new URL('../assets/icons/notification/readAll.svg',import.meta.url).href,
   review:new URL('../assets/icons/activity-bar/review.svg',import.meta.url).href,
+  git:new URL('../assets/icons/activity-bar/git.svg',import.meta.url).href,
+  gitFetch:new URL('../assets/icons/git/fetch.svg',import.meta.url).href,
+  gitLogo:new URL('../assets/icons/git/gitLogo.svg',import.meta.url).href,
+  gitTerminal:new URL('../assets/icons/git/terminal.svg',import.meta.url).href,
   files:new URL('../assets/icons/activity-bar/files.svg',import.meta.url).href,
   sun:new URL('../assets/icons/activity-bar/sun.svg',import.meta.url).href,
   moon:new URL('../assets/icons/activity-bar/moon.svg',import.meta.url).href,
@@ -80,6 +84,8 @@ export default function Icon({name,size=18,style}:{name:IconName;size?:number;st
   const source=assets[name];
   if(name==='pi')return <img className="app-icon pi-icon" src={source} alt="" aria-hidden="true"
     style={{width:size,height:size,display:'block',flexShrink:0,...style}}/>;
+  if(name==='gitLogo')return <img className="app-icon" src={source} alt="" aria-hidden="true"
+    style={{width:size,display:'block',flexShrink:0,...style}}/>;
   return <span className="app-icon" aria-hidden="true" style={{
     width:size,height:size,display:'inline-block',flexShrink:0,backgroundColor:'currentColor',
     WebkitMaskImage:`url("${source}")`,maskImage:`url("${source}")`,

@@ -1,7 +1,7 @@
 import {app,BrowserWindow,ipcMain,screen,type Display,type IpcMainInvokeEvent,type Rectangle} from 'electron';
 import {readFileSync,renameSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-import type {PanelControl,PanelWindow} from '../shared/panelWindows';
+import {panelNames,panelTitles,type PanelControl,type PanelWindow} from '../shared/panelWindows';
 
 interface Placement {displayId:number;bounds:Rectangle}
 interface OpenPanel {window:BrowserWindow;displayId:number;pendingBounds?:Rectangle}
@@ -9,7 +9,7 @@ interface OpenPanel {window:BrowserWindow;displayId:number;pendingBounds?:Rectan
 const windows=new Map<PanelWindow,OpenPanel>();
 const placements:Partial<Record<PanelWindow,Placement>>={};
 const settingsPath=()=>join(app.getPath('userData'),'panel-windows.json');
-const panelFromFrame=(name:string)=>name==='revu-chat'?'chat':name==='revu-review'?'review':undefined;
+const panelFromFrame=(name:string)=>panelNames.find(panel=>name==='revu-'+panel);
 
 function validPlacement(saved:Partial<Placement>|null|undefined):saved is Placement{
   const bounds=saved?.bounds;
@@ -20,7 +20,7 @@ function validPlacement(saved:Partial<Placement>|null|undefined):saved is Placem
 function readPlacements(){
   try{
     const data=JSON.parse(readFileSync(settingsPath(),'utf8'));
-    for(const panel of ['chat','review'] as const){
+    for(const panel of panelNames){
       if(validPlacement(data?.[panel]))placements[panel]=data[panel];
     }
   }catch(error){
@@ -52,7 +52,7 @@ function windowOptions(panel:PanelWindow,main:BrowserWindow){
   return {width,height,minWidth,minHeight,
     x:Math.max(workArea.x,Math.min(x,workArea.x+workArea.width-width)),
     y:Math.max(workArea.y,Math.min(y,workArea.y+workArea.height-height)),
-    title:panel==='chat'?'Chat · Revu':'Review · Revu',show:false,frame:false};
+    title:panelTitles[panel],show:false,frame:false};
 }
 
 function restoreBounds(win:BrowserWindow,bounds:Rectangle){

@@ -11,6 +11,8 @@ import Icon from './Icon';
 import Sidebar, { type Panel } from './Sidebar';
 import TabBar, { type EditorTabItem, type TabContextAction } from './TabBar';
 import ReviewDashboard from './ReviewDashboard';
+import GitPage from './GitPage';
+import {useGitPreferences} from './gitPreferences';
 import ReadonlyEditor from './ReadonlyEditor';
 import SettingsPage, { SettingsSidebar, type SettingsCategory } from './SettingsPage';
 import WindowControls from './WindowControls';
@@ -59,11 +61,15 @@ export default function App(){
   const [showDockButton,setShowDockButton]=useState(()=>localStorage.getItem('revu-show-dock-button')!=='false');
   const chatToolbar=useChatToolbarSettings();
   const [panel,setPanel]=useState<Panel>('files');
+  const {followActiveProject,commandHistoryLimit}=useGitPreferences();
+  const [gitProjectRoot,setGitProjectRoot]=useState(()=>localStorage.getItem('revu-git-project'));
+  const [gitDetailWidth,setGitDetailWidth]=useState(()=>savedWidth('revu-git-detail-width',320));
   const [syncWidths,setSyncWidths]=useState(()=>localStorage.getItem('revu-sync-sidebar-widths')!=='false');
   const [widths,setWidths]=useState(()=>({
     shared:savedWidth('revu-sidebar-width',250),
     files:savedWidth('revu-file-sidebar-width',250),
     review:savedWidth('revu-review-sidebar-width',250),
+    git:savedWidth('revu-git-sidebar-width',250),
     settings:savedWidth('revu-settings-sidebar-width',250),
   }));
   const [{ids:tabs,previews},dispatchTabs]=useReducer(updateFileTabs,{ids:[],previews:[]});
@@ -115,6 +121,9 @@ export default function App(){
   const [closeToTray,setCloseToTray]=useState<boolean|null>(null);
   const notifyError=useCallback((message:string)=>notify('error',message),[notify]);
   useEffect(()=>{
+    void window.revu.git.setHistoryLimit(commandHistoryLimit).catch(error=>notifyError(errorMessage(error)));
+  },[commandHistoryLimit,notifyError]);
+  useEffect(()=>{
     let live=true;
     void window.revu.closeToTray().then(value=>{if(live)setCloseToTray(value);}).catch(error=>notifyError(errorMessage(error)));
     return ()=>{live=false;};
@@ -124,16 +133,18 @@ export default function App(){
     catch(error){notifyError(errorMessage(error));}
   }
   const onDetach=useCallback((name:PanelWindow)=>{
-    if(name==='review')setPanel(current=>current==='review'?null:current);
-    else setAgentOpen(true);
+    if(name==='chat')setAgentOpen(true);
+    else setPanel(current=>current===name?null:current);
   },[]);
   const onDock=useCallback((name:PanelWindow)=>{
-    if(name==='review')setPanel('review');else setAgentOpen(true);
+    if(name==='chat')setAgentOpen(true);else setPanel(name);
   },[]);
   const {windows,isDetached,focus:focusWindow,toggle:toggleWindow,dockAll}=usePanelWindows(onDetach,onDock,notifyError);
   const chatMaximized=usePanelMaximized('chat',windows.chat);
   const reviewMaximized=usePanelMaximized('review',windows.review);
   const reviewVisible=panel==='review'||!!windows.review;
+  const gitMaximized=usePanelMaximized('git',windows.git);
+  const gitVisible=panel==='git'||!!windows.git;
   const showChat=useCallback(()=>{
     setAgentOpen(true);
     focusWindow('chat');
@@ -178,6 +189,22 @@ export default function App(){
   const clearNotifications=useCallback(()=>setNotifications([]),[]);
   const workspace=useWorkspace(notifyError,notifyWarning,keepTab);
   const {projects,projectsLoaded,documents,statuses,tick}=workspace;
+  const selectedGitProject=projects.find(project=>project.root===gitProjectRoot)
+    ??projects.find(project=>project.id===projectId)??projects[0];
+  useEffect(()=>{
+    if(gitVisible&&selectedGitProject){
+      localStorage.setItem('revu-git-project',selectedGitProject.root);
+      setGitProjectRoot(selectedGitProject.root);
+    }
+  },[gitVisible,selectedGitProject]);
+  function selectGitProject(id:string){
+    const project=projects.find(item=>item.id===id);
+    if(project)setGitProjectRoot(project.root);
+  }
+  function selectActivityPanel(next:Panel){
+    if(next==='git'&&followActiveProject&&projectId)selectGitProject(projectId);
+    setPanel(next);
+  }
   const snapshots=useMemo(()=>toolDocuments.flatMap(document=>document.snapshotFile?[document.snapshotFile]:[]),[toolDocuments]);
   const pins=useCodePins(documents,snapshots,tick);
   const codeRequest=useRef(0);
@@ -251,8 +278,10 @@ export default function App(){
     localStorage.setItem('revu-sidebar-width',String(widths.shared));
     localStorage.setItem('revu-file-sidebar-width',String(widths.files));
     localStorage.setItem('revu-review-sidebar-width',String(widths.review));
+    localStorage.setItem('revu-git-sidebar-width',String(widths.git));
     localStorage.setItem('revu-settings-sidebar-width',String(widths.settings));
   },[syncWidths,widths]);
+  useEffect(()=>localStorage.setItem('revu-git-detail-width',String(gitDetailWidth)),[gitDetailWidth]);
   useEffect(()=>localStorage.setItem('revu-editor-tab-mode',mixed?'mixed':'isolated'),[mixed]);
   useEffect(()=>localStorage.setItem('revu-file-open-mode',previewMode?'preview':'keep'),[previewMode]);
   useEffect(()=>{if(activeId)dispatchTabs({type:'activate',id:activeId});},[activeId]);
@@ -557,7 +586,7 @@ export default function App(){
   const changeWidthSync=(value:boolean)=>{
     setWidths(current=>value
       ? {...current,shared:panel?current[panel]:current.shared}
-      : {...current,files:current.shared,review:current.shared,settings:current.shared});
+      : {...current,files:current.shared,review:current.shared,git:current.shared,settings:current.shared});
     setSyncWidths(value);
   };
   const showProjectBar=!mixed&&(!hideSingleProjectTabs||projects.length>1||toolDocuments.length>0);
@@ -566,12 +595,14 @@ export default function App(){
       saveDisabled={!activeFile||!activeFile.dirty||!!(activeFile.saving||activeFile.syncing||activeFile.reason)}
       saving={!!activeFile?.saving}/>
     {windows.review&&<PanelWindowControls panel="review" maximized={reviewMaximized} targetWindow={windows.review}/>}
+    {windows.git&&<PanelWindowControls panel="git" maximized={gitMaximized} targetWindow={windows.git}/>}
     {windows.chat&&<PanelWindowControls panel="chat" maximized={chatMaximized} targetWindow={windows.chat}/>}
-    <Sidebar chatAtTop={chatAtTop} panel={panel} setPanel={setPanel} dark={dark} toggleTheme={()=>setDark(!dark)}
+    <Sidebar chatAtTop={chatAtTop} panel={panel} setPanel={selectActivityPanel} dark={dark} toggleTheme={()=>setDark(!dark)}
       showThemeSwitcher={showThemeSwitcher}
-      showDock={showDockButton&&!!(windows.review||windows.chat)} onDockAll={dockAll}
+      showDock={showDockButton&&!!(windows.review||windows.chat||windows.git)} onDockAll={dockAll}
       reviewDetached={!!windows.review} chatDetached={!!windows.chat}
       onFocusReview={()=>focusWindow('review')} onFocusChat={()=>focusWindow('chat')}
+      gitDetached={!!windows.git} onFocusGit={()=>focusWindow('git')}
       agentOpen={agentOpen} toggleAgent={()=>setAgentOpen(open=>!open)}
       notificationCount={notifications.filter(item=>!item.read).length} notificationsOpen={notificationsOpen}
       toggleNotifications={()=>setNotificationsOpen(open=>!open)}/>
@@ -602,6 +633,10 @@ export default function App(){
       pinsByFile={pins.byFile} keptIds={pins.keptIds} onPinAction={pins.updatePiece} onPinSource={openPinSource} onRevealPin={revealListedPin}
       split={reviewSplit} onSplitChange={setReviewSplit}
       chunkWidth={reviewChunkWidth} onChunkResize={setReviewChunkWidth}/>}
+    {gitVisible&&<GitPage projects={projects} projectId={selectedGitProject?.id??null} onProjectChange={selectGitProject}
+      width={syncWidths?widths.shared:widths.git} onResize={width=>setWidths(current=>syncWidths?{...current,shared:width}:{...current,git:width})}
+      detailWidth={gitDetailWidth} onDetailResize={setGitDetailWidth}
+      detachedWindow={windows.git} onToggleWindow={()=>void toggleWindow('git')} notify={notify}/>}
     {panel==='settings'&&<SettingsSidebar width={sidebarWidth} onResize={resizeSidebar}
       category={settingsCategory} onCategoryChange={setSettingsCategory}/>}
     {panel==='settings'?<SettingsPage closeToTray={closeToTray} onCloseToTrayChange={changeCloseToTray} chatAtTop={chatAtTop} onChatAtTopChange={setChatAtTop} chatToolbar={chatToolbar} category={settingsCategory} syncWidths={syncWidths} onChange={changeWidthSync}

@@ -382,9 +382,12 @@ export function useWorkspace(onError: (message: string) => void,onNotice:(messag
       items.forEach(project=>void refreshRef.current(project));
     }).catch(error=>onError(errorMessage(error))).finally(()=>{if(live)setProjectsLoaded(true);});
     const refreshAll = () => projectRef.current.forEach(project=>void refreshRef.current(project));
-    const unsubscribe=window.revu.onProjectChanged(projectId=>{
+    const unsubscribe=window.revu.onProjectChanged((projectId,updated)=>{
       const project=projectRef.current.find(p=>p.id===projectId);
-      if(project) void refreshRef.current(project);
+      if(project) {
+        if(updated){Object.assign(project,updated);setProjects([...projectRef.current]);}
+        void refreshRef.current(project);
+      }
     });
     window.addEventListener('focus',refreshAll);
     return ()=>{live=false;unsubscribe();window.removeEventListener('focus',refreshAll);};

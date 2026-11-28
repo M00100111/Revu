@@ -1,9 +1,33 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import type { GitCommandRecord, GitPageApi } from '../shared/gitPage';
+import type { Project } from '../shared/types';
 import type {PanelWindow,PanelWindowApi} from '../shared/panelWindows';
 import type {PiExtensionPending,PiExtensionReply} from '../shared/piTypes';
 import type { PiRuntimeConfig,PiRuntimeInfo,PiRuntimeChange, PiTrustSaveResponse, PiProjectTrust, PiSlashCommand, PiTrustChoice, PiAgentRequest, PiCompactionConfiguration, PiCompactionResponse, PiContextProjection, PiDirectBashState, PiDiscoveredSessionResponse, PiEntriesResponse, PiForkResponse, PiModelDefaults, PiModelSummary, PiProviderStatus, PiQueueState, PiSessionCatalog, PiSessionFolderResult, PiSessionInfo, PiSessionScope, PiSessionSearchResult, PiSessionSnapshot, PiSessionSort, PiSessionTreeResponse, PiThinkingLevel, PiTreeNavigationResponse, RevuPiEvent } from '../shared/piTypes';
 
 const agentInvoke=<T>(body:PiAgentRequest)=>ipcRenderer.invoke('revu:agent',body) as Promise<{ok:boolean;value?:T;error?:string}>;
+
+async function gitInvoke<T>(action:string,projectId:string,...args:unknown[]):Promise<T> {
+  const result = await ipcRenderer.invoke('revu:git',action,projectId,...args);
+  if (!result.ok) throw new Error(result.error);
+  return result.value;
+}
+
+const git:GitPageApi={
+  inspect:id=>gitInvoke('inspect',id),
+  initialize:id=>gitInvoke('initialize',id),
+  getConfig:id=>gitInvoke('getConfig',id),
+  saveConfig:(id,original,edited)=>gitInvoke('saveConfig',id,original,edited),
+  fetch:(id,source)=>gitInvoke('fetch',id,source),
+  history:id=>gitInvoke('history',id),
+  latestManual:id=>gitInvoke('latestManual',id),
+  setHistoryLimit:limit=>gitInvoke('setHistoryLimit','',limit),
+  onCommand:listener=>{
+    const receive=(_event:Electron.IpcRendererEvent,record:GitCommandRecord)=>listener(record);
+    ipcRenderer.on('revu:git-command',receive);
+    return ()=>ipcRenderer.removeListener('revu:git-command',receive);
+  },
+};
 
 const panels:PanelWindowApi={
   focus:target=>ipcRenderer.invoke('revu:panel-focus',target),
@@ -23,6 +47,7 @@ const panels:PanelWindowApi={
 
 contextBridge.exposeInMainWorld('revu',{
   panels,
+  git,
   invoke:(body:Record<string,unknown>)=>ipcRenderer.invoke('revu:invoke',body),
   copyText:(text:string)=>ipcRenderer.invoke('revu:copy-text',text) as Promise<boolean>,
   chooseChatFiles:(projectId:string,options?:import('../shared/types').ChatFilePickerOptions)=>ipcRenderer.invoke('revu:choose-chat-files',projectId,options) as Promise<string[]>,
@@ -37,8 +62,8 @@ contextBridge.exposeInMainWorld('revu',{
     ipcRenderer.on('revu:maximized',receive);
     return()=>ipcRenderer.removeListener('revu:maximized',receive);
   },
-  onProjectChanged:(listener:(projectId:string)=>void)=>{
-    const receive=(_event:Electron.IpcRendererEvent,projectId:string)=>listener(projectId);
+  onProjectChanged:(listener:(projectId:string,updated?:Project)=>void)=>{
+    const receive=(_event:Electron.IpcRendererEvent,projectId:string,updated?:Project)=>listener(projectId,updated);
     ipcRenderer.on('revu:project-changed',receive);
     return()=>ipcRenderer.removeListener('revu:project-changed',receive);
   },

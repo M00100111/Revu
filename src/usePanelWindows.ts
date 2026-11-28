@@ -1,14 +1,13 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {flushSync} from 'react-dom';
-import type {PanelWindow} from '../shared/panelWindows';
+import {panelNames,panelTitles,type PanelWindow} from '../shared/panelWindows';
 import {errorMessage} from './files';
 
 type PanelWindows=Record<PanelWindow,Window|null>;
-const panelNames:PanelWindow[]=['review','chat'];
 
 function prepareDocument(child:Window,panel:PanelWindow){
   const target=child.document;
-  target.title=panel==='chat'?'Chat · Revu':'Review · Revu';
+  target.title=panelTitles[panel];
   target.documentElement.lang=document.documentElement.lang;
   const base=target.createElement('base');
   base.href=document.baseURI;
@@ -37,7 +36,7 @@ function prepareDocument(child:Window,panel:PanelWindow){
 }
 
 export function usePanelWindows(onDetach:(panel:PanelWindow)=>void,onDock:(panel:PanelWindow)=>void,onError:(message:string)=>void){
-  const [windows,setWindows]=useState<PanelWindows>({review:null,chat:null});
+  const [windows,setWindows]=useState<PanelWindows>({review:null,chat:null,git:null});
   const active=useRef<Partial<Record<PanelWindow,{window:Window;ready:boolean;dispose:()=>void}>>>({});
   const closing=useRef(new Set<PanelWindow>());
   const report=useCallback((error:unknown)=>onError(errorMessage(error)),[onError]);

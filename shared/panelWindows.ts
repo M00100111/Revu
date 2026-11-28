@@ -1,4 +1,6 @@
-export type PanelWindow='chat'|'review';
+export const panelNames=['review','chat','git'] as const;
+export type PanelWindow=typeof panelNames[number];
+export const panelTitles:Record<PanelWindow,string>={chat:'Chat · Revu',review:'Review · Revu',git:'Git · Revu'};
 export type PanelControl='minimize'|'maximize'|'isMaximized'|'close';
 
 export interface PanelWindowApi {

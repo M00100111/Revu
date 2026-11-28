@@ -1,0 +1,27 @@
+import {useLayoutEffect, useRef, type ReactNode} from 'react';
+import {createPortal} from 'react-dom';
+import Icon from './Icon';
+import {usePanelWindow} from './PanelPortal';
+
+export function gitErrorText(error:unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export default function GitDialog({title, children, onClose, busy=false}:{
+  title:string; children:ReactNode; onClose:()=>void; busy?:boolean;
+}) {
+  const panelWindow=usePanelWindow();
+  const ref=useRef<HTMLDialogElement>(null);
+  useLayoutEffect(()=>{
+    const dialog=ref.current!;
+    dialog.showModal();
+    return ()=>dialog.close();
+  },[panelWindow]);
+  return createPortal(<dialog ref={ref} className="agent-modal git-dialog" data-app-scrollbars aria-label={title}
+    onCancel={event=>{event.preventDefault(); if(!busy) onClose();}}>
+    <header><strong>{title}</strong>
+      <button className="icon-button" title="Close" aria-label="Close" disabled={busy} onClick={onClose}><Icon name="close" size={13}/></button>
+    </header>
+    {children}
+  </dialog>,panelWindow.document.body);
+}

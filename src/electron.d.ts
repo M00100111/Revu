@@ -65,6 +65,7 @@ interface RevuAgentApi {
 declare global {
   interface Window{
     revu:{
+      git:import('../shared/gitPage').GitPageApi;
       panels:import('../shared/panelWindows').PanelWindowApi;
       invoke<T>(body:Record<string,unknown>):Promise<RevuResponse<T>>;
       copyText(text:string):Promise<boolean>;
@@ -76,7 +77,7 @@ declare global {
       windowControl(action:'minimize'|'maximize'|'close'|'isMaximized'):Promise<boolean>;
       setDirty(dirty:boolean):void;
       onMaximized(listener:(maximized:boolean)=>void):()=>void;
-      onProjectChanged(listener:(projectId:string)=>void):()=>void;
+      onProjectChanged(listener:(projectId:string,project?:import('../shared/types').Project)=>void):()=>void;
       agent:RevuAgentApi;
     };
   }

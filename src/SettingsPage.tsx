@@ -4,8 +4,44 @@ import {ChatToolbarSettings,type useChatToolbarSettings} from './ChatToolbarSett
 import { useEffect, useState } from 'react';
 import ResizeHandle from './ResizeHandle';
 import type { FileTabOverflow } from './tabLayout';
+import {setGitPreference, useGitPreferences} from './gitPreferences';
 
-export type SettingsCategory='system'|'interaction'|'editor'|'appearance'|'activity-bar'|'chat';
+export type SettingsCategory='system'|'interaction'|'editor'|'git'|'appearance'|'activity-bar'|'chat';
+
+function GitSettings() {
+  const {followActiveProject, commandHistoryLimit, autoFetch} = useGitPreferences();
+  const [draft, setDraft] = useState(String(commandHistoryLimit));
+  useEffect(() => setDraft(String(commandHistoryLimit)), [commandHistoryLimit]);
+
+  function saveHistoryLimit() {
+    const limit = Number(draft);
+    if (/^\d+$/.test(draft) && Number.isSafeInteger(limit) && limit > 0) {
+      setGitPreference('commandHistoryLimit', limit);
+      setDraft(String(limit));
+    } else {
+      setDraft(String(commandHistoryLimit));
+    }
+  }
+
+  const followTip = 'Open Git with the active project.';
+  const historyTip = 'Maximum number of Git commands saved per repository.';
+  const fetchTip = 'Keep remote branches up to date.';
+  return <>
+    <h1>Git</h1>
+    <BooleanSetting label="Follow Active Project" description={followTip} tooltip={followTip}
+      value={followActiveProject} onChange={value => setGitPreference('followActiveProject', value)}/>
+    <label className="setting-row" title={historyTip}>
+      <span><strong>Command history limit</strong><small>{historyTip}</small></span>
+      <input className="setting-number-input" type="number" min={1} step={1} inputMode="numeric"
+        aria-label="Command history limit" value={draft} onChange={event => setDraft(event.target.value)}
+        onBlur={saveHistoryLimit} onKeyDown={event => {
+          if (event.key === 'Enter') {event.preventDefault(); event.currentTarget.blur();}
+        }}/>
+    </label>
+    <BooleanSetting label="Auto Fetch" description={fetchTip} tooltip={fetchTip}
+      value={autoFetch} onChange={value => setGitPreference('autoFetch', value)}/>
+  </>;
+}
 
 function FontSizeSetting({fontSize,onChange}:{fontSize:number;onChange:(value:number)=>void}){
   const [draft,setDraft]=useState(String(fontSize));
@@ -52,6 +88,7 @@ export function SettingsSidebar({width,onResize,category,onCategoryChange}:{
       <button className={category==='activity-bar'?'active':''} onClick={()=>onCategoryChange('activity-bar')}>Activity Bar</button>
       <button className={category==='system'?'active':''} onClick={()=>onCategoryChange('system')}>System</button>
       <button className={category==='editor'?'active':''} onClick={()=>onCategoryChange('editor')}>Editor</button>
+      <button className={category==='git'?'active':''} onClick={()=>onCategoryChange('git')}>Git</button>
       <button className={category==='chat'?'active':''} onClick={()=>onCategoryChange('chat')}>Chat</button>
     </nav>
     <ResizeHandle width={width} onResize={onResize}/>
@@ -79,7 +116,7 @@ export default function SettingsPage({closeToTray,onCloseToTrayChange,chatAtTop,
     <div className="settings-content">
       {category==='interaction'?<>
         <h1>Interaction</h1>
-        <BooleanSetting label="Sync sidebar widths" description="Use the same width for File, Review, and Settings."
+        <BooleanSetting label="Sync sidebar widths" description="Use the same width for File, Review, Git, and Settings."
           value={syncWidths} onChange={onChange}/>
       </>:category==='system'?<>
         <h1>System</h1>
@@ -116,7 +153,7 @@ export default function SettingsPage({closeToTray,onCloseToTrayChange,chatAtTop,
           <FontSizeSetting fontSize={fontSize} onChange={onFontSizeChange}/>
         </label>
         <div className="font-preview" style={{fontSize}}>const preview = 'Revu';</div>
-      </>:category==='appearance'?<>
+      </>:category==='git'?<GitSettings/>:category==='appearance'?<>
         <div className="settings-title-row"><h1>Appearance</h1><button onClick={onResetThemeColors}>Reset</button></div>
         <div className="setting-row">
           <span><strong>Color theme</strong><small>Choose the application color theme.</small></span>
@@ -145,7 +182,7 @@ export default function SettingsPage({closeToTray,onCloseToTrayChange,chatAtTop,
             <button aria-pressed={!chatAtTop} className={!chatAtTop?'active':''} onClick={()=>onChatAtTopChange(false)}>Default</button>
           </div>
         </div>
-        <BooleanSetting label="Merge all windows" description="Show a shortcut when Chat or Review is in a separate window."
+        <BooleanSetting label="Merge all windows" description="Show a shortcut when Chat, Review, or Git is in a separate window."
           value={showDockButton} onChange={onShowDockButtonChange}/>
         <BooleanSetting label="Theme switcher" description="Show the theme switcher in the Activity Bar."
           value={showThemeSwitcher} onChange={onShowThemeSwitcherChange}/>

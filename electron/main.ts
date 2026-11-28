@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, normalize } from 'node:path';
 import { diff } from '../server/git';
+import { GitPageService, gitWorktree } from '../server/gitPage';
+import type { GitCommandSource, GitRepositoryConfig } from '../shared/gitPage';
 import { HttpError, Workspace } from '../server/workspace';
 import {isCodeEncoding} from '../shared/codeSource';
 import type { PiAgentRequest } from '../shared/piTypes';
@@ -17,7 +19,9 @@ let closeApproved=false;
 let quitRequested=false;
 let confirmingClose=false;
 let shutdownStarted=false;
-const workspace=new Workspace(projectId=>mainWindow?.webContents.send('revu:project-changed',projectId));
+const workspace=new Workspace((projectId,updated)=>mainWindow?.webContents.send('revu:project-changed',projectId,updated));
+const gitPage=new GitPageService(join(app.getPath('userData'),'git-command-history.json'),
+  record=>mainWindow?.webContents.send('revu:git-command',record));
 let piManager:PiManager|null=null;
 
 const openFoldersPath=()=>join(app.getPath('userData'),'open-folders.json');
@@ -141,6 +145,32 @@ ipcMain.handle('revu:invoke',async(_event,body)=>{
   try{return {ok:true,value:await invoke(body)};}
   catch(error){return {ok:false,status:error instanceof HttpError?error.status:500,
     error:error instanceof Error?error.message:String(error)};}
+});
+
+ipcMain.handle('revu:git',async(event,action:string,projectId:string,first?:unknown,second?:unknown)=>{
+  try {
+    if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame)
+      throw new Error('Invalid Git request.');
+    if (action === 'setHistoryLimit') {
+      await gitPage.commands.setLimit(first as number);
+      return {ok:true};
+    }
+    const project = workspace.get(projectId);
+    if (action === 'inspect' || action === 'initialize') {
+      const root = action === 'inspect' ? await gitWorktree(project.root) : await gitPage.initialize(project.root);
+      await workspace.syncRepository(project, root);
+      return {ok:true,value:{root}};
+    }
+    const root = await gitPage.repository(project.root);
+    switch(action) {
+      case 'getConfig':return {ok:true,value:await gitPage.config(root)};
+      case 'saveConfig':return {ok:true,value:await gitPage.saveConfig(root,first as GitRepositoryConfig,second as GitRepositoryConfig)};
+      case 'fetch':return {ok:true,value:await gitPage.fetch(root,first as GitCommandSource)};
+      case 'history':return {ok:true,value:await gitPage.commands.list(root)};
+      case 'latestManual':return {ok:true,value:await gitPage.commands.latestManual(root)};
+      default:throw new Error('Unknown Git action.');
+    }
+  }catch(error){return {ok:false,error:error instanceof Error?error.message:String(error)};}
 });
 
 async function invokeAgent(body:PiAgentRequest,sourceWindow?:BrowserWindow|null){
