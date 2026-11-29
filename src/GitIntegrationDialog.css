@@ -1,6 +1,4 @@
 .git-integration-body { padding:16px; }
 .git-integration-body .git-error { padding:8px 0 0; white-space:pre-wrap; }
 .git-integration-mode { display:flex; align-items:center; gap:8px; margin-right:auto; font-size:12px; min-width:0; }
-.git-integration-mode .model-setting-switch { width:auto; height:auto; grid-template-columns:repeat(3,auto); }
-.git-dialog > footer .git-integration-mode button { min-width:0; padding:3px 6px; border:0; font-size:11px; }
-.git-dialog > footer .git-integration-mode button.active { background:var(--button); color:var(--button-text); }
+.git-integration-mode .model-setting-switch { width:auto; grid-template-columns:repeat(3,auto); }

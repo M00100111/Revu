@@ -23,7 +23,7 @@ export default function Sidebar({ panel, setPanel, dark, toggleTheme,showThemeSw
         <Icon name="review" size={21}/></button>
       <button className={'activity-button '+(panel==='git'?'selected':'')} title="Git"
         aria-label="Git" aria-pressed={gitDetached?undefined:panel==='git'} onClick={gitDetached?onFocusGit:()=>setPanel(panel==='git'?null:'git')}>
-        <Icon name="git" size={21}/></button>
+        <Icon name="git" size={24}/></button>
     </div>
     <div className="activity-footer">
       {showDock&&<button className="activity-button" title="Merge all windows" aria-label="Merge all windows" onClick={onDockAll}>

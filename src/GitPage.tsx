@@ -17,17 +17,19 @@ import Icon from './Icon';
 import {PanelPortal} from './PanelPortal';
 import ProjectDropdown from './ProjectDropdown';
 import ResizeHandle from './ResizeHandle';
+import ScrollbarScope from './ScrollbarScope';
 import './GitPage.css';
 
 type Notice=(level:'info'|'warning'|'error',message:string)=>void;
+type GitView='Status'|'History';
 interface GitPageProps {
   projects:Project[];
   projectId:string|null;
   onProjectChange:(id:string)=>void;
   width:number;
   onResize:(width:number)=>void;
-  detailWidth:number;
-  onDetailResize:(width:number)=>void;
+  detailWidths:Record<GitView,number>;
+  onDetailResize:(view:GitView,width:number)=>void;
   detachedWindow?:Window|null;
   onToggleWindow:()=>void;
   notify:Notice;
@@ -81,7 +83,7 @@ function useFetch(projectId:string|null,root:string|null,enabled:boolean,notify:
   return {busy,fetchNow};
 }
 
-function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth,onDetailResize,detachedWindow,onToggleWindow,notify,onWorkingFile,onStagedPreview,onCommitPreview,hasUnsavedFile}:GitPageProps) {
+function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidths,onDetailResize,detachedWindow,onToggleWindow,notify,onWorkingFile,onStagedPreview,onCommitPreview,hasUnsavedFile}:GitPageProps) {
   const {autoFetch,commandHistoryLimit}=useGitPreferences();
   const [location,setLocation]=useState<{root:string|null}>();
   const [attempt,setAttempt]=useState(0);
@@ -93,8 +95,7 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
   const [headerActions,setHeaderActions]=useState<HTMLSpanElement|null>(null);
   const [branches,setBranches]=useState<BranchSnapshot>();
   const [branchError,setBranchError]=useState('');
-  const [tab,setTab]=useState<'Status'|'History'>('Status');
-  const [windowWidth,setWindowWidth]=useState<number>();
+  const [tab,setTab]=useState<GitView|null>('Status');
   const root=location?.root??null;
   const [committedSha,setCommittedSha]=useState<string|null>(null);
   const {revision,refresh}=useGitRefresh(root?projectId:null,detachedWindow??window);
@@ -130,14 +131,19 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
   async function initialize() {
     if(!projectId || initializing)return;
     setInitializing(true);setError('');
-    try {setLocation(await window.revu.git.initialize(projectId));}
+    try {
+      setLocation(await window.revu.git.initialize(projectId));
+      setTab('Status');
+    }
     catch(error){setError(gitErrorText(error));}
     finally {setInitializing(false);}
   }
   const activeProject=projects.find(project=>project.id===projectId);
+  const detailWidth=tab?detailWidths[tab]:undefined;
+  const splitWindow=!!(detachedWindow&&activeProject&&root&&tab);
   return <>
-    <aside className={'explorer git-page'+(detachedWindow?' detached':'')} aria-label="Git"
-      style={{width:detachedWindow?(projectId?(windowWidth??'50%'):'100%'):width}}>
+    <aside className={'explorer git-page'+(splitWindow?' detached-split':'')} aria-label="Git"
+      style={{width:detachedWindow?(splitWindow?`calc(100% - ${detailWidth}px)`:'100%'):width}}>
       <header className="explorer-header"><span>Git</span><div className="review-header-actions">
         {root && <button className="icon-button" title="Git Settings" aria-label="Git Settings" onClick={()=>setSettings(true)}>
           <Icon name="sessionSettings" size={17}/>
@@ -165,42 +171,46 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
         </>}
       </div>}
       {!activeProject && <p className="sidebar-empty">Open a project to begin</p>}
+      {activeProject && !location && !error && <p className="sidebar-empty">Checking repository…</p>}
+      {activeProject && location?.root===null && <div className="git-initialize">
+        <Icon name="gitLogo" size={126} style={{height:54}}/>
+        <p>Initialize a Git repository in this folder?</p>
+        <button className="agent-primary" title="git init ." disabled={initializing} onClick={()=>void initialize()}>{initializing?'Initializing':'git init .'}</button>
+      </div>}
+      {activeProject && error && <div className="git-inspect-error" role="alert"><p>{error}</p>
+        {!location && <button onClick={retry}>Retry</button>}
+      </div>}
       {root && projectId && <>
         {branchError && <p className="git-error" role="alert">{branchError} <button onClick={refresh}>Retry</button></p>}
         {branches && <GitBranches projectId={projectId} branches={branches} onChanged={refresh}
           onSwitched={()=>setTab('Status')} onPush={()=>setPushOpen(true)} onIntegration={setIntegration} notify={notify}/>}
       </>}
       {root && projectId && <GitCommandHistory projectId={projectId} root={root} limit={commandHistoryLimit}/>}
-      {detachedWindow ? projectId && <ResizeHandle onResize={setWindowWidth} label="Resize Git panes"/>
+      {detachedWindow ? splitWindow && <ResizeHandle label="Resize Git panes"
+        onResize={leftWidth=>onDetailResize(tab,Math.max(250,detachedWindow.innerWidth-leftWidth))}/>
         : <ResizeHandle width={width} onResize={onResize}/>}
     </aside>
-    {activeProject && <section className="review-chunk-pane git-detail" aria-label={root?tab:'Repository'}
-      style={detachedWindow?undefined:{width:detailWidth}}>
-      <header className="explorer-header"><span>{root?tab:''}</span><span ref={setHeaderActions} className="review-header-actions"/></header>
-      {root && projectId && <>
-        <div className="git-status-view" hidden={tab!=='Status'}>
-          <GitStatus projectId={projectId} root={root} active={tab==='Status'} refreshKey={revision} onChanged={refresh}
-            headerActions={headerActions} hasUnsavedFile={path=>hasUnsavedFile(root,path)} onIntegrationResult={integrationFinished}
-            onOpenFile={path=>onWorkingFile(activeProject,root,path,false)}
-            onReviewFile={path=>onWorkingFile(activeProject,root,path,true)}
-            onOpenPreview={path=>onStagedPreview(activeProject,root,path)}
-            onCommitted={sha=>{setCommittedSha(sha);setTab('History');}}
-            onSettings={()=>setSettings(true)} notify={notify}/>
-        </div>
-        {tab==='History'&&<GitHistory projectId={projectId} selectedSha={committedSha} refreshKey={revision}
-          branches={branches} onSelect={setCommittedSha} onResult={integrationFinished} onIntegration={setIntegration}
-          onOpenPreview={file=>onCommitPreview(activeProject,root,file)} notify={notify}/>}
-      </>}
-      {!location && !error && <p className="sidebar-empty">Checking repository…</p>}
-      {location?.root===null && <div className="git-initialize">
-        <Icon name="gitLogo" size={126} style={{height:54}}/>
-        <p>Initialize a Git repository in this folder?</p>
-        <button className="agent-primary" title="git init ." disabled={initializing} onClick={()=>void initialize()}>{initializing?'Initializing':'git init .'}</button>
-      </div>}
-      {error && <div className="git-inspect-error" role="alert"><p>{error}</p>
-        {!location && <button onClick={retry}>Retry</button>}
-      </div>}
-      {!detachedWindow && <ResizeHandle width={detailWidth} onResize={onDetailResize} label="Resize Git detail pane"/>}
+    {activeProject && root && projectId && <section className="review-chunk-pane git-detail" aria-label={tab??undefined}
+      hidden={!tab} style={detachedWindow?undefined:{width:detailWidth}}>
+      {tab && <header className="explorer-header"><span>{tab}</span><div className="review-header-actions">
+        <span ref={setHeaderActions} className="review-header-actions"/>
+        <button type="button" className="icon-button" title="Close" aria-label={'Close '+tab} onClick={()=>setTab(null)}>
+          <Icon name="close" size={14}/>
+        </button>
+      </div></header>}
+      <div className="git-status-view" hidden={tab!=='Status'}>
+        <GitStatus projectId={projectId} root={root} active={tab==='Status'} refreshKey={revision} onChanged={refresh}
+          headerActions={headerActions} hasUnsavedFile={path=>hasUnsavedFile(root,path)} onIntegrationResult={integrationFinished}
+          onOpenFile={path=>onWorkingFile(activeProject,root,path,false)}
+          onReviewFile={path=>onWorkingFile(activeProject,root,path,true)}
+          onOpenPreview={path=>onStagedPreview(activeProject,root,path)}
+          onCommitted={sha=>{setCommittedSha(sha);setTab('History');}}
+          onSettings={()=>setSettings(true)} notify={notify}/>
+      </div>
+      {tab==='History'&&<GitHistory projectId={projectId} selectedSha={committedSha} refreshKey={revision}
+        branches={branches} onSelect={setCommittedSha} onResult={integrationFinished} onIntegration={setIntegration}
+        onOpenPreview={file=>onCommitPreview(activeProject,root,file)} notify={notify}/>}
+      {!detachedWindow && tab && <ResizeHandle width={detailWidth} onResize={next=>onDetailResize(tab,next)} label="Resize Git detail pane"/>}
     </section>}
     {settings && projectId && <GitRepositorySettings projectId={projectId} onClose={()=>{setSettings(false);refresh();}}/>}
     {pushOpen && root && projectId && <GitPushDialog projectId={projectId} branches={branches} branchError={branchError} notify={notify}
@@ -211,5 +221,7 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
 }
 
 export default function GitPage(props:GitPageProps) {
-  return <PanelPortal targetWindow={props.detachedWindow}><GitPanes key={props.projectId} {...props}/></PanelPortal>;
+  return <PanelPortal targetWindow={props.detachedWindow}><ScrollbarScope>
+    <GitPanes key={props.projectId} {...props}/>
+  </ScrollbarScope></PanelPortal>;
 }

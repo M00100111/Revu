@@ -1,6 +1,8 @@
 .git-page .icon-button:disabled { opacity: .45; }
 .git-status-view { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
-.git-status-view[hidden] { display: none; }
+.git-page:has(> .resize-handle) .git-branch-pane,
+.git-detail:has(> .resize-handle) :is(.git-status-lists, .git-history-scroll, .git-commit-file-diff .staged-chunk-list) { margin-right: 3px; }
+.git-detail[hidden],.git-status-view[hidden] { display: none; }
 .git-toolbar { display: flex; align-items: center; gap: 4px; min-height: 38px; padding: 0 8px; border-bottom: 1px solid var(--border); }
 .git-toolbar .project-dropdown { min-width: 0; }
 .git-toolbar .project-dropdown-trigger { max-width: 100%; }
@@ -11,13 +13,15 @@
 .git-initialize button { padding: 7px 12px; border-radius: 5px; background: var(--button); color: var(--button-text); font: 12px var(--editor-font-family); }
 .git-inspect-error { padding: 10px 16px; font-size: 12px; overflow-wrap: anywhere; color: var(--status-error); }
 .git-inspect-error button,.git-error button { color: var(--text); text-decoration: underline; }
-.panel-window-body .git-page.detached { min-width: min(250px,50%); max-width: max(50%,calc(100% - 250px)); }
-.panel-window-body .git-page.detached:only-of-type:last-child { max-width: none; }
+.panel-window-body .git-page.detached-split { min-width: min(250px,50%); max-width: max(50%,calc(100% - 250px)); }
+.panel-window-body .git-page:not(.detached-split) { min-width: 0; border-right: 0; }
+.panel-window-body .git-page:not(.detached-split) > .explorer-header { padding-right: 100px; }
 .panel-window-body:has(.git-page) .panel-window-controls { top: calc((var(--sidebar-header-height) - 22px)/2); }
 
 .git-command-footer { display: flex; position: relative; align-items: center; gap: 5px; min-height: 33px; padding: 0 8px; margin-top: auto; border-top: 1px solid var(--border); }
 .git-command-footer > .icon-button { flex-shrink: 0; }
-.git-last-command { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 5px; border-radius: 4px; font-size: 10px; text-align: left; }
+.git-last-command { display: flex; flex: 1; align-items: center; gap: 7px; min-width: 0; padding: 5px; border-radius: 4px; font-size: 10px; text-align: left; }
+.git-last-command code { flex: 1; min-width: 0; }
 .git-last-command:hover,.git-command-summary:hover { background: var(--hover); }
 .git-last-command code,.git-command-summary code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git-command-status { flex-shrink: 0; font-size: 10px; font-weight: 500; }
@@ -37,6 +41,18 @@
 .git-dialog { box-sizing: border-box; margin: auto; padding: 0; color: var(--text); width: min(650px,calc(100vw - 32px)); }
 .git-dialog:not([open]) { display: none; }
 .git-dialog::backdrop { background: #0005; }
+.git-dialog div.model-setting-switch { height: 24px; }
+.git-dialog .model-setting-switch > button {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.git-dialog .model-setting-switch > button:hover:enabled:not(.active) { background: var(--active); color: var(--text); }
 .git-history-list,.git-config-body { min-height: 0; overflow-y: auto; }
 .git-command-row + .git-command-row { border-top: 1px solid var(--border); }
 .git-command-summary { display: flex; width: 100%; min-height: 38px; align-items: center; gap: 9px; padding: 0 14px; text-align: left; }

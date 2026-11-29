@@ -35,6 +35,16 @@ module.exports = async function checkStash({win,plain,git,click,has,contents,eva
   const preview=()=>contents(win,dialog('Stash')+' [aria-label="Command preview"]');
   await click(win,header+create);
   assert.ok((await preview()).includes('-u -m "'));
+  const stashSwitch=await evaluate(win,()=>{
+    const group=document.querySelector('dialog [role="group"][aria-label="Untracked files"]');
+    const track=group.getBoundingClientRect();
+    const insets=Array.from(group.querySelectorAll('button'),button=>{
+      const item=button.getBoundingClientRect();
+      return [Math.round(item.top-track.top),Math.round(track.bottom-item.bottom)];
+    });
+    return {height:Math.round(track.height),insets};
+  });
+  assert.deepEqual(stashSwitch,{height:24,insets:[[3,3],[3,3]]},'Both Stash segments fit evenly inside the track');
   await click(win,dialog('Stash')+' button','Exclude');
   assert.ok(!(await preview()).includes('-u'));
   assert.ok(await has(win,'dialog input[placeholder="Message"]'));
@@ -54,7 +64,7 @@ module.exports = async function checkStash({win,plain,git,click,has,contents,eva
   assert.equal(await evaluate(win,selector=>{
     const pre=document.querySelector(selector+' pre');
     pre.scrollTop=pre.scrollHeight;
-    return pre.scrollTop>0;
+    return pre.scrollTop>0 && getComputedStyle(pre,'::-webkit-scrollbar').width==='6px';
   },diff),true);
   await evaluate(win,()=>window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'})));
   await until(async()=>!await has(win,diff),'Escape closes the stash diff');

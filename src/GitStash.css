@@ -1,5 +1,5 @@
 .git-stash-strip { display:flex; align-items:end; gap:3px; }
-.git-stash-tabs { display:flex; align-items:stretch; flex:1; min-width:0; overflow-x:auto; scrollbar-width:thin; }
+.git-stash-tabs { display:flex; align-items:stretch; flex:1; min-width:0; overflow-x:auto; }
 .git-stash-tabs button { flex:none; min-width:31px; padding:4px 12px 4px 7px; background:var(--hover); color:var(--muted); clip-path:polygon(0 0,calc(100% - 7px) 0,100% 100%,0 100%); }
 .git-stash-tabs button[aria-pressed=true] { background:var(--active); color:var(--text); font-weight:600; }
 .git-stash-folder { padding:3px 5px 5px; border:1px solid var(--border); border-radius:0 4px 4px 4px; }
@@ -9,5 +9,4 @@
 .git-stash-create-preview { display:flex; align-items:center; gap:2px; min-width:0; }
 .git-stash-create-preview input { min-width:0; flex:1; height:26px; border:1px solid var(--border); border-radius:4px; padding:0 6px; font:11px var(--editor-font-family); color:var(--text); background:var(--bg); }
 .git-stash-mode { display:flex; align-items:center; gap:8px; margin-right:auto; font-size:12px; }
-.git-stash-mode .model-setting-switch { width:110px; height:24px; }
-.git-dialog > footer .git-stash-mode button { min-width:0; padding:0 5px; border:0; font-size:10px; }
+.git-stash-mode .model-setting-switch { width:110px; }

@@ -130,16 +130,18 @@ export default function GitBranches({projectId,branches,onChanged,onSwitched,onP
     const local='remote' in branch?null:branch;
     const current=local?.name===branches.current;
     return <button key={key} type="button" data-branch={full} data-panel-anchor
-      className={'git-branch-row'+(selection===key?' selected':'')} style={{paddingLeft:8+depth*13}} title={full}
+      className={'git-branch-row'+(selection===key?' selected':'')} title={full}
       aria-label={full} aria-current={current||undefined} onClick={()=>setSelection(key)} onDoubleClick={()=>activate(branch)}
       onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();activate(branch);}}}
       onContextMenu={event=>void openMenu(event,branch,key)}>
-      <span className="git-branch-marker">{current&&<Icon name="gitCurrent" size={7}/>}</span>
-      <span className="git-branch-name">{label}</span>
-      {local&&<span className="git-branch-counts">
-        <span aria-label={'Pull '+(local.behind??'-')}><Icon name="gitPullNum" size={11}/>{local.behind??'-'}</span>
-        <span aria-label={'Push '+(local.ahead??'-')}><Icon name="gitPushNum" size={11}/>{local.ahead??'-'}</span>
-      </span>}
+      <span className="git-branch-label" style={{paddingLeft:8+depth*13}}>
+        <span className="git-branch-marker">{current&&<Icon name="gitCurrent" size={6}/>}</span>
+        <span className="git-branch-name">{label}</span>
+      </span>
+      {local&&<>
+        <span className="git-branch-count" aria-label={'Pull '+(local.behind??'-')}><Icon name="gitPullNum" size={11}/>{local.behind??'-'}</span>
+        <span className="git-branch-count" aria-label={'Push '+(local.ahead??'-')}><Icon name="gitPushNum" size={11}/>{local.ahead??'-'}</span>
+      </>}
     </button>;
   }
   function foldButton(label:string,key:string,depth:number,icon?:'gitLocalBranch'|'gitPinBranch'|'gitOriginBranch'){
@@ -160,7 +162,7 @@ export default function GitBranches({projectId,branches,onChanged,onSwitched,onP
   return <nav className="git-branch-pane" aria-label="Branches" data-panel-scroll>
     <section aria-label="Local">{foldButton('Local','local',0,'gitLocalBranch')}
       {!folded.has('local')&&<>
-        {branches.detachedSha&&<div className="git-branch-row git-detached-head"><span className="git-branch-marker"><Icon name="gitCurrent" size={7}/></span>
+        {branches.detachedSha&&<div className="git-branch-row git-detached-head"><span className="git-branch-marker"><Icon name="gitCurrent" size={6}/></span>
           <span>Detached HEAD</span><code>{branches.detachedSha}</code></div>}
         {renderNodes(localTree,'local',1)}
       </>}

@@ -1,5 +1,6 @@
 import { useEffect,useLayoutEffect,useRef,useState } from 'react';
 import { createPortal } from 'react-dom';
+import ScrollbarScope from './ScrollbarScope';
 
 export interface RevuContextMenuItem<T extends string=string> {
   id:T;
@@ -65,11 +66,11 @@ export default function ContextMenuHost(){
     const current=buttons.indexOf(request.owner.document.activeElement as HTMLButtonElement);const step=event.key==='ArrowDown'?1:-1;
     buttons[(current+step+buttons.length)%buttons.length]?.focus();
   };
-  return createPortal(<div className="revu-context-menu-layer" onPointerDown={event=>{if(event.target===event.currentTarget)finish(null);}} onContextMenu={event=>event.preventDefault()}>
+  return createPortal(<ScrollbarScope><div className="revu-context-menu-layer" onPointerDown={event=>{if(event.target===event.currentTarget)finish(null);}} onContextMenu={event=>event.preventDefault()}>
     <div ref={menuRef} className="revu-context-menu" role="menu" aria-label={request.heading} style={position} onKeyDown={moveFocus} onPointerDown={event=>event.stopPropagation()}>
       {request.heading&&<div className="revu-context-menu-heading">{request.heading}</div>}
       {request.items.map(item=><button type="button" role="menuitem" className={item.separatorBefore?'separator':''} disabled={item.disabled}
         key={item.id} title={item.title} onClick={()=>finish(item.id)}>{item.label}</button>)}
     </div>
-  </div>,request.owner.document.body);
+  </div></ScrollbarScope>,request.owner.document.body);
 }

@@ -68,7 +68,10 @@ export default function App(){
   const [panel,setPanel]=useState<Panel>('files');
   const {followActiveProject,commandHistoryLimit}=useGitPreferences();
   const [gitProjectRoot,setGitProjectRoot]=useState(()=>localStorage.getItem('revu-git-project'));
-  const [gitDetailWidth,setGitDetailWidth]=useState(()=>savedWidth('revu-git-detail-width',320));
+  const [gitDetailWidths,setGitDetailWidths]=useState(()=>{
+    const previous=savedWidth('revu-git-detail-width',320);
+    return {Status:savedWidth('revu-git-status-width',previous),History:savedWidth('revu-git-history-width',previous)};
+  });
   const [syncWidths,setSyncWidths]=useState(()=>localStorage.getItem('revu-sync-sidebar-widths')!=='false');
   const [widths,setWidths]=useState(()=>({
     shared:savedWidth('revu-sidebar-width',250),
@@ -288,7 +291,10 @@ export default function App(){
     localStorage.setItem('revu-git-sidebar-width',String(widths.git));
     localStorage.setItem('revu-settings-sidebar-width',String(widths.settings));
   },[syncWidths,widths]);
-  useEffect(()=>localStorage.setItem('revu-git-detail-width',String(gitDetailWidth)),[gitDetailWidth]);
+  useEffect(()=>{
+    localStorage.setItem('revu-git-status-width',String(gitDetailWidths.Status));
+    localStorage.setItem('revu-git-history-width',String(gitDetailWidths.History));
+  },[gitDetailWidths]);
   useEffect(()=>localStorage.setItem('revu-editor-tab-mode',mixed?'mixed':'isolated'),[mixed]);
   useEffect(()=>localStorage.setItem('revu-file-open-mode',previewMode?'preview':'keep'),[previewMode]);
   useEffect(()=>{if(activeId)dispatchTabs({type:'activate',id:activeId});},[activeId]);
@@ -694,7 +700,7 @@ export default function App(){
       onWorkingFile={(project,root,path,review)=>void openGitFile(project,root,path,review)} onStagedPreview={openStagedPreview} onCommitPreview={openCommitPreview}
       hasUnsavedFile={(root,path)=>documents.some(file=>file.dirty && projectRelativePath(root,file.project.root+'/'+file.path)===path)}
       width={syncWidths?widths.shared:widths.git} onResize={width=>setWidths(current=>syncWidths?{...current,shared:width}:{...current,git:width})}
-      detailWidth={gitDetailWidth} onDetailResize={setGitDetailWidth}
+      detailWidths={gitDetailWidths} onDetailResize={(view,width)=>setGitDetailWidths(current=>({...current,[view]:width}))}
       detachedWindow={windows.git} onToggleWindow={()=>void toggleWindow('git')} notify={notify}/>}
     {panel==='settings'&&<SettingsSidebar width={sidebarWidth} onResize={resizeSidebar}
       category={settingsCategory} onCategoryChange={setSettingsCategory}/>}

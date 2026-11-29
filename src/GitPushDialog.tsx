@@ -113,17 +113,15 @@ export default function GitPushDialog({projectId,branches,branchError,onClose,on
               onBlur={()=>{if(row.selected&&!row.target)update(row.local,{target:row.local});}}/></>
             :<code>{formatGitCommand(pushArguments(row))}</code>}
         </div>
-        <div className="git-push-controls">
-          <span className="git-push-count" title="Pending Pull"><Icon name="gitPullNum" size={12}/>{row.behind??'-'}</span>
-          <span className="git-push-count" title="Pending Push"><Icon name="gitPushNum" size={12}/>{row.ahead??'-'}</span>
-          <RowSwitch label="Push" on={row.selected} disabled={busy} onClick={()=>update(row.local,{
-            selected:!row.selected,target:!row.selected&&!row.target?row.local:row.target,force:false,expectedSha:null
-          })}/>
-          {!row.chooseDestination&&<RowSwitch label="Force" on={row.force} disabled={busy||!row.selected||!row.force&&!row.tip}
-            title={!row.force&&!row.tip?'Fetch the remote branch before enabling Force.':'Force'}
-            onClick={()=>update(row.local,{force:!row.force,expectedSha:row.force?null:row.tip})}/>}
-          {row.force&&<code className="git-push-sha" title={row.expectedSha??undefined}>{row.expectedSha?.slice(0,7)??'–'}</code>}
-        </div>
+        <span className="git-push-count" title="Pending Pull"><Icon name="gitPullNum" size={12}/>{row.behind??'-'}</span>
+        <span className="git-push-count" title="Pending Push"><Icon name="gitPushNum" size={12}/>{row.ahead??'-'}</span>
+        <RowSwitch label="Push" on={row.selected} disabled={busy} onClick={()=>update(row.local,{
+          selected:!row.selected,target:!row.selected&&!row.target?row.local:row.target,force:false,expectedSha:null
+        })}/>
+        {!row.chooseDestination&&<RowSwitch label="Force" on={row.force} disabled={busy||!row.selected||!row.force&&!row.tip}
+          title={!row.force&&!row.tip?'Fetch the remote branch before enabling Force.':'Force'}
+          onClick={()=>update(row.local,{force:!row.force,expectedSha:row.force?null:row.tip})}/>}
+        <code className="git-push-sha" title={row.expectedSha??undefined}>{row.force&&(row.expectedSha?.slice(0,7)??'–')}</code>
         {row.error&&<p className="git-push-error" role="alert">{row.error}</p>}
       </section>)}
     </div>

@@ -35,7 +35,7 @@ export default function GitDiffBubble({anchor,label,onClose,children}:{
     panel.addEventListener('pointerdown',outside);panel.addEventListener('keydown',escape);
     return ()=>{panel.removeEventListener('pointerdown',outside);panel.removeEventListener('keydown',escape);};
   },[anchor,panel,onClose]);
-  return createPortal(<section ref={bubble} className="git-staged-bubble" aria-label={label} style={position}>
+  return createPortal(<section ref={bubble} className="git-staged-bubble" data-app-scrollbars aria-label={label} style={position}>
     {children}
   </section>,panel.document.body);
 }

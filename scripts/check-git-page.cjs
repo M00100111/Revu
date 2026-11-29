@@ -76,6 +76,37 @@ const chooseProject = async (win, name) => {
   await click(win, '[role=option]', name);
 };
 
+async function checkDetailPanes(win, detached = false) {
+  const view = name => click(win, '.git-view-switch button', name);
+  const width = () => evaluate(win, () => document.querySelector('.git-detail').getBoundingClientRect().width);
+  const statusWidth = await width();
+  assert.ok(statusWidth >= 250);
+  await view('History');
+  const historyWidth = await width();
+  const separator = detached ? 'Resize Git panes' : 'Resize Git detail pane';
+  const {x,y} = await evaluate(win, label => {
+    const rect = document.querySelector('[aria-label="' + label + '"]').getBoundingClientRect();
+    return {x:Math.round(rect.left + rect.width / 2),y:Math.round(rect.top + rect.height / 2)};
+  }, separator);
+  const endX = x + (detached ? -24 : 24);
+  win.webContents.sendInputEvent({type:'mouseMove',x,y});
+  win.webContents.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,x,y});
+  win.webContents.sendInputEvent({type:'mouseMove',modifiers:['leftButtonDown'],x:endX,y});
+  win.webContents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,x:endX,y});
+  await until(async () => Math.abs(await width() - historyWidth - 24) < 1, 'History resized');
+  const resized = await width();
+  await click(win, '.git-detail button[aria-label="Close History"]');
+  await until(async () => await width() === 0 && !await has(win, '.git-view-switch [aria-pressed="true"]'), 'History closed');
+  if (detached) assert.ok(await evaluate(win, () => Math.abs(document.querySelector('.git-page').getBoundingClientRect().width - innerWidth) < 1));
+  await view('Status');
+  assert.equal(await width(), statusWidth);
+  await view('History');
+  assert.equal(await width(), resized);
+  await view('Status');
+  await click(win, '.git-detail button[aria-label="Close Status"]');
+  await until(async () => await width() === 0 && !await has(win, '.git-view-switch button.active'), 'Status closed');
+}
+
 async function checkGitPage(win) {
   // Capture only the five-minute timeout. Git still starts real processes and emits real IPC events.
   await evaluate(win, () => {
@@ -115,8 +146,24 @@ async function checkGitPage(win) {
   assert.equal(git(repository, 'rev-parse', 'refs/remotes/origin/main'), git(remote, 'rev-parse', 'HEAD'));
   assert.equal((await contents(win, '.git-last-command')).includes('git fetch'), false);
   await close(win);
+  await checkDetailPanes(win);
   await click(win, 'button[aria-label="Fetch"]');
   await until(async () => /git fetch --all[\s\S]*Succeeded/.test(await contents(win, '.git-last-command')), 'last manual Fetch');
+  assert.equal(await has(win, '.git-detail:not([hidden])'), false);
+  const footerLayout = await evaluate(win, () => {
+    const footer = document.querySelector('.git-command-footer');
+    const button = footer.querySelector('.git-last-command');
+    const contentRight = element => element.getBoundingClientRect().right - parseFloat(getComputedStyle(element).paddingRight);
+    return {
+      commandGap: contentRight(footer) - button.getBoundingClientRect().right,
+      statusGap: contentRight(button) - button.querySelector('[data-status]').getBoundingClientRect().right,
+      branchScrollbar: getComputedStyle(document.querySelector('.git-branch-pane'), '::-webkit-scrollbar').width,
+      activityIcon: document.querySelector('.activity-button[aria-label="Git"] .app-icon').getBoundingClientRect().width,
+    };
+  });
+  assert.ok(Math.abs(footerLayout.commandGap) < 1 && Math.abs(footerLayout.statusGap) < 1, 'last command and status fill the footer to the right');
+  assert.equal(footerLayout.branchScrollbar, '6px');
+  assert.equal(footerLayout.activityIcon, 24);
   await click(win, '.git-last-command');
   await until(() => has(win, '.git-command-popover'), 'command output');
   await click(win, '[aria-label="Git Command History"]');
@@ -125,8 +172,11 @@ async function checkGitPage(win) {
   await close(win);
 
   await chooseProject(win, 'plain');
-  await click(win, 'button', 'git init .');
+  await until(() => has(win, sidebar + ' .git-initialize'), 'initialization in the Git sidebar');
+  assert.equal(await has(win, '.git-detail'), false);
+  await click(win, sidebar + ' button', 'git init .');
   await until(async () => (await contents(win, '.git-last-command')).includes('Succeeded'), 'repository initialized');
+  assert.ok(await has(win, '.git-detail[aria-label="Status"]'));
   assert.equal(git(plain, 'rev-parse', '--is-inside-work-tree'), 'true');
   await click(win, '[aria-label="Git Settings"]');
   await input(win, 'User name', 'Revu Fixture');
@@ -144,6 +194,7 @@ async function checkGitPage(win) {
   const detachedGit = () => BrowserWindow.getAllWindows().find(other => other !== win && other.getTitle() === 'Git · Revu');
   await until(() => detachedGit()?.isVisible(), 'detached Git window');
   await until(async () => (await contents(detachedGit(), sidebar + ' .project-dropdown-trigger')) === 'plain', 'selection preserved across detach');
+  await checkDetailPanes(detachedGit(), true);
   win.focus();
   await until(() => win.isFocused(), 'main window focused for settings input');
   await click(win, '.activity-button[aria-label="Settings"]');
@@ -501,7 +552,34 @@ async function checkBranchesAndPush(win) {
     await click(win, '[role="menuitem"]', action);
   };
   const execute = () => click(win, 'dialog button', 'Execute');
+  async function checkCountColumns(rowSelector, countSelector) {
+    const positions = await evaluate(win, (rowSelector, countSelector) => {
+      const cells = [...document.querySelectorAll(rowSelector)].map(row => [...row.querySelectorAll(countSelector)])
+        .filter(counts => counts.length === 2);
+      const saved = cells.map(counts => counts.map(cell => cell.lastChild.textContent));
+      try {
+        // Exercise different digit widths without changing repository history.
+        cells.forEach(([pull, push], index) => {
+          pull.lastChild.textContent = index === 0 ? '120' : '-';
+          push.lastChild.textContent = index === 1 ? '9876' : '1';
+        });
+        return cells.map(counts => counts.flatMap(cell => {
+          const value = document.createRange();
+          value.selectNodeContents(cell.lastChild);
+          return [cell.firstElementChild.getBoundingClientRect().left, value.getBoundingClientRect().right];
+        }));
+      } finally {
+        cells.forEach((counts, row) => counts.forEach((cell, column) => { cell.lastChild.textContent = saved[row][column]; }));
+      }
+    }, rowSelector, countSelector);
+    assert.ok(positions.length >= 2, 'at least two rows provide comparison counts');
+    for (const row of positions) {
+      assert.ok(row.every((x, i) => Math.abs(x - positions[0][i]) <= 1), 'count icon left edges and value right edges align');
+      assert.ok(row[0] < row[1] && row[1] < row[2] && row[2] < row[3], 'each direction has room for its count');
+    }
+  }
   await click(win, '[aria-label="Git view"] button', 'History');
+  await click(win, '.git-detail button[aria-label="Close History"]');
   await menu(localRow(original), 'Checkout');
   await input(win, 'New branch name', 'release-draft');
   await execute();
@@ -512,6 +590,7 @@ async function checkBranchesAndPush(win) {
   await input(win, 'New branch name', published);
   await execute();
   await until(() => has(win, pinned + ' [data-branch="' + published + '"]'), 'renamed pin');
+  await checkCountColumns('.git-branch-row', '.git-branch-count');
 
   await menu(localRow(original), 'Push');
   await until(() => has(win, pushRow(published)), 'shared Push dialog');
@@ -529,8 +608,36 @@ async function checkBranchesAndPush(win) {
 
   await click(win, sidebar + ' button[aria-label="Push"]');
   const forceSwitch = pushRow(published) + ' [role="switch"][aria-label="Force"]';
+  await until(() => has(win, forceSwitch), 'tracked branch offers Force');
+  assert.equal(await has(win, pushRow(original) + ' [aria-label="Force"]'), false);
+  const pushPositions = () => evaluate(win, () => [...document.querySelectorAll('.git-push-row')].map(row =>
+    row.querySelector('[aria-label="Push"]').getBoundingClientRect().left));
+  const switchColumns = await pushPositions();
+  assert.ok(switchColumns.every(x => x === switchColumns[0]), 'Push stays aligned when Force is unavailable');
+  await checkCountColumns('.git-push-row', '.git-push-count');
   await click(win, forceSwitch);
   await until(async () => (await contents(win, pushRow(published))).includes(localSha.slice(0,7)), 'initial lease is visible');
+  const leaseColumns = await pushPositions();
+  assert.equal(leaseColumns.length, switchColumns.length);
+  assert.ok(leaseColumns.every((x, i) => Math.abs(x - switchColumns[i]) < 0.5), 'displaying a lease preserves switch columns');
+  const compact = await evaluate(win, css => {
+    const dialog = document.querySelector(css);
+    const previousWidth = dialog.style.width;
+    try {
+      dialog.style.width = '320px';
+      const list = dialog.querySelector('.git-push-list');
+      const switches = [...list.querySelectorAll('[role="switch"]')];
+      const push = switches.filter(control => control.getAttribute('aria-label') === 'Push');
+      return list.scrollWidth <= list.clientWidth && push.every(control =>
+        control.getBoundingClientRect().left === push[0].getBoundingClientRect().left) && switches.every(control => {
+        const track = control.getBoundingClientRect();
+        const segment = control.lastElementChild.getBoundingClientRect();
+        const topInset = segment.top - track.top, bottomInset = track.bottom - segment.bottom;
+        return Math.abs(track.height - 24) < 0.5 && Math.abs(topInset - 3) < 0.5 && Math.abs(topInset - bottomInset) < 0.5;
+      });
+    } finally { dialog.style.width = previousWidth; }
+  }, pushDialog);
+  assert.ok(compact, 'narrow Push dialog keeps aligned controls and centered 24px switches');
   const intervening = git(remote, 'rev-parse', 'main');
   assert.notEqual(localSha, intervening);
   git(remote, 'update-ref', 'refs/heads/' + published, intervening);
@@ -611,7 +718,9 @@ async function checkIntegrations(win) {
     assert.ok((await contents(win,'.git-last-command')).includes('Conflict'));
   };
 
-  await setView('History');await integrate('Merge');
+  await setView('History');
+  await click(win, '.git-detail button[aria-label="Close History"]');
+  await integrate('Merge');
   assert.ok(await has(win,fileRow(second)));
   await click(win,'button[aria-label="Abort Merge"]');
   await click(win,'dialog button','Execute');
@@ -684,6 +793,7 @@ async function checkIntegrations(win) {
   await setView('Status');
   const currentRow='section[aria-label="Local"] button[data-branch="'+replay+'"][aria-current="true"]';
   await until(()=>has(win,currentRow),'rebased branch is current');
+  await click(win, '.git-detail button[aria-label="Close Status"]');
   await evaluate(win,css=>document.querySelector(css).dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:90,clientY:130})),currentRow);
   await click(win,'[role="menuitem"]','Pull');
   const pull='dialog[aria-label="Pull"]';

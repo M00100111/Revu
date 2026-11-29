@@ -81,7 +81,7 @@ function BranchPopup({popup, close}: {popup:BranchPopup; close:()=>void}) {
     };
   }, [panel, popup, close]);
   const rect = popup.anchor.getBoundingClientRect();
-  return createPortal(<div className="git-history-branch-popup" ref={element} aria-label="Branches at this commit"
+  return createPortal(<div className="git-history-branch-popup" data-app-scrollbars ref={element} aria-label="Branches at this commit"
     style={{bottom:panel.innerHeight-rect.top+3, left:Math.max(4, Math.min(rect.left, panel.innerWidth - 164)),
       maxWidth:Math.min(panel.innerWidth - 8, Math.max(160,panel.innerWidth-rect.left-4)), maxHeight:Math.max(24, rect.top-8)}}>
     {popup.names.map((name,i) => <div key={i}>{name}</div>)}
