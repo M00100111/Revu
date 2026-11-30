@@ -62,7 +62,7 @@ module.exports = async function checkStash({win,plain,git,click,has,contents,eva
   await click(win,fileRow);
   await until(async()=>(await contents(win,diff)).includes('Draft line 199'),'untracked file diff');
   assert.equal(await evaluate(win,selector=>{
-    const pre=document.querySelector(selector+' pre');
+    const pre=document.querySelector(selector+' .git-code-preview');
     pre.scrollTop=pre.scrollHeight;
     return pre.scrollTop>0 && getComputedStyle(pre,'::-webkit-scrollbar').width==='6px';
   },diff),true);
@@ -72,7 +72,11 @@ module.exports = async function checkStash({win,plain,git,click,has,contents,eva
   await until(()=>has(win,diff),'stash diff reopened');
   await evaluate(win,selector=>document.querySelector(selector).dispatchEvent(new PointerEvent('pointerdown',{bubbles:true})),group+' h3');
   await until(async()=>!await has(win,diff),'outside click closes the stash diff');
+  await click(win,fileRow);
+  await click(win,diff+' button[aria-label="View File"]');
+  await until(async()=>(await contents(win,'.tab.active')).includes(untracked+' · Saved draft'),'named stash preview');
   await click(win,group+' button[aria-label="Pop"]');
+  assert.equal(await contents(win,dialog('Restore Stash')+' header .git-dialog-note'),'Saved draft');
   assert.ok((await contents(win,dialog('Restore Stash'))).includes('git stash pop stash@{0}'));
   await click(win,dialog('Restore Stash')+' button','Apply');
   assert.ok((await contents(win,dialog('Restore Stash'))).includes('git stash apply stash@{0}'));
@@ -95,7 +99,7 @@ module.exports = async function checkStash({win,plain,git,click,has,contents,eva
   await submit('Stash');
   await until(async()=>await evaluate(win,selector=>document.querySelectorAll(selector).length,group+' [aria-label="Stash records"] button')===2,'two stash entries before clear');
   await click(win,group+' button[aria-label="Clear all stashes"]');
-  assert.ok((await contents(win,dialog('Clear All Stashes'))).includes('Clear all 2 stash entries?'));
+  assert.equal(await contents(win,dialog('Clear All Stashes')+' header .git-dialog-note'),'2 stashes');
   await submit('Clear All Stashes');
   await until(async()=>!await has(win,group)&&await has(win,header+create),'clear empties the stash section');
   assert.equal(git(plain,'stash','list'),'');

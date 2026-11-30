@@ -1,4 +1,19 @@
 .staged-chunk-list { min-height:0; overflow:auto; }
+.git-code-preview { background:var(--bg); color:var(--text); font:12px/1.55 var(--editor-font-family),monospace; user-select:text; }
+.git-code-preview .inline-review { min-width:100%; width:max-content; background:var(--bg); }
+.git-code-preview .inline-review .review-actions { margin:2px 4px; width:calc(var(--preview-width,100%) - 8px); max-width:calc(100% - 8px); }
+.git-code-preview { container-type:inline-size; --preview-width:100cqw; }
+.git-code-line { display:flex; min-width:100%; width:max-content; }
+.git-code-line code { font:inherit; white-space:pre; tab-size:2; padding-right:8px; }
+.git-code-number { flex:0 0 5ch; margin-right:8px; padding-right:5px; border-right:2px solid transparent; color:var(--muted); text-align:right; user-select:none; }
+.git-code-line.before { background:var(--diff-before-bg,#fbeeee); }
+.git-code-line.after { background:var(--diff-after-bg,#edf6ee); }
+.git-code-line.before .git-code-number { border-color:#c75a62; }
+.git-code-line.after .git-code-number { border-color:#70a77b; }
+.git-code-line.before .git-code-mark { background:light-dark(#f0c8ca,#65363b); }
+.git-code-line.after .git-code-mark { background:light-dark(#c6e7cd,#365c40); }
+:root[data-theme="dark"] .git-code-preview { --diff-before-bg:#352023; --diff-after-bg:#203025; }
+.git-code-gap { color:var(--muted); padding-left:1ch; border-block:1px solid var(--border); }
 .staged-chunk-list section + section { border-top:1px solid var(--border); }
 .staged-chunk-list .diff-preview { min-width:100%; width:max-content; }
 .staged-chunk-list .diff-preview pre { min-height:1em; padding:2px 8px; font-size:12px; line-height:1.5; user-select:text; }

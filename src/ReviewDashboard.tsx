@@ -111,6 +111,8 @@ export default function ReviewDashboard({projects,documents,snapshots,statuses,f
   const [detachedListWidth,setDetachedListWidth]=useState<number>();
   const dashboardRef=useRef<HTMLElement|null>(null);
   const changesRef=useRef<HTMLElement|null>(null);
+  const selectedRowRef=useRef<HTMLDivElement|null>(null);
+  const lastListedSelection=useRef('');
   const chunkRefs=useRef(new Map<string,HTMLDivElement>());
   const dragRef=useRef<{y:number;height:number}|null>(null);
   const clampChangesHeight=(height:number)=>{
@@ -135,7 +137,14 @@ export default function ReviewDashboard({projects,documents,snapshots,statuses,f
     return [...fileRows,...snapshots.filter(file=>file.project.id===project.id&&pinsByFile.has(file.id))
       .map<ReviewFileRow>(file=>({id:file.id,project,path:file.path,file,snapshot:true}))];
   }),[scoped,statuses,documents,snapshots,pinsByFile]);
-  useEffect(()=>{if(selected&&!rows.some(row=>row.id===selected))onSelectedChange('');},[rows,selected,onSelectedChange]);
+  const current=rows.find(row=>row.id===selected);
+  const listedId=current?.id;
+  useEffect(()=>{
+    if(listedId)selectedRowRef.current?.scrollIntoView({block:'nearest',inline:'nearest'});
+    else if(selected&&lastListedSelection.current===selected)onSelectedChange('');
+    // A newly requested path can arrive with the next workspace update.
+    lastListedSelection.current=listedId??'';
+  },[listedId,selected,onSelectedChange]);
   useEffect(()=>{
     if(!revealTarget||revealTarget.fileId!==selected)return;
     const view=dashboardRef.current?.ownerDocument.defaultView??window;
@@ -143,7 +152,6 @@ export default function ReviewDashboard({projects,documents,snapshots,statuses,f
       ?.scrollIntoView({block:'center',inline:'nearest',behavior:'smooth'}));
     return()=>view.cancelAnimationFrame(frame);
   },[revealTarget?.token,selected]);
-  const current=rows.find(row=>row.id===selected);
   const currentFile=current?.file;
   const currentChunks=currentFile?dashboardChunks(currentFile,pinsByFile.get(currentFile.id)??[]):undefined;
   const currentItems=currentChunks?.items??[];
@@ -166,7 +174,7 @@ export default function ReviewDashboard({projects,documents,snapshots,statuses,f
       if(row.snapshot)onOpenSnapshot(key);
       else if(!(row.status?.reason&&!file))onOpen(row.project,row.path);
     };
-    return <div key={key} data-panel-anchor={key} className={'review-file-row '+(selected===key?'active':'')}>
+    return <div key={key} ref={selected===key?selectedRowRef:undefined} data-panel-anchor={key} className={'review-file-row '+(selected===key?'active':'')}>
       <ReviewFileName path={row.path} snapshot={!!row.snapshot} className={nameClass} onOpen={open}/>
       <div className="review-file-actions">
         <button className="action-accept" disabled={unavailable||!file?.chunks.length}

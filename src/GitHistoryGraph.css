@@ -13,13 +13,15 @@
 .git-history-filters {
   flex-wrap: wrap;
   gap: 6px 12px;
-  padding: 6px 8px;
+  padding: 6px 8px 6px 12px;
   color: var(--muted);
   font-size: 11px;
 }
-.git-history-filter .model-setting-switch { min-width: 0; }
-.git-history-filter .model-setting-switch button { padding: 3px 6px; min-width: 22px; font-size: 11px; }
-.git-history-fit { margin-left: auto; padding: 4px 6px; border-radius: 4px; font-size: 11px; }
+.git-history-filter .model-setting-switch { width: 96px; height: 24px; }
+.git-history-filter .model-setting-switch[aria-label="Remotes"] { width: 72px; }
+.git-history-filter .model-setting-switch button { min-width: 0; padding: 0 2px; font-size: 11px; }
+.git-history-fit { margin-left: auto; }
+.git-detail:has(> .resize-handle)[aria-label="History"] > header { padding-right:20px; }
 .git-history-fit:hover, .git-more-commits:hover:enabled { color: var(--text); background: var(--hover); }
 .git-history-scroll { overflow: auto; min-height: 0; flex: 1; }
 .git-history-grid { color: var(--text); font-size: 12px; }

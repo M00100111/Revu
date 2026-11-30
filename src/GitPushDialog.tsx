@@ -51,7 +51,8 @@ function RowSwitch({label,on,disabled,onClick,title=label}:{label:string;on:bool
   </button>;
 }
 
-export default function GitPushDialog({projectId,branches,branchError,onClose,onChanged,notify}:{
+export default function GitPushDialog({projectId,branches,branchError,onClose,onChanged,onSettings,notify}:{
+  onSettings:()=>void;
   projectId:string;branches:GitBranches|undefined;branchError:string;onClose:()=>void;onChanged:()=>void;
   notify:(level:'info'|'warning',message:string)=>void;
 }){
@@ -95,23 +96,26 @@ export default function GitPushDialog({projectId,branches,branchError,onClose,on
       setError(message);notify('warning',message);onChanged();
     }finally{inFlight.current=false;setBusy(false);}
   }
-  return <GitDialog title="Push" onClose={onClose} busy={busy}>
+  if(branches && !branchError && !remotes.length) return <GitDialog title="Push" size="push" onClose={onClose}>
+    <div className="git-push-no-remotes"><button type="button" onClick={onSettings}>Add a remote in Git Settings to push.</button></div>
+  </GitDialog>;
+  return <GitDialog title="Push" size="push" onClose={onClose} busy={busy}>
     <div className="git-push-list" data-panel-scroll>
       {(error||branchError)&&<p className="git-error" role="alert">{error||branchError}</p>}
       {!branches&&!branchError&&<p className="git-empty">Loading branches…</p>}
       {branches&&!rows.length&&<p className="git-empty">No local branches to push.</p>}
-      {rows.length>0&&!remotes.length&&<p className="git-empty">Add a remote in Git Settings to push.</p>}
       {rows.map(row=><section className="git-push-row" data-push-branch={row.local} key={row.local}>
-        <div className="git-push-command" data-failed={!!row.error} aria-label="Command preview">
+        <div className="git-push-command" data-failed={!!row.error} aria-label="Command preview"
+          title={formatGitCommand(pushArguments({...row,remote:row.remote||'<remote>',target:row.target||row.local}))}>
           {row.chooseDestination?<><code>{row.setUpstream?'git push -u':'git push'}</code>
-            <select aria-label="Remote" value={row.remote} disabled={busy} onChange={e=>update(row.local,{remote:e.target.value})}>
+            <select aria-label="Remote" value={row.remote} disabled={busy||!remotes.length} onChange={e=>update(row.local,{remote:e.target.value})}>
               {!row.remote&&<option value="">Remote</option>}
               {remotes.map(remote=><option key={remote} value={remote}>{remote}</option>)}</select>
-            <code>refs/heads/{row.local}:refs/heads/</code>
+            <code>{row.local}:</code>
             <input aria-label="Remote branch" disabled={busy} value={row.target}
               onChange={e=>update(row.local,{target:e.target.value})}
               onBlur={()=>{if(row.selected&&!row.target)update(row.local,{target:row.local});}}/></>
-            :<code>{formatGitCommand(pushArguments(row))}</code>}
+            :<code>{formatGitCommand(pushArguments(row,'short'))}</code>}
         </div>
         <span className="git-push-count" title="Pending Pull"><Icon name="gitPullNum" size={12}/>{row.behind??'-'}</span>
         <span className="git-push-count" title="Pending Push"><Icon name="gitPushNum" size={12}/>{row.ahead??'-'}</span>
@@ -121,7 +125,6 @@ export default function GitPushDialog({projectId,branches,branchError,onClose,on
         {!row.chooseDestination&&<RowSwitch label="Force" on={row.force} disabled={busy||!row.selected||!row.force&&!row.tip}
           title={!row.force&&!row.tip?'Fetch the remote branch before enabling Force.':'Force'}
           onClick={()=>update(row.local,{force:!row.force,expectedSha:row.force?null:row.tip})}/>}
-        <code className="git-push-sha" title={row.expectedSha??undefined}>{row.force&&(row.expectedSha?.slice(0,7)??'–')}</code>
         {row.error&&<p className="git-push-error" role="alert">{row.error}</p>}
       </section>)}
     </div>

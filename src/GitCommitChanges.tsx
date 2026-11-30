@@ -1,8 +1,7 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useState} from 'react';
 import type {GitCommitChanges as Changes,GitCommitFilePreview} from '../shared/gitCommitPreview';
-import DiffPreview from './DiffPreview';
+import GitChunkPreview,{ViewFileButton} from './GitChunkPreview';
 import {gitErrorText} from './GitDialog';
-import GitChunkActions from './StagedChunkActions';
 import './GitCommitChanges.css';
 
 interface Props {
@@ -14,7 +13,6 @@ interface Props {
 function FileChanges({projectId,sha,parentNumber,path,onOpenPreview}:Props&{parentNumber:number;path:string}){
   const [file,setFile]=useState<GitCommitFilePreview|null>(null);
   const [error,setError]=useState('');
-  const list=useRef<HTMLDivElement>(null);
   useEffect(()=>{
     let active=true;
     void window.revu.git.commitFilePreview(projectId,sha,parentNumber,path).then(snapshot=>{
@@ -22,25 +20,13 @@ function FileChanges({projectId,sha,parentNumber,path,onOpenPreview}:Props&{pare
     }).catch(reason=>{if(active)setError(gitErrorText(reason));});
     return ()=>{active=false;};
   },[projectId,sha,parentNumber,path]);
-  function navigate(index:number,direction:-1|1){
-    const rows=list.current?.querySelectorAll<HTMLElement>('section[data-commit-chunk]');
-    if(!rows?.length)return;
-    const target=rows[(index+direction+rows.length)%rows.length];
-    target.focus({preventScroll:true});
-    target.scrollIntoView({block:'nearest',inline:'nearest'});
-  }
   return <section className="git-commit-file-diff" aria-label="Commit file diff">
     <header><span title={path}>{path}</span>
-      <button type="button" disabled={!file||!!file.reason} onClick={()=>file&&onOpenPreview(file)}>Open Preview</button>
+      <ViewFileButton disabled={!file||!!file.reason} onClick={()=>file&&onOpenPreview(file)}/>
     </header>
     {error?<p className="git-error" role="alert">{error}</p>:!file?<p className="git-empty">Loading diff…</p>:
     file.diffMessage?<p className="git-empty">{file.diffMessage}</p>:
-      <div className="staged-chunk-list" ref={list} data-panel-scroll>
-        {file.chunks.map((chunk,index)=><section key={chunk.id} data-commit-chunk={chunk.id} tabIndex={-1}>
-          <GitChunkActions chunk={chunk} canNavigate={file.chunks.length>1} onNavigate={direction=>navigate(index,direction)}/>
-          <DiffPreview oldText={chunk.oldText} newText={chunk.newText} highlightChanges={chunk.kind==='modify'}/>
-        </section>)}
-      </div>}
+      <GitChunkPreview path={path} preview={file}/>}
   </section>;
 }
 

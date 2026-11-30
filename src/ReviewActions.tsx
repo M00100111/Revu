@@ -36,13 +36,13 @@ export function ReviewActions({file,item,onAction,onNavigate,navigationDisabled=
       {reviewedLabel}
     </button>:<span className={'review-state '+item.kind}>{reviewedLabel}</span>}
     <span className="review-line">L{item.line}</span>
-    {chunkActions}
     {onReveal&&<div className="review-jump-space" role="button" tabIndex={0} title="Go to code" aria-label="Go to code"
       onClick={onReveal} onKeyDown={event=>{
         if(event.key!=='Enter'&&event.key!==' ')return;
         event.preventDefault();onReveal();
       }}/>
     }
+    {chunkActions}
     {record
       ? <button className="action-undo" disabled={disabled} title={record.decision==='accepted'?'Undo Accept':'Undo Reject'}
           onClick={()=>onAction(file,item.id,'undo',version)}>Undo</button>

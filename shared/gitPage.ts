@@ -5,7 +5,7 @@ import type { GitPushRequest, GitPushResult } from './gitPush';
 import type { GitIntegrationAction, GitIntegrationResult } from './gitIntegration';
 import type { GitStashAction, GitStashEntry, GitStashFile } from './gitStash';
 import type { GitGraphPage, GitGraphQuery } from './gitGraph';
-import type { GitCommitChanges, GitCommitFilePreview } from './gitCommitPreview';
+import type { GitCommitChanges, GitCommitFilePreview, GitFileSnapshot } from './gitCommitPreview';
 import type { GitCommitAction } from './gitCommitActions';
 
 export type GitCommandSource = 'manual' | 'auto';
@@ -38,6 +38,7 @@ export interface GitPageApi {
   stashes(projectId:string):Promise<GitStashEntry[]>;
   stashFiles(projectId:string,sha:string):Promise<GitStashFile[]>;
   stashDiff(projectId:string,sha:string,path:string):Promise<string>;
+  stashFilePreview(projectId:string,sha:string,path:string):Promise<GitFileSnapshot>;
   stashAction(projectId:string,action:GitStashAction):Promise<'Succeeded'|'Conflict'>;
   branches(projectId: string): Promise<GitBranches>;
   branchAction(projectId: string, action: GitBranchAction): Promise<void>;

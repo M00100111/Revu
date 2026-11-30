@@ -1,13 +1,16 @@
 import type {GitCommandRecord} from '../shared/gitPage';
 import {stashArguments, type GitStashAction, type GitStashEntry, type GitStashFile} from '../shared/gitStash';
 import {git} from './git';
+import {changedEntries,fileSnapshot} from './gitCommitPreview';
 
 export async function listStashes(root: string): Promise<GitStashEntry[]> {
   const listing = await git(root, ['stash', 'list', '--no-color', '--no-decorate', '--no-notes', '--no-show-signature', '-z', '--format=%H%x00%gs']);
   const fields = listing.toString().split('\0');
   const entries: GitStashEntry[] = [];
   for (let i = 0; i + 1 < fields.length; i += 2) {
-    entries.push({index: entries.length, sha: fields[i], message: fields[i+1].replace(/^On [^:]+: /, '')});
+    const subject=fields[i+1];
+    const message=subject.replace(/^On [^:]+: /, '');
+    entries.push({index:entries.length,sha:fields[i],message,note:subject.startsWith('WIP on ')?undefined:message});
   }
   return entries;
 }
@@ -31,7 +34,7 @@ async function stashTrees(root: string, sha: string) {
   const tracked = ['diff', ...diffOptions, parents[1], sha];
   const index = ['diff', ...diffOptions, parents[1], parents[2]];
   const untracked = parents[3] ? ['diff-tree', '--root', '--no-commit-id', '-r', ...diffOptions, parents[3]] : null;
-  return {tracked, index, untracked};
+  return {tracked, index, untracked,parents};
 }
 
 export async function stashFiles(root: string, sha: string): Promise<GitStashFile[]> {
@@ -51,6 +54,18 @@ export async function stashDiff(root: string, sha: string, path: string): Promis
   const [workPatch, newPatch] = await Promise.all([patch(tracked), untracked ? patch(untracked) : '']);
   // A staged edit can have been undone on disk before the stash was made.
   return workPatch + newPatch || await patch(index);
+}
+
+export async function stashFilePreview(root:string,sha:string,path:string){
+  if(typeof path!=='string'||!path||path.includes('\0'))throw new Error('Invalid stash file.');
+  const {parents}=await stashTrees(root,sha);
+  const change=async (from:string|null,to:string)=>
+    (await changedEntries(root,{parentSha:from,sha:to},path)).find(row=>row.path===path);
+  const [work,untracked]=await Promise.all([change(parents[1],sha),parents[3]?change(null,parents[3]):undefined]);
+  // A staged deletion and an untracked replacement may share the same path.
+  const entry=untracked?{...untracked,before:work?.before??null}:work??await change(parents[1],parents[2]);
+  if(!entry)throw new Error('This file has no changes in the selected stash.');
+  return fileSnapshot(root,entry);
 }
 
 type RunStash = (args: string[], detectConflicts: boolean) => Promise<GitCommandRecord>;

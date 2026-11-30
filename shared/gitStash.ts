@@ -1,7 +1,17 @@
+import type {GitFileSnapshot} from './gitCommitPreview';
+
 export interface GitStashEntry {
   index: number;
   sha: string;
   message: string;
+  note?: string;
+}
+
+export type GitStashPreview = GitFileSnapshot & {entry:GitStashEntry};
+export function stashPreviewLabels({path,entry}:GitStashPreview){
+  const number='Stash '+entry.index;
+  return {name:path.split('/').at(-1)+' · '+(entry.note||number),
+    title:[path,number,entry.note].filter(Boolean).join(' · ')};
 }
 
 export interface GitStashFile { path: string; status: string }

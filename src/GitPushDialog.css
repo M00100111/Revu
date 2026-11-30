@@ -1,21 +1,38 @@
-.git-dialog:has(.git-push-list) { width:min(820px,calc(100vw - 32px)); container-type:inline-size; }
+.git-dialog[data-size="push"] { container-type:inline-size; }
 .git-push-list {
   display:grid;
-  grid-template-columns:minmax(0,1fr) max-content max-content repeat(2,68px) max-content;
+  --switch-count:1;
+  grid-template-columns:minmax(0,1fr) max-content max-content repeat(var(--switch-count),68px);
   column-gap:8px;
   min-width:0;
   min-height:0;
   overflow:auto;
 }
+.git-push-list:has(.git-push-switch + .git-push-switch) { --switch-count:2; }
+.git-push-no-remotes { display:grid; place-items:center; min-height:96px; padding:16px; }
+.git-push-no-remotes button { color:var(--text); font-size:12px; text-decoration:underline; text-underline-offset:3px; }
 .git-push-list > p,.git-push-row,.git-push-error { grid-column:1 / -1; }
 .git-push-row { display:grid; grid-template-columns:subgrid; align-items:center; row-gap:6px; padding:11px 16px; border-bottom:1px solid var(--border); }
 .git-push-row:last-child { border-bottom:0; }
 .git-push-command { display:flex; align-items:center; flex-wrap:wrap; gap:4px; min-width:0; overflow-wrap:anywhere; }
 .git-push-command input,.git-push-command select { min-width:0; max-width:100%; height:25px; padding:2px 5px; border:1px solid var(--border); border-radius:4px; background:var(--bg); color:inherit; font:11px var(--editor-font-family); }
-.git-push-command input { width:13ch; flex:1 1 12ch; }
+.git-push-command select,.git-push-command select::picker(select) { appearance:base-select; }
+.git-push-command select { align-items:center; gap:8px; }
+.git-push-command select::picker-icon {
+  content:""; width:12px; height:12px; background:currentColor;
+  mask:url("../assets/icons/common/down.svg") center / contain no-repeat;
+}
+.git-push-command select:focus-visible { outline:1px solid var(--text); outline-offset:-1px; }
+.git-push-command select::picker(select) {
+  margin-block:4px; padding:4px; border:1px solid var(--border); border-radius:6px;
+  background:var(--bg); color:var(--text); box-shadow:0 10px 28px #0003;
+  max-height:min(280px,50vh); overflow:auto;
+}
+.git-push-command option { min-height:32px; gap:8px; padding:6px 8px; border-radius:4px; font:11px var(--editor-font-family); }
+.git-push-command option:is(:checked,:hover,:focus-visible) { background:var(--hover); color:var(--text); outline:0; }
+.git-push-command option::checkmark { order:1; margin-left:auto; }
 .git-push-count { display:flex; align-items:center; justify-content:space-between; gap:4px; }
-.git-push-count,.git-push-sha { color:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; }
-.git-push-sha { grid-column:-2; min-width:7ch; }
+.git-push-count { color:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; }
 .git-push-row .git-push-switch { width:100%; height:24px; grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:minmax(0,1fr); font-size:10px; line-height:1; }
 .git-push-switch span { display:grid; place-items:center; border-radius:4px; color:var(--muted); }
 .git-push-switch .git-push-off { color:transparent; }
@@ -30,7 +47,7 @@
   .git-push-command + .git-push-count { grid-column:2; }
 }
 @container (max-width:340px) {
-  .git-push-list { grid-template-columns:max-content max-content minmax(52px,1fr) minmax(58px,1fr) max-content; column-gap:4px; }
+  .git-push-list { grid-template-columns:max-content max-content repeat(var(--switch-count),minmax(58px,1fr)); column-gap:4px; }
   .git-push-row { padding:9px 6px; }
   .git-push-command + .git-push-count { grid-column:1; }
 }

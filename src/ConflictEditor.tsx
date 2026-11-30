@@ -2,6 +2,7 @@ import {useLayoutEffect,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {conflictEdit,conflictItems,type ConflictChoice,type ConflictItem,type ConflictReview} from '../shared/gitConflicts';
 import {monaco,type OpenFile} from './editor';
+import {trackChunkHover} from './chunkHover';
 import {conflictCitation} from '../shared/chunkCitation';
 import type {CiteRequest} from '../shared/citations';
 import './ConflictEditor.css';
@@ -23,11 +24,7 @@ export default function ConflictEditor({editor,file,review,onCite}:{
   useLayoutEffect(()=>{
     let handles:string[]=[],items:Zone[]=[];
     const decorations=editor.createDecorationsCollection();
-    let hovered:HTMLElement|undefined;
-    const setHovered=(next?:HTMLElement)=>{
-      if(hovered===next)return;
-      hovered?.classList.remove('chunk-hovered');next?.classList.add('chunk-hovered');hovered=next;
-    };
+    const hover=trackChunkHover(editor,line=>items.find(item=>line>=item.first&&line<=item.last)?.node);
     const layout=()=>{
       for(const {toolbar} of items){
         toolbar.style.width=editor.getLayoutInfo().contentWidth+'px';
@@ -35,7 +32,7 @@ export default function ConflictEditor({editor,file,review,onCite}:{
       }
     };
     const render=()=>{
-      items=[];setHovered();
+      items=[];hover.clear();
       const marks:monaco.editor.IModelDeltaDecoration[]=[];
       editor.changeViewZones(accessor=>{
         handles.forEach(id=>accessor.removeZone(id));handles=[];
@@ -74,15 +71,9 @@ export default function ConflictEditor({editor,file,review,onCite}:{
     render();
     const changed=editor.onDidChangeModel(render);
     const resized=editor.onDidLayoutChange(layout);
-    const scroll=editor.onDidScrollChange(e=>{if(e.scrollLeftChanged)layout();if(e.scrollTopChanged)setHovered();});
-    const move=editor.onMouseMove(({target})=>{
-      const line=target.position?.lineNumber;
-      const zone=target.element?.closest<HTMLElement>('.conflict-zone');
-      setHovered(zone??(line===undefined?undefined:items.find(item=>line>=item.first&&line<=item.last)?.node));
-    });
-    const leave=editor.onMouseLeave(()=>setHovered());
+    const scroll=editor.onDidScrollChange(e=>{if(e.scrollLeftChanged)layout();});
     return ()=>{
-      changed.dispose();resized.dispose();scroll.dispose();move.dispose();leave.dispose();decorations.clear();
+      changed.dispose();resized.dispose();scroll.dispose();hover.dispose();decorations.clear();
       editor.changeViewZones(accessor=>handles.forEach(id=>accessor.removeZone(id)));
     };
   },[editor,model,review]);
@@ -118,8 +109,8 @@ export default function ConflictEditor({editor,file,review,onCite}:{
   }
   return <>{zones.map(({item,toolbar},i)=>createPortal(<div className="review-actions conflict-actions">
     <span className="review-state">{'choice' in item?'Resolved · '+item.choice:'Conflict'}</span>
-    {onCite&&<button type="button" className="chunk-cite-button" disabled={citeUnavailable()} onClick={()=>cite(item)}>Cite</button>}
     <span className="conflict-toolbar-space"/>
+    {onCite&&<button type="button" className="chunk-cite-button" disabled={citeUnavailable()} onClick={()=>cite(item)}>Cite</button>}
     {('choice' in item?['Undo'] as const:choices).map(action=><button type="button" key={action}
       disabled={file.saving||file.syncing||!!file.reason} onClick={()=>apply(item,action)}>{action}</button>)}
     <button type="button" className="action-nav" disabled={zones.length<2} onClick={()=>navigate(i,-1)}>Prev</button>

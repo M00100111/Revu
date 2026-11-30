@@ -93,7 +93,7 @@ export default function GitCommandHistory({projectId,root,limit}:{projectId:stri
     {pinned && <section className="git-command-popover" aria-label="Command output">
       <header><code>{pinned.command}</code><CommandStatus record={pinned}/></header><GitOutput record={pinned} key={pinned.id}/>
     </section>}
-    {open && <GitDialog title="Git Command History" onClose={()=>setOpen(false)}>
+    {open && <GitDialog title="Git Command History" size="wide" onClose={()=>setOpen(false)}>
       <div className="git-history-list" data-panel-scroll>
         {error && <p className="git-error" role="alert">{error} <button onClick={()=>setAttempt(value=>value+1)}>Retry</button></p>}
         {!error && !records.length && <p className="git-empty">No commands yet</p>}

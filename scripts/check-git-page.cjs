@@ -44,6 +44,25 @@ async function until(check, label) {
 
 const has = (win, selector) => evaluate(win, css => Boolean(document.querySelector(css)), selector);
 const contents = (win, selector) => evaluate(win, css => document.querySelector(css)?.textContent ?? '', selector);
+async function checkDialogWidth(win, width) {
+  assert.ok(await evaluate(win, width => Math.abs(document.querySelector('dialog[open]').getBoundingClientRect().width
+    - Math.min(width, innerWidth - 32)) < 1, width), 'dialog fits its content width of ' + width);
+}
+
+async function checkSubmitStyle(win, label, enabled) {
+  const selector = '.git-commit-button[aria-label="' + label + '"]';
+  await until(() => has(win, selector + (enabled ? ':enabled' : ':disabled')), label + ' availability');
+  const style = await evaluate(win, css => {
+    const s = getComputedStyle(document.querySelector(css));
+    return {weight:s.fontWeight, border:s.borderTopStyle, width:s.borderTopWidth,
+      outlineColor:s.borderTopColor, fill:s.backgroundColor};
+  }, selector);
+  assert.equal(style.weight, '400');
+  assert.equal(style.border, 'solid');
+  assert.ok(parseFloat(style.width) > 0, label + ' reserves the border width');
+  assert.equal(style.fill, style.outlineColor);
+  assert.equal(style.fill === 'rgba(0, 0, 0, 0)', !enabled);
+}
 async function click(win, selector, text) {
   await until(() => evaluate(win, (css, text) => {
     const target = [...document.querySelectorAll(css)].find(node => text === null || node.textContent.trim() === text);
@@ -81,6 +100,13 @@ async function checkDetailPanes(win, detached = false) {
   const width = () => evaluate(win, () => document.querySelector('.git-detail').getBoundingClientRect().width);
   const statusWidth = await width();
   assert.ok(statusWidth >= 250);
+  await until(() => has(win, '.git-status-group h3'), 'Status sections');
+  assert.ok(await evaluate(win, detached => {
+    const header=document.querySelector('.git-detail > header'),group=document.querySelector('.git-status-group');
+    const center=node=>node.getBoundingClientRect().right-node.getBoundingClientRect().width/2;
+    return Math.abs(header.querySelector('span').getBoundingClientRect().left-group.querySelector('h3').getBoundingClientRect().left)<1
+      && (detached || Math.abs(center(header.querySelector('[aria-label="Hide Status"]'))-center(group.querySelector('header button:last-child')))<1);
+  },detached), 'Status title and docked toolbar align with section content');
   await view('History');
   const historyWidth = await width();
   const separator = detached ? 'Resize Git panes' : 'Resize Git detail pane';
@@ -95,16 +121,16 @@ async function checkDetailPanes(win, detached = false) {
   win.webContents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,x:endX,y});
   await until(async () => Math.abs(await width() - historyWidth - 24) < 1, 'History resized');
   const resized = await width();
-  await click(win, '.git-detail button[aria-label="Close History"]');
-  await until(async () => await width() === 0 && !await has(win, '.git-view-switch [aria-pressed="true"]'), 'History closed');
+  await click(win, '.git-detail button[aria-label="Hide History"]');
+  await until(async () => await width() === 0 && (await contents(win,'.git-view-switch button.active[aria-expanded="false"]')) === 'History', 'History closed');
   if (detached) assert.ok(await evaluate(win, () => Math.abs(document.querySelector('.git-page').getBoundingClientRect().width - innerWidth) < 1));
   await view('Status');
   assert.equal(await width(), statusWidth);
   await view('History');
   assert.equal(await width(), resized);
   await view('Status');
-  await click(win, '.git-detail button[aria-label="Close Status"]');
-  await until(async () => await width() === 0 && !await has(win, '.git-view-switch button.active'), 'Status closed');
+  await click(win, '.git-detail button[aria-label="Hide Status"]');
+  await until(async () => await width() === 0 && (await contents(win,'.git-view-switch button.active[aria-expanded="false"]')) === 'Status', 'Status closed');
 }
 
 async function checkGitPage(win) {
@@ -173,13 +199,35 @@ async function checkGitPage(win) {
 
   await chooseProject(win, 'plain');
   await until(() => has(win, sidebar + ' .git-initialize'), 'initialization in the Git sidebar');
+  assert.ok(await evaluate(win, () => {
+    const logo=document.querySelector('.git-initialize img').getBoundingClientRect();
+    const caption=document.querySelector('.git-initialize p').getBoundingClientRect();
+    return Math.abs(logo.width-105)<1 && Math.abs(logo.height-45)<1 && Math.abs(caption.top-logo.bottom-22)<1;
+  }), 'Git logo size and caption spacing');
   assert.equal(await has(win, '.git-detail'), false);
   await click(win, sidebar + ' button', 'git init .');
   await until(async () => (await contents(win, '.git-last-command')).includes('Succeeded'), 'repository initialized');
   assert.ok(await has(win, '.git-detail[aria-label="Status"]'));
   assert.equal(git(plain, 'rev-parse', '--is-inside-work-tree'), 'true');
-  await click(win, '[aria-label="Git Settings"]');
+  await click(win, sidebar + ' button[aria-label="Push"]');
+  const addRemote='.git-push-no-remotes button';
+  await until(async () => (await contents(win, addRemote))==='Add a remote in Git Settings to push.', 'empty Push body');
+  assert.equal(await has(win, 'dialog .git-push-row, dialog footer'),false);
+  await checkDialogWidth(win, 820);
+  await click(win, addRemote);
+  await until(() => has(win, 'dialog[aria-label="Settings"]'), 'empty Push links to Git Settings');
+  await close(win);
+  assert.equal(await has(win, 'dialog[aria-label="Push"]'),false);
+  await click(win, sidebar + ' button[aria-label="Push"]');
+  await click(win, addRemote);
+  await until(() => has(win, 'input[aria-label="User name"]'), 'identity fields');
+  await checkDialogWidth(win, 650);
+  assert.ok(await evaluate(win, () => {
+    const [name,email] = [...document.querySelectorAll('.git-identity-row input')].map(field => field.getBoundingClientRect());
+    return name.left === email.left && name.width === email.width && document.querySelector('.git-save').disabled;
+  }), 'identity inputs align and unchanged Save is disabled');
   await input(win, 'User name', 'Revu Fixture');
+  assert.ok(await has(win, '.git-save:enabled'));
   await input(win, 'Email', 'fixture@example.invalid');
   await click(win, dialog + ' button', 'Add');
   await input(win, 'New remote name', 'backup');
@@ -236,6 +284,9 @@ async function checkStatus(win) {
   await until(async () => (await contents(win, '.git-commit-history')).includes('No commits yet'), 'unborn History');
   await view('Status');
   writeFileSync(join(plain, file), 'index version\n');
+  await checkSubmitStyle(win,'Commit',false);
+  const listHeight=()=>evaluate(win,css=>document.querySelector(css).getBoundingClientRect().height,staged);
+  const emptyHeight=await listHeight();
   writeFileSync(join(plain, 'extra.txt'), 'untracked file\n');
   await click(win, working + ' button[aria-label="Clear"]');
   assert.equal(await contents(win, '.git-action-preview'), 'git clean -fd');
@@ -243,13 +294,19 @@ async function checkStatus(win) {
   await close(win);
   await click(win, working + ' button[aria-label="Stage ' + file + '"]');
   await until(() => has(win, staged + fileButton), 'file staged from working directory');
+  assert.equal(await listHeight(),emptyHeight);
+  assert.ok(await evaluate(win,()=>{
+    const lists=[...document.querySelectorAll('.git-file-list')];
+    return lists.length===2 && lists.every(list=>list.clientHeight>=84)
+      && Math.abs(lists[0].clientHeight-lists[1].clientHeight)<=1;
+  }),'both file lists share the available space and fit at least three rows');
   writeFileSync(join(plain, file), 'working version\n');
   await until(() => has(win, working + fileButton), 'staged file with a further working change');
   assert.ok(await has(win, staged + fileButton));
   await click(win, staged + fileButton);
   await until(async () => (await contents(win, '.git-staged-bubble')).includes('index version'), 'staged diff shows index contents');
   assert.equal((await contents(win, '.git-staged-bubble')).includes('working version'), false);
-  await click(win, '.git-staged-bubble button', 'Open Preview');
+  await click(win, '.git-staged-bubble button[aria-label="View File"]');
   await until(async () => (await contents(win, '.tab.active')).includes(file + ' · Staged'), 'staged virtual tab selected');
   await until(async () => (await contents(win, '.main .view-lines')).includes('index'), 'staged virtual editor');
   await click(win, working + fileButton);
@@ -268,6 +325,7 @@ async function checkStatus(win) {
   await until(() => has(win, staged + fileButton), 'staged file remains visible after returning from Review');
   assert.equal(await evaluate(win, () => document.querySelector('textarea[aria-label="Commit message"]').value), message,
     'the full multiline commit draft survives a visit to Review');
+  await checkSubmitStyle(win,'Commit',true);
   await click(win, 'button[aria-label="Commit"]');
   await until(() => has(win, '.git-commit-row[aria-pressed=true]'), 'commit opens History with selection');
   const sha = git(plain, 'rev-parse', 'HEAD');
@@ -468,7 +526,7 @@ async function checkChunks(win) {
 
   await click(win, stagedFile);
   await until(() => count(bubbleChunks, 2), 'two distinct staged chunks in bubble');
-  await click(win, '[aria-label="Staged diff"] button', 'Open Preview');
+  await click(win, '[aria-label="Staged diff"] button[aria-label="View File"]');
   await until(() => count(previewZones, 2), 'two staged chunks in the full file');
   assert.deepEqual(await evaluate(win, css => [...document.querySelector(css).querySelectorAll('button')].map(b => b.textContent.trim()), previewZones),
     ['Unstage', 'Prev', 'Next']);
@@ -514,7 +572,7 @@ async function checkChunks(win) {
   await click(win, confirm + ' button', 'Stage');
   await until(() => git(plain, 'ls-files', '--', file) === '', 'staged deletion removes the index entry');
   await click(win, stagedFile);
-  await click(win, '[aria-label="Staged diff"] button', 'Open Preview');
+  await click(win, '[aria-label="Staged diff"] button[aria-label="View File"]');
   await until(async () => await count(previewZones, 1) && (await contents(win, '.main .view-lines')).includes('oldFirst_A'),
     'deleted file preview uses the complete pre-deletion file');
   await pressChunkButton(previewZones, 0, 'Unstage');
@@ -579,9 +637,22 @@ async function checkBranchesAndPush(win) {
     }
   }
   await click(win, '[aria-label="Git view"] button', 'History');
-  await click(win, '.git-detail button[aria-label="Close History"]');
+  await click(win, '.git-detail button[aria-label="Hide History"]');
   await menu(localRow(original), 'Checkout');
+  const nameField='input[aria-label="New branch name"]';
+  await until(() => has(win,nameField), 'editable branch name');
+  const fieldWidth=()=>evaluate(win,css=>document.querySelector(css).getBoundingClientRect().width,nameField);
+  const shortWidth=await fieldWidth();
+  await input(win,'New branch name','a'.repeat(40));
+  const cappedWidth=await fieldWidth();
+  await input(win,'New branch name','a'.repeat(80));
+  assert.ok(cappedWidth>shortWidth && Math.abs(await fieldWidth()-cappedWidth)<1,'branch name field grows to its cap');
+  assert.ok(await evaluate(win,()=>{
+    const style=getComputedStyle(document.querySelector('.git-branch-command'));
+    return style.backgroundColor==='rgba(0, 0, 0, 0)' && style.borderTopWidth==='0px' && style.paddingLeft==='0px';
+  }), 'Checkout command has no enclosing box');
   await input(win, 'New branch name', 'release-draft');
+  await checkDialogWidth(win, 560);
   await execute();
   await until(async () => await has(win, '.git-detail[aria-label="Status"]') && await has(win, localRow('release-draft')), 'Checkout updates Status');
   await menu(localRow('release-draft'), 'Pin');
@@ -600,6 +671,14 @@ async function checkBranchesAndPush(win) {
   assert.equal(await selected(published, 'Push'), 'true');
   assert.equal(await selected(original, 'Push'), 'false');
   assert.equal(await evaluate(win, row => document.querySelector(row + ' input').value, pushRow(published)), published);
+  assert.equal(await evaluate(win, row => getComputedStyle(document.querySelector(row+' select'),'::picker(select)').appearance, pushRow(published)), 'base-select');
+  assert.ok(await evaluate(win,row=>{
+    const command=document.querySelector(row+' .git-push-command'),input=command.querySelector('input');
+    const list=document.querySelector('.git-push-list');
+    return getComputedStyle(command.querySelector('select'),'::picker-icon').maskImage!=='none'
+      && getComputedStyle(input).fieldSizing==='content'
+      && getComputedStyle(list).gridTemplateColumns.split(' ').length===4;
+  },pushRow(published)), 'untracked branches have compact inputs, the custom arrow and no Force column');
   await execute();
   await until(async () => !await has(win, pushDialog), 'first publish finishes');
   const localSha = git(plain, 'rev-parse', 'HEAD');
@@ -616,7 +695,10 @@ async function checkBranchesAndPush(win) {
   assert.ok(switchColumns.every(x => x === switchColumns[0]), 'Push stays aligned when Force is unavailable');
   await checkCountColumns('.git-push-row', '.git-push-count');
   await click(win, forceSwitch);
-  await until(async () => (await contents(win, pushRow(published))).includes(localSha.slice(0,7)), 'initial lease is visible');
+  const preview = pushRow(published) + ' .git-push-command';
+  await until(async () => (await contents(win, preview)) === `git push --force-with-lease=${published}:${localSha} backup ${published}:${published}`, 'short branch names and the confirmed lease');
+  assert.equal(await evaluate(win, css=>document.querySelector(css).title,preview),
+    `git push --force-with-lease=refs/heads/${published}:${localSha} backup refs/heads/${published}:refs/heads/${published}`);
   const leaseColumns = await pushPositions();
   assert.equal(leaseColumns.length, switchColumns.length);
   assert.ok(leaseColumns.every((x, i) => Math.abs(x - switchColumns[i]) < 0.5), 'displaying a lease preserves switch columns');
@@ -644,7 +726,7 @@ async function checkBranchesAndPush(win) {
   // A background fetch may move the tracking ref while the dialog still shows the original lease.
   git(plain, 'fetch', 'backup');
   await execute();
-  await until(async () => (await contents(win, pushRow(published))).includes('Remote branch changed. Review and retry.'), 'stale force lease stops the push');
+  await until(async () => (await contents(win, pushRow(published))).includes(`Remote branch changed from ${localSha.slice(0,7)} to ${intervening.slice(0,7)}. Review before retrying.`), 'stale force lease stops the push');
   assert.equal(git(remote, 'rev-parse', 'refs/heads/' + published), intervening);
   assert.equal(await selected(published, 'Push'), 'true');
   await execute();
@@ -719,7 +801,7 @@ async function checkIntegrations(win) {
   };
 
   await setView('History');
-  await click(win, '.git-detail button[aria-label="Close History"]');
+  await click(win, '.git-detail button[aria-label="Hide History"]');
   await integrate('Merge');
   assert.ok(await has(win,fileRow(second)));
   await click(win,'button[aria-label="Abort Merge"]');
@@ -777,8 +859,10 @@ async function checkIntegrations(win) {
 
   git(plain,'switch','-q',replay);await integrate('Rebase');
   assert.ok(await has(win,'button[aria-label="Continue"]:disabled'));
+  await checkSubmitStyle(win,'Continue',false);
   await click(win,fileRow(first));await count('pending',2);await choose('pending','Both');await choose('pending','Both');await save();await stageFile(first);
   await click(win,fileRow(second));await count('pending',1);await choose('pending','Incoming');await save();await stageFile(second);
+  await checkSubmitStyle(win,'Continue',true);
   await click(win,'button[aria-label="Continue"]');
   await until(()=>has(win,'.git-detail[aria-label="History"]'),'completed rebase switches to History');
   assert.equal(git(plain,'branch','--show-current'),replay);
@@ -793,10 +877,11 @@ async function checkIntegrations(win) {
   await setView('Status');
   const currentRow='section[aria-label="Local"] button[data-branch="'+replay+'"][aria-current="true"]';
   await until(()=>has(win,currentRow),'rebased branch is current');
-  await click(win, '.git-detail button[aria-label="Close Status"]');
+  await click(win, '.git-detail button[aria-label="Hide Status"]');
   await evaluate(win,css=>document.querySelector(css).dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:90,clientY:130})),currentRow);
   await click(win,'[role="menuitem"]','Pull');
   const pull='dialog[aria-label="Pull"]';
+  await checkDialogWidth(win, 440);
   assert.equal(await contents(win,pull+' .git-action-preview'),'git pull --ff-only');
   await click(win,pull+' button','Execute');
   await until(()=>has(win,'.git-commit-row[aria-pressed="true"][data-sha="'+fastForward+'"]'),'fast-forward selects the updated HEAD in History');

@@ -22,6 +22,7 @@ const git:GitPageApi={
   stashes:id=>gitInvoke('stashes',id),
   stashFiles:(id,sha)=>gitInvoke('stashFiles',id,sha),
   stashDiff:(id,sha,path)=>gitInvoke('stashDiff',id,sha,path),
+  stashFilePreview:(id,sha,path)=>gitInvoke('stashFilePreview',id,sha,path),
   stashAction:(id,action)=>gitInvoke('stashAction',id,action),
   branches:id=>gitInvoke('branches',id),
   branchAction:(id,action)=>gitInvoke('branchAction',id,action),

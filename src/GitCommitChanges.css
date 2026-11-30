@@ -1,6 +1,6 @@
 .git-commit-changes { display:flex; flex:1 1 40%; flex-direction:column; min-width:0; min-height:0; overflow:hidden; border-top:1px solid var(--border); }
 .git-commit-changes > header,.git-commit-file-diff > header { display:flex; align-items:center; gap:8px; padding:4px 8px; min-height:28px; border-bottom:1px solid var(--border); }
-.git-commit-changes > header { justify-content:space-between; flex-wrap:wrap; }
+.git-commit-changes > header { justify-content:space-between; flex-wrap:wrap; padding-left:12px; }
 .git-commit-changes h3 { margin:0; font-size:12px; font-weight:600; }
 .git-commit-changes .model-setting-switch { display:flex; width:auto; height:24px; max-width:100%; overflow-x:auto; }
 .git-commit-changes .model-setting-switch button { flex:none; padding:0 7px; white-space:nowrap; }

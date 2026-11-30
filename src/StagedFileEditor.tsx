@@ -3,6 +3,7 @@ import {createPortal} from 'react-dom';
 import type {GitStagedPreview} from '../shared/gitStatus';
 import type {Chunk} from '../shared/types';
 import {monaco} from './editor';
+import {trackChunkHover} from './chunkHover';
 import DiffPreview from './DiffPreview';
 import ReadonlyEditor from './ReadonlyEditor';
 import StagedChunkActions from './StagedChunkActions';
@@ -12,6 +13,7 @@ import {useStagedChunks} from './useStagedChunks';
 interface Zone {
   chunk:Chunk;
   line:number;
+  lastCodeLine:number;
   node:HTMLDivElement;
   toolbar:HTMLDivElement;
   before?:HTMLDivElement;
@@ -21,8 +23,8 @@ function textRows(text:string){
   return text?text.replace(/\r?\n$/,'').split('\n').length:0;
 }
 
-export function GitSnapshotEditor({preview,busy,onUnstage,readOnlyMessage,...props}:ComponentProps<typeof ReadonlyEditor>&{
-  preview:Pick<GitStagedPreview,'text'|'chunks'|'deleted'>;busy?:boolean;onUnstage?:(chunk:Chunk)=>void;
+export function GitSnapshotEditor({preview,busy,onUnstage,readOnlyMessage,onRevealFirst,...props}:ComponentProps<typeof ReadonlyEditor>&{
+  preview:Pick<GitStagedPreview,'text'|'chunks'|'deleted'>;busy?:boolean;onUnstage?:(chunk:Chunk)=>void;onRevealFirst?:()=>void;
 }){
   const {model,fontSize}=props;
   const staged=!!onUnstage;
@@ -59,8 +61,8 @@ export function GitSnapshotEditor({preview,busy,onUnstage,readOnlyMessage,...pro
         }
         const boundary=Math.min(model.getLineCount(),Math.max(0,chunk.line-1));
         handles.push(accessor.addZone({afterLineNumber:boundary,heightInPx:height,domNode:node,suppressMouseDown:false}));
-        items.push({chunk,line,node,toolbar,before});
         const rows=textRows(preview.deleted?chunk.oldText:chunk.newText);
+        items.push({chunk,line,lastCodeLine:line+rows-1,node,toolbar,before});
         if(rows){
           marks.push({range:new monaco.Range(line,1,Math.min(model.getLineCount(),line+rows-1),1),options:{
             isWholeLine:true,className:preview.deleted?'staged-deleted-line':'review-added-line',
@@ -78,12 +80,24 @@ export function GitSnapshotEditor({preview,busy,onUnstage,readOnlyMessage,...pro
     layout();setZones(items);
     const decorations=editor.createDecorationsCollection(marks);
     const resized=editor.onDidLayoutChange(layout);
+    const hover=trackChunkHover(editor,line=>items.find(zone=>line>=zone.line&&line<=zone.lastCodeLine)?.node);
     const scrolled=editor.onDidScrollChange(event=>{if(event.scrollLeftChanged)layout();});
     return ()=>{
-      resized.dispose();scrolled.dispose();decorations.clear();
+      resized.dispose();scrolled.dispose();hover.dispose();decorations.clear();
       editor.changeViewZones(accessor=>handles.forEach(zone=>accessor.removeZone(zone)));
     };
   },[editor,model,fontSize,preview,staged]);
+
+  useLayoutEffect(()=>{
+    if(!onRevealFirst||!editor||editor.getModel()!==model)return;
+    const first=preview.chunks[0];
+    if(first){
+      editor.setPosition({lineNumber:Math.min(model.getLineCount(),first.line),column:1});
+      const preceding=Math.min(model.getLineCount(),first.line-1);
+      editor.setScrollTop(preceding?editor.getBottomForLineNumber(preceding):0,monaco.editor.ScrollType.Immediate);
+    }
+    onRevealFirst();
+  },[onRevealFirst,editor,model,preview]);
 
   const navigate=(index:number,direction:-1|1)=>{
     if(!editor||!zones.length)return;
@@ -107,7 +121,7 @@ export function GitSnapshotEditor({preview,busy,onUnstage,readOnlyMessage,...pro
 }
 
 export default function StagedFileEditor({projectId,path,...editor}:ComponentProps<typeof ReadonlyEditor>&{
-  projectId:string;path:string;
+  projectId:string;path:string;onRevealFirst?:()=>void;
 }){
   const {revision}=useGitRefresh(projectId);
   const {preview,readError,actionError,busy,unstage}=useStagedChunks(projectId,path,revision);

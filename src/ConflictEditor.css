@@ -1,7 +1,6 @@
 .conflict-toolbar-space { flex: 1; }
 .conflict-actions { max-width: 100%; }
 .conflict-actions .review-state { color: var(--text); }
-.conflict-zone:not(:hover):not(:focus-within):not(.chunk-hovered) .conflict-actions button { opacity: 0; pointer-events: none; }
 .conflict-side-label { font-weight: 600; color: var(--text); }
 .conflict-section-current { background: #E3F3ED; }
 .conflict-section-base { background: #F0F1F3; }

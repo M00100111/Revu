@@ -33,7 +33,7 @@ export default function GitRepositorySettings({projectId,onClose}:{projectId:str
     } catch(error) {setError(gitErrorText(error));}
     finally {setSaving(false);}
   }
-  return <GitDialog title="Settings" onClose={onClose} busy={saving}>
+  return <GitDialog title="Settings" size="wide" onClose={onClose} busy={saving}>
     <div className="git-config-body">
       {!edited && !error && <p className="git-empty">Loading settings…</p>}
       {edited && original && <fieldset disabled={saving}>
@@ -53,15 +53,15 @@ export default function GitRepositorySettings({projectId,onClose}:{projectId:str
           <input className="changed" placeholder="URL" aria-label="New remote URL" value={addition.url} spellCheck={false}
             onChange={event=>setAddition({...addition,url:event.target.value})}/>
         </div>}
-        {(['userName','email'] as const).map(field=><label className="git-identity-row" key={field}>
+        <div className="git-identities">{(['userName','email'] as const).map(field=><label className="git-identity-row" key={field}>
           <strong>{field==='userName'?'User name':'Email'}</strong>
           <code>git config --local {field==='userName'?'user.name':'user.email'}</code>
           <input value={edited[field]} spellCheck={false} className={edited[field]!==original[field]?'changed':''}
             aria-label={field==='userName'?'User name':'Email'} onChange={event=>setEdited({...edited,[field]:event.target.value})}/>
-        </label>)}
+        </label>)}</div>
       </fieldset>}
       {error && <p className="git-error" role="alert">{error}</p>}
     </div>
-    <footer><button className="git-save" title={preview || undefined} disabled={!changed || saving} onClick={()=>void save()}>{saving?'Saving':'Save'}</button></footer>
+    <footer><button className="agent-primary git-save" title={preview || undefined} disabled={!changed || saving} onClick={()=>void save()}>{saving?'Saving':'Save'}</button></footer>
   </GitDialog>;
 }

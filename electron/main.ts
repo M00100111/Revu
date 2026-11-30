@@ -9,7 +9,7 @@ import { repositoryGraph } from '../server/gitGraph';
 import type { GitGraphQuery } from '../shared/gitGraph';
 import { commitChanges, commitFilePreview } from '../server/gitCommitPreview';
 import type { GitCommitAction } from '../shared/gitCommitActions';
-import { listStashes, stashFiles, stashDiff } from '../server/gitStash';
+import { listStashes, stashFiles, stashDiff, stashFilePreview } from '../server/gitStash';
 import type { GitStashAction } from '../shared/gitStash';
 import type { GitIntegrationAction } from '../shared/gitIntegration';
 import { repositoryBranches } from '../server/gitBranches';
@@ -220,6 +220,7 @@ ipcMain.handle('revu:git',async(event,action:string,projectId:string,first?:unkn
       case 'stashes':return {ok:true,value:await listStashes(root)};
       case 'stashFiles':return {ok:true,value:await stashFiles(root,first as string)};
       case 'stashDiff':return {ok:true,value:await stashDiff(root,first as string,second as string)};
+      case 'stashFilePreview':return {ok:true,value:await stashFilePreview(root,first as string,second as string)};
       case 'stashAction':return {ok:true,value:await gitPage.stashAction(root,first as GitStashAction)};
       case 'branches':return {ok:true,value:await repositoryBranches(root)};
       case 'branchAction':return {ok:true,value:await gitPage.branchAction(root,first as GitBranchAction)};

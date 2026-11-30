@@ -14,13 +14,16 @@ export interface GitCommitChanges {
   files:{path:string;kind:'A'|'M'|'D'}[];
 }
 
-export interface GitCommitFilePreview {
+export interface GitCommitFilePreview extends GitFileSnapshot {
   sha:string;
   shortSha:string;
   parentSha:string|null;
   parentShortSha:string|null;
   parentNumber:number;
   parentCount:number;
+}
+
+export interface GitFileSnapshot {
   path:string;
   text:string;
   chunks:Chunk[];

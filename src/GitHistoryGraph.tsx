@@ -1,5 +1,6 @@
 import {useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent} from 'react';
 import {createPortal} from 'react-dom';
+import Icon from './Icon';
 import {graphRows, type GitGraphCommit, type GitGraphPage, type GitGraphQuery, type GraphRow} from '../shared/gitGraph';
 import {gitCommitPageSize} from '../shared/gitStatus';
 import {gitErrorText} from './GitDialog';
@@ -241,7 +242,7 @@ export default function GitHistoryGraph({projectId, refreshKey, selectedSha, onS
     <div className="git-history-filters">
       {switcher('Branch',['Current','All'],scope === 'all' ? 'All' : 'Current',name => setScope(name === 'All' ? 'all' : 'current'))}
       {switcher('Remotes',['Off','On'],remotes ? 'On' : 'Off',name => changeRemotes(name === 'On'))}
-      <button className="git-history-fit" onClick={autoFit}>Auto Fit</button>
+      <button className="icon-button git-history-fit" title="Auto Fit" aria-label="Auto Fit" onClick={autoFit}><Icon name="gitAutoFit" size={16}/></button>
     </div>
     {fetchError && <p className="git-error" role="alert">{fetchError} <button onClick={fetchRemotes}>Retry</button></p>}
     {error && <p className="git-error" role="alert">{error} <button onClick={() => setRetry(value => value+1)}>Retry</button></p>}

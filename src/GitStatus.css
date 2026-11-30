@@ -1,24 +1,32 @@
 .git-status { display:flex; min-height:0; min-width:0; flex:1; flex-direction:column; }
-.git-status-lists { flex:1; min-height:0; overflow:auto; }
+.git-status-lists { display:flex; flex-direction:column; flex:1; min-height:0; overflow:auto; scrollbar-gutter:stable; }
+.git-status-lists > :not(.git-file-group) { flex:none; }
+.git-detail[aria-label="Status"] > header { overflow-y:hidden; scrollbar-gutter:stable; }
+.git-detail:has(> .resize-handle)[aria-label="Status"] > header { padding-right:11px; }
 .git-status-group { padding:5px 8px 10px; border-bottom:1px solid var(--border); }
+.git-file-group { --row-height:28px; display:flex; flex-direction:column; flex:1 0 0px; min-height:calc(33px + 3 * var(--row-height) + 16px); }
+.git-file-group > header { flex:none; }
+.git-file-list { min-height:0; flex:1; overflow:auto; }
+.git-file-list > .git-status-row { min-height:var(--row-height); }
 .git-status-group > header,.git-commit-box > header { display:flex; align-items:center; gap:3px; min-height:33px; }
-.git-status-group h3 { flex:1; margin:0 3px; color:var(--text); font-size:12px; font-weight:600; }
+.git-status-group h3 { flex:1; margin:0 4px; color:var(--text); font-size:12px; font-weight:600; }
 .git-status .icon-button:disabled { opacity:.4; }
 .git-status-row { display:flex; align-items:center; min-width:0; border-radius:4px; }
 .git-status-row:hover,.git-status-row.selected { background:var(--active); }
 .git-status-file { display:flex; flex:1; align-items:center; gap:7px; min-width:0; padding:6px; text-align:left; font-size:12px; }
 .git-file-kind { min-width:12px; font:600 11px var(--editor-font-family); }
+.git-file-group .git-file-kind { flex:0 0 12px; font-family:inherit; font-size:12px; text-align:center; }
 .git-file-kind[data-kind="A"] { color:var(--status-done); }
 .git-file-kind[data-kind="M"] { color:var(--status-question); }
 .git-file-kind[data-kind="D"] { color:var(--status-error); }
 .git-file-kind[data-kind="U"] { color:var(--status-question); }
 .git-file-path,.git-author { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-.git-commit-box { flex:0 0 auto; padding:6px 10px 10px; border-top:1px solid var(--border); }
+.git-commit-box { flex:0 0 auto; padding:6px 10px 10px 12px; border-top:1px solid var(--border); }
 .git-author { flex:1; min-width:0; padding:0; color:var(--muted); text-align:left; font-size:11px; }
 button.git-author:hover { color:var(--text); }
-.git-commit-button { display:flex; flex:none; align-items:center; gap:5px; padding:4px 6px; border-radius:4px; font-weight:600; font-size:12px; }
-.git-commit-button:disabled { color:var(--muted); opacity:.6; }
-.git-commit-button:enabled:hover { background:var(--hover); }
+.git-commit-button { display:flex; flex:none; align-items:center; gap:5px; padding:4px 8px; border:1px solid var(--button); border-radius:4px; background:var(--button); color:var(--button-text); font-weight:400; font-size:12px; }
+.git-commit-button:disabled { border-color:transparent; background:transparent; color:var(--muted); opacity:1; }
+.git-commit-button:enabled:hover { opacity:.85; }
 .git-commit-box textarea { display:block; width:100%; box-sizing:border-box; field-sizing:content; min-height:32px; max-height:122px; overflow-y:auto; resize:none; padding:6px 8px; border:1px solid var(--border); border-radius:6px; background:var(--bg); color:var(--text); font:inherit; font-size:12px; line-height:18px; }
 .git-commit-box textarea:focus { outline:1px solid var(--text); outline-offset:-1px; }
 .git-commit-box .git-error,.git-status-confirm .git-error { padding:6px 0; }

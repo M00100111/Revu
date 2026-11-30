@@ -38,14 +38,14 @@ export default function GitStatusFiles({status,staged,busy,blockStageAll=false,s
     if(choice)onAction({type:choice,file});
   }
 
-  return <section className="git-status-group" aria-label={title}>
+  return <section className="git-status-group git-file-group" aria-label={title}>
     <header><h3>{title}</h3>
       {!staged && <button type="button" className="icon-button" aria-label="Clear" title={statusCommandPreview(clear,status)||'Clear'}
         disabled={busy || !status.staged.length && !status.working.length} onClick={()=>onAction(clear)}><Icon name="clear" size={16}/></button>}
       <button type="button" className="icon-button" aria-label={verb+' all files'} title={blockStageAll?'Save your conflict resolutions before staging.':statusCommandPreview(all,status)}
-        disabled={busy || blockStageAll || (!files.length && (staged || !status.conflicts.length))} onClick={()=>onAction(all)}><Icon name={staged?'gitUnstageAll':'gitStageAll'} size={16}/></button>
+        disabled={busy || blockStageAll || (!files.length && (staged || !status.conflicts.length))} onClick={()=>onAction(all)}><Icon name={staged?'gitUnstageAll':'gitStageAll'} size={staged?14:16}/></button>
     </header>
-    {files.map(file=>{
+    <div className="git-file-list" data-panel-scroll>{files.map(file=>{
       const action:GitStatusAction={type:staged?'unstage':'stage',file};
       return <div className={'git-status-row'+(selected===file.path?' selected':'')} key={file.path} onContextMenu={event=>void fileMenu(event,file)}>
         <button type="button" className="git-status-file" aria-label={file.path} title={file.path}
@@ -55,6 +55,6 @@ export default function GitStatusFiles({status,staged,busy,blockStageAll=false,s
         <button type="button" className="icon-button" aria-label={verb+' '+file.path} title={statusCommandPreview(action,status)}
           disabled={busy} onClick={()=>onAction(action)}><Icon name={staged?'gitUnstage':'gitStage'} size={15}/></button>
       </div>;
-    })}
+    })}</div>
   </section>;
 }

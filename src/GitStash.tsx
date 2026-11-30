@@ -1,7 +1,8 @@
-import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
+import {useCallback,useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {stashArguments,type GitStashAction,type GitStashEntry} from '../shared/gitStash';
+import {stashArguments,type GitStashAction,type GitStashEntry,type GitStashPreview} from '../shared/gitStash';
 import GitDialog,{gitErrorText} from './GitDialog';
+import GitChunkPreview,{ViewFileButton} from './GitChunkPreview';
 import GitDiffBubble from './GitDiffBubble';
 import Icon from './Icon';
 import './GitStash.css';
@@ -25,31 +26,22 @@ function ReadError({message,retry}:{message:string;retry:()=>void}){
   return <p className="git-error" role="alert">{message} <button type="button" onClick={retry}>Retry</button></p>;
 }
 
-function StashFileDiff({projectId,sha,path,anchor,onClose}:{
-  projectId:string;sha:string;path:string;anchor:HTMLElement;onClose:()=>void;
+type OpenPreview=(file:GitStashPreview)=>void;
+
+function StashFileDiff({projectId,entry,path,anchor,onClose,onOpenPreview}:{
+  projectId:string;entry:GitStashEntry;path:string;anchor:HTMLElement;onClose:()=>void;onOpenPreview:OpenPreview;
 }){
-  const fetchPatch=useCallback(()=>window.revu.git.stashDiff(projectId,sha,path),[projectId,sha,path]);
-  const {value,error,retry}=useStashQuery(fetchPatch);
-  const lines=useMemo(()=>{
-    const groups:{kind:string;text:string}[]=[];
-    for(const line of value?.match(/[^\n]*\n|[^\n]+$/g)??[]){
-      const kind=line.startsWith('@@')?'hunk':line.startsWith('+')?'add':line.startsWith('-')?'delete':'context';
-      const last=groups[groups.length-1];
-      if(last?.kind===kind)last.text+=line;
-      else groups.push({kind,text:line});
-    }
-    return groups;
-  },[value]);
+  const read=useCallback(()=>window.revu.git.stashFilePreview(projectId,entry.sha,path),[projectId,entry.sha,path]);
+  const {value:file,error,retry}=useStashQuery(read);
   return <GitDiffBubble anchor={anchor} label="Stash diff" onClose={onClose}>
-    <header><span title={path}>{path}</span></header>
-    {error ? <ReadError message={error} retry={retry}/>
-      : value===undefined ? <p className="git-empty">Loading diff…</p>
-      : <pre className="git-staged-patch" data-panel-scroll>{lines.map((line,i)=>
-        <span key={i} data-kind={line.kind}>{line.text}</span>)}</pre>}
+    <header><span title={path}>{path}</span><ViewFileButton disabled={!file||!!file.reason}
+      onClick={()=>{if(file){onClose();onOpenPreview({...file,entry});}}}/></header>
+    {error?<ReadError message={error} retry={retry}/>:!file?<p className="git-empty">Loading diff…</p>:
+      file.diffMessage?<p className="git-empty">{file.diffMessage}</p>:<GitChunkPreview path={path} preview={file}/>}
   </GitDiffBubble>;
 }
 
-function StashContents({projectId,entry}:{projectId:string;entry:GitStashEntry}){
+function StashContents({projectId,entry,onOpenPreview}:{projectId:string;entry:GitStashEntry;onOpenPreview:OpenPreview}){
   const list=useCallback(()=>window.revu.git.stashFiles(projectId,entry.sha),[projectId,entry.sha]);
   const {value:files,error,retry}=useStashQuery(list);
   const [preview,setPreview]=useState<{path:string;anchor:HTMLButtonElement}|null>(null);
@@ -63,7 +55,7 @@ function StashContents({projectId,entry}:{projectId:string;entry:GitStashEntry})
         onClick={event=>setPreview({path:file.path,anchor:event.currentTarget})}>
         <span className="git-file-kind" data-kind={file.status}>{file.status}</span><span className="git-file-path">{file.path}</span>
       </button>)}
-    {preview&&<StashFileDiff key={preview.path} projectId={projectId} sha={entry.sha} {...preview} onClose={close}/>}
+    {preview&&<StashFileDiff key={preview.path} projectId={projectId} entry={entry} onOpenPreview={onOpenPreview} {...preview} onClose={close}/>}
   </div>;
 }
 
@@ -77,16 +69,16 @@ function StashDialog({dialog,busy,error,onChange,onClose,onExecute}:{
   const title=action.type==='create'?'Stash':action.type==='clear'?'Clear All Stashes':restoring?'Restore Stash':'Drop Stash';
   const preview='git '+stashArguments(action).join(' ');
   const options=action.type==='create'?['Exclude','Include']:['Apply','Pop'];
-  return <GitDialog title={title} busy={busy} onClose={onClose}>
+  const note=action.type==='clear'
+    ? action.shas.length+(action.shas.length===1?' stash':' stashes')
+    : dialog.message;
+  return <GitDialog title={title} note={note} size={action.type==='create'?'form':'compact'} busy={busy} onClose={onClose}>
     <div className="git-status-confirm">
       {action.type==='create'?<div className="git-stash-create-preview" aria-label="Command preview">
         <code>git stash push {action.includeUntracked?'-u ':''}-m "</code>
         <input aria-label="Message" placeholder="Message" value={action.message} autoFocus disabled={busy}
           onChange={event=>onChange({...action,message:event.target.value})}/><code>"</code>
-      </div>:<>
-        <p>{action.type==='clear'?'Clear all '+action.shas.length+' stash '+(action.shas.length===1?'entry?':'entries?'):dialog.message}</p>
-        <pre className="git-action-preview">{preview}</pre>
-      </>}
+      </div>:<pre className="git-action-preview">{preview}</pre>}
       {error&&<p className="git-error" role="alert">{error}</p>}
     </div>
     <footer>
@@ -107,10 +99,10 @@ function StashDialog({dialog,busy,error,onChange,onClose,onExecute}:{
 
 interface Props {
   projectId:string;refreshKey:number;active:boolean;headerActions:HTMLElement|null;
-  onChanged:()=>void;notify:(level:'info'|'warning'|'error',message:string)=>void;
+  onOpenPreview:OpenPreview;onChanged:()=>void;notify:(level:'info'|'warning'|'error',message:string)=>void;
 }
 
-export default function GitStash({projectId,refreshKey,active,headerActions,onChanged,notify}:Props){
+export default function GitStash({projectId,refreshKey,active,headerActions,onChanged,notify,onOpenPreview}:Props){
   const read=useCallback(()=>window.revu.git.stashes(projectId),[projectId]);
   const {value:entries,error:readError,retry}=useStashQuery(read,active,refreshKey);
   const [selection,setSelection]=useState<GitStashEntry|null>(null);
@@ -153,10 +145,10 @@ export default function GitStash({projectId,refreshKey,active,headerActions,onCh
         </div>
         {(['drop','pop'] as const).map(type=><button key={type} type="button" className="icon-button"
           aria-label={type==='drop'?'Drop':'Pop'} title={'git stash '+type+' stash@{'+selected.index+'}'}
-          onClick={()=>open({type,index:selected.index,sha:selected.sha},selected.message)}>
+          onClick={()=>open({type,index:selected.index,sha:selected.sha},selected.note)}>
           <Icon name={type==='drop'?'gitStashDrop':'gitPop'} size={14}/></button>)}
       </div>
-      <StashContents key={selected.sha} projectId={projectId} entry={selected}/>
+      <StashContents key={selected.sha} projectId={projectId} entry={selected} onOpenPreview={onOpenPreview}/>
     </section>:headerActions&&entries&&createPortal(create,headerActions)}
     {dialog&&<StashDialog dialog={dialog} busy={busy} error={failure} onClose={()=>setDialog(null)}
       onChange={action=>{setFailure('');setDialog({...dialog,action});}} onExecute={()=>void execute()}/>}

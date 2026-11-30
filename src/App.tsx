@@ -4,6 +4,7 @@ import { fileMenuTargets, updateFileTabs } from './editorTabs';
 import { defineRevuThemes, monaco, tokenizeSnapshot, type OpenFile, type Project } from './editor';
 import { api, errorMessage } from './files';
 import type { Entry, Snapshot } from '../shared/types';
+import {stashPreviewLabels,type GitStashPreview} from '../shared/gitStash';
 import {commitPreviewLabels,type GitCommitFilePreview} from '../shared/gitCommitPreview';
 import { useWorkspace } from './useWorkspace';
 import EditorArea from './EditorArea';
@@ -31,11 +32,14 @@ import type {PinTarget} from '../shared/codePins';
 import type {PinPlacement} from '../shared/pinLayout';
 import {codeLineCount} from '../shared/codeSource';
 
+type GitSnapshot=GitCommitFilePreview|GitStashPreview;
+const snapshotLabels=(file:GitSnapshot)=>'entry' in file?stashPreviewLabels(file):commitPreviewLabels(file);
+
 interface ToolDocument {
   id:string;projectId:string;sessionId?:string;toolCallId?:string;name:string;model:monaco.editor.ITextModel;
   snapshotFile?:OpenFile;
   stagedPath?:string;
-  commitFile?:GitCommitFilePreview;
+  gitSnapshot?:GitSnapshot;
 }
 type AppEditorTab=(EditorTabItem&{kind:'file';file:OpenFile})|(EditorTabItem&{kind:'tool';toolDocument:ToolDocument});
 
@@ -86,6 +90,11 @@ export default function App(){
   const treeOpens=useRef(Promise.resolve());
   const [toolDocuments,setToolDocuments]=useState<ToolDocument[]>([]);
   const [activeId,setActiveId]=useState<string|null>(null);
+  const [previewRevealId,setPreviewRevealId]=useState<string|null>(null);
+  const finishPreviewReveal=useCallback(()=>setPreviewRevealId(null),[]);
+  useEffect(()=>{
+    if(previewRevealId!==null&&previewRevealId!==activeId)setPreviewRevealId(null);
+  },[activeId,previewRevealId]);
   const [projectId,setProjectId]=useState<string|null>(null);
   const [otherSelected,setOtherSelected]=useState(false);
   const [mixed,setMixed]=useState(()=>localStorage.getItem('revu-editor-tab-mode')==='mixed');
@@ -249,7 +258,7 @@ export default function App(){
   const fileEditorTabs:AppEditorTab[]=openFiles.map(file=>({kind:'file',file,id:file.id,name:file.name,
     title:file.project.name+'/'+file.path,projectName:file.project.name,groupId:file.project.id,dirty:file.dirty,preview:previews.includes(file.id)}));
   const toolEditorTabs:AppEditorTab[]=toolDocuments.map(toolDocument=>({kind:'tool',toolDocument,id:toolDocument.id,name:toolDocument.name,
-    title:toolDocument.commitFile?commitPreviewLabels(toolDocument.commitFile).title:
+    title:toolDocument.gitSnapshot?snapshotLabels(toolDocument.gitSnapshot).title:
       toolDocument.stagedPath?toolDocument.stagedPath+' · Staged':'Other/'+toolDocument.name,projectName:'Other',groupId:null,dirty:false}));
   const editorTabs:AppEditorTab[]=[...fileEditorTabs,...toolEditorTabs];
   const visibleEditorTabs=mixed?editorTabs:otherSelected?toolEditorTabs:fileEditorTabs.filter(tab=>tab.kind==='file'&&tab.file.project.id===projectId);
@@ -442,8 +451,6 @@ export default function App(){
       const filePath=located.project?located.path:path;
       if(request!==gitNavigation.current)return;
       if(review){
-        await workspace.refresh(project);
-        if(request!==gitNavigation.current)return;
         setReviewFilter(project.id);setReviewSelected(project.id+'/'+filePath);showReview();
       }else{
         const file=await workspace.load(project,filePath);
@@ -453,6 +460,10 @@ export default function App(){
       }
     }catch(error){if(request===gitNavigation.current)notifyError(errorMessage(error));}
   }
+  function showGitPreview(id:string){
+    setPreviewRevealId(id);
+    lastToolDocument.current=id;setActiveId(id);setOtherSelected(!mixed);setReveal(null);showEditor();
+  }
   function openStagedPreview(project:Project,root:string,path:string){
     const uri=monaco.Uri.from({scheme:'revu-staged',path:'/'+root.replaceAll('\\','/').replace(/\/$/,'')+'/'+path});
     const id=uri.toString();
@@ -461,17 +472,19 @@ export default function App(){
       const model=monaco.editor.getModel(uri)??monaco.editor.createModel('',undefined,uri);
       return [...current,{id,projectId:project.id,stagedPath:path,name:path.split('/').pop()+' · Staged',model}];
     });
-    lastToolDocument.current=id;setActiveId(id);setOtherSelected(!mixed);setReveal(null);showEditor();
+    showGitPreview(id);
   }
-  function openCommitPreview(project:Project,root:string,file:GitCommitFilePreview){
-    const uri=monaco.Uri.from({scheme:'revu-commit',path:'/'+file.path,query:JSON.stringify([root,file.sha,file.parentSha])});
+  function openSnapshotPreview(project:Project,root:string,file:GitSnapshot){
+    const stash='entry' in file;
+    const uri=monaco.Uri.from({scheme:stash?'revu-stash':'revu-commit',path:'/'+file.path,
+      query:JSON.stringify(stash?[root,file.entry.sha]:[root,file.sha,file.parentSha])});
     const id=uri.toString();
     setToolDocuments(current=>{
       if(current.some(document=>document.id===id))return current;
       const model=monaco.editor.getModel(uri)??monaco.editor.createModel(file.text,undefined,uri);
-      return [...current,{id,projectId:project.id,commitFile:file,name:commitPreviewLabels(file).name,model}];
+      return [...current,{id,projectId:project.id,gitSnapshot:file,name:snapshotLabels(file).name,model}];
     });
-    lastToolDocument.current=id;setActiveId(id);setOtherSelected(!mixed);setReveal(null);showEditor();
+    showGitPreview(id);
   }
   async function openFile(project:Project,path:string,line?:number,mode:'select'|'keep'|'preview'='select'){
     try{
@@ -697,7 +710,7 @@ export default function App(){
       split={reviewSplit} onSplitChange={setReviewSplit}
       chunkWidth={reviewChunkWidth} onChunkResize={setReviewChunkWidth}/>}
     {gitVisible&&<GitPage projects={projects} projectId={selectedGitProject?.id??null} onProjectChange={selectGitProject}
-      onWorkingFile={(project,root,path,review)=>void openGitFile(project,root,path,review)} onStagedPreview={openStagedPreview} onCommitPreview={openCommitPreview}
+      onWorkingFile={(project,root,path,review)=>void openGitFile(project,root,path,review)} onStagedPreview={openStagedPreview} onSnapshotPreview={openSnapshotPreview}
       hasUnsavedFile={(root,path)=>documents.some(file=>file.dirty && projectRelativePath(root,file.project.root+'/'+file.path)===path)}
       width={syncWidths?widths.shared:widths.git} onResize={width=>setWidths(current=>syncWidths?{...current,shared:width}:{...current,git:width})}
       detailWidths={gitDetailWidths} onDetailResize={(view,width)=>setGitDetailWidths(current=>({...current,[view]:width}))}
@@ -761,7 +774,7 @@ export default function App(){
           {activeFile.computing?' · Updating diff…':''}</span>
           <span>{activeFile.model.getLanguageId()}<span className="status-divider">UTF-8{activeFile.synced.bom?' BOM':''}</span></span></footer>
       </>:activeToolDocument?<>
-        <div className="breadcrumb"><span>{activeToolDocument.snapshotFile?.project.name??'Other'}</span><span>/</span><span>{activeToolDocument.commitFile?.path??activeToolDocument.stagedPath??activeToolDocument.snapshotFile?.path??activeToolDocument.name}</span></div>
+        <div className="breadcrumb"><span>{activeToolDocument.snapshotFile?.project.name??'Other'}</span><span>/</span><span>{activeToolDocument.gitSnapshot?.path??activeToolDocument.stagedPath??activeToolDocument.snapshotFile?.path??activeToolDocument.name}</span></div>
         <div className="editor-container">{activeToolDocument.snapshotFile
           ?<EditorArea file={activeToolDocument.snapshotFile} dark={dark} editorRef={editorRef} fontSize={fontSize} tick={tick}
             onAction={workspace.act} onReviewReveal={itemId=>{
@@ -769,13 +782,14 @@ export default function App(){
             }} expandedRecords={expandedReviewRecords} onToggleReviewPreview={toggleReviewPreview}
             readOnly reveal={reveal?.id===activeToolDocument.id?reveal:undefined} pins={pins.byFile.get(activeToolDocument.id)} keptIds={pins.keptIds}
             onPinAction={pins.updatePiece} onPinSource={openPinSource}/>
-          :activeToolDocument.commitFile
-            ?<GitSnapshotEditor key={activeToolDocument.id} preview={activeToolDocument.commitFile} model={activeToolDocument.model}
-              readOnlyMessage="The committed version is read-only." dark={dark} editorRef={editorRef} fontSize={fontSize}/>
+          :activeToolDocument.gitSnapshot
+            ?<GitSnapshotEditor key={activeToolDocument.id} preview={activeToolDocument.gitSnapshot} model={activeToolDocument.model}
+              onRevealFirst={previewRevealId===activeToolDocument.id?finishPreviewReveal:undefined} readOnlyMessage={'entry' in activeToolDocument.gitSnapshot?'The stashed version is read-only.':'The committed version is read-only.'} dark={dark} editorRef={editorRef} fontSize={fontSize}/>
           :activeToolDocument.stagedPath
-            ?<StagedFileEditor key={activeToolDocument.id} projectId={activeToolDocument.projectId} path={activeToolDocument.stagedPath} model={activeToolDocument.model} dark={dark} editorRef={editorRef} fontSize={fontSize}/>
+            ?<StagedFileEditor key={activeToolDocument.id} projectId={activeToolDocument.projectId} path={activeToolDocument.stagedPath} model={activeToolDocument.model} dark={dark} editorRef={editorRef} fontSize={fontSize}
+              onRevealFirst={previewRevealId===activeToolDocument.id?finishPreviewReveal:undefined}/>
             :<ReadonlyEditor model={activeToolDocument.model} dark={dark} editorRef={editorRef} fontSize={fontSize}/>}</div>
-        <footer className="status-bar"><span>Read-only</span><span>{activeToolDocument.commitFile||activeToolDocument.stagedPath?activeToolDocument.model.getLanguageId():activeToolDocument.snapshotFile?.model.getLanguageId()??'JSON'}<span className="status-divider">{activeToolDocument.commitFile?.shortSha??(activeToolDocument.stagedPath?'Staged':(activeToolDocument.snapshotFile?.synced.encoding??'utf-8').toUpperCase())}</span></span></footer>
+        <footer className="status-bar"><span>Read-only</span><span>{activeToolDocument.gitSnapshot||activeToolDocument.stagedPath?activeToolDocument.model.getLanguageId():activeToolDocument.snapshotFile?.model.getLanguageId()??'JSON'}<span className="status-divider">{activeToolDocument.gitSnapshot?('entry' in activeToolDocument.gitSnapshot?'Stash '+activeToolDocument.gitSnapshot.entry.index:activeToolDocument.gitSnapshot.shortSha):(activeToolDocument.stagedPath?'Staged':(activeToolDocument.snapshotFile?.synced.encoding??'utf-8').toUpperCase())}</span></span></footer>
       </>:<div className="empty-state">
         {projects.length?<span className="empty-project-hint">Select a file from the sidebar</span>
           :<button className="open-folder-button" onClick={()=>void addFolder()} disabled={picking}><Icon name="openFolder" size={19}/>{picking?'Opening…':'Open Folder'}</button>}

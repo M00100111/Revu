@@ -6,6 +6,7 @@ import { changedRanges, inlineDiff } from '../shared/inlineDiff';
 import { monaco, type OpenFile } from './editor';
 import { reviewItems, ReviewActions, PinActions, type ActionHandler,type PinActionHandler } from './ReviewActions';
 import DiffPreview from './DiffPreview';
+import {trackChunkHover} from './chunkHover';
 import type {PinPlacement} from '../shared/pinLayout';
 import type {CiteRequest,DiffSnapshot} from '../shared/citations';
 import {diffCitation,findCitedChunk} from '../shared/chunkCitation';
@@ -49,13 +50,7 @@ export default function EditorArea({file,dark,editorRef,tick,onAction,onReviewRe
     let zones:string[]=[];
     let toolbarNodes:HTMLElement[]=[];
     let hitRegions:{first:number;last:number;node:HTMLElement}[]=[];
-    let hovered:HTMLElement|undefined;
-    const setHovered=(node?:HTMLElement)=>{
-      if(node===hovered)return;
-      hovered?.classList.remove('chunk-hovered');
-      node?.classList.add('chunk-hovered');
-      hovered=node;
-    };
+    const hover=trackChunkHover(editor,line=>hitRegions.find(region=>line>=region.first&&line<=region.last)?.node);
     const decorations=editor.createDecorationsCollection();
     const selectionDecorations=editor.createDecorationsCollection();
     const renderSelection=()=>{
@@ -75,7 +70,7 @@ export default function EditorArea({file,dark,editorRef,tick,onAction,onReviewRe
     const render=()=>{
       const nextPortals:Portal[]=[];
       editor.changeViewZones(accessor=>{
-        setHovered();hitRegions=[];
+        hover.clear();hitRegions=[];
         zones.forEach(id=>accessor.removeZone(id));zones=[];
         if(editor.getModel()!==file.model){decorations.clear();return;}
         const marks:monaco.editor.IModelDeltaDecoration[]=[];
@@ -90,6 +85,7 @@ export default function EditorArea({file,dark,editorRef,tick,onAction,onReviewRe
           const toolbar=document.createElement('div');toolbar.className='inline-review-toolbar';node.append(toolbar);
           nextPortals.push({toolbarNode:toolbar,item:pin});
           addZone(node,pin.line-1,32);
+          hitRegions.push({first:pin.line,last:pin.lastLine,node});
           marks.push({range:new monaco.Range(pin.line,1,pin.lastLine,1),options:{
             isWholeLine:true,className:'code-pin-line',linesDecorationsClassName:'code-pin-gutter',
           }});
@@ -99,12 +95,10 @@ export default function EditorArea({file,dark,editorRef,tick,onAction,onReviewRe
           const line=Math.max(1,Math.min(file.model.getLineCount(),position.lineNumber));
           const record='decision' in item?item:null;
           const node=document.createElement('div');node.className='inline-review '+(record?'reviewed':item.kind);
-          if(workingChunks){
-            node.dataset.chunkId=item.id;
-            if(item.end>item.start){
-              const end=file.model.getPositionAt(item.end);
-              hitRegions.push({first:line,last:Math.max(line,end.lineNumber-(end.column===1?1:0)),node});
-            }
+          if(workingChunks)node.dataset.chunkId=item.id;
+          if(item.end>item.start){
+            const end=file.model.getPositionAt(item.end);
+            hitRegions.push({first:line,last:Math.max(line,end.lineNumber-(end.column===1?1:0)),node});
           }
           const toolbar=document.createElement('div');toolbar.className='inline-review-toolbar';node.append(toolbar);
           const expanded=!!record&&expandedRecords.has(record.id);
@@ -163,20 +157,12 @@ export default function EditorArea({file,dark,editorRef,tick,onAction,onReviewRe
     render();renderSelection();
     const subscription=editor.onDidChangeModel(()=>{render();renderSelection();});
     const selectionSubscription=editor.onDidChangeCursorSelection(renderSelection);
-    const hover=workingChunks?editor.onMouseMove(({target})=>{
-      const zone=target.element?.closest<HTMLElement>('.inline-review');
-      if(zone){setHovered(zone.hasAttribute('data-chunk-id')?zone:undefined);return;}
-      const line=target.position?.lineNumber;
-      setHovered(line===undefined?undefined:hitRegions.find(region=>line>=region.first&&line<=region.last)?.node);
-    }):undefined;
-    const leave=workingChunks?editor.onMouseLeave(()=>setHovered()):undefined;
     const scrollSubscription=editor.onDidScrollChange(event=>{
       if(event.scrollLeftChanged)layoutToolbars();
-      if(event.scrollTopChanged)setHovered();
     });
     const layoutSubscription=editor.onDidLayoutChange(layoutToolbars);
     return ()=>{
-      subscription.dispose();selectionSubscription.dispose();scrollSubscription.dispose();layoutSubscription.dispose();hover?.dispose();leave?.dispose();
+      subscription.dispose();selectionSubscription.dispose();scrollSubscription.dispose();layoutSubscription.dispose();hover.dispose();
       decorations.clear();selectionDecorations.clear();
       editor.changeViewZones(accessor=>zones.forEach(id=>accessor.removeZone(id)));
     };

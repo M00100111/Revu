@@ -6,7 +6,6 @@ import {repositoryBranches} from './gitBranches';
 type Runner=(args:string[],source:GitCommandSource)=>Promise<void>;
 type AdvertisedHeads=Map<string,string>;
 type RemoteCheck={heads:AdvertisedHeads}|{error:string};
-const changed='Remote branch changed. Review and retry.';
 const missing='The remote branch no longer exists.';
 
 function reason(error:unknown) {
@@ -42,7 +41,8 @@ async function leaseFailure(root:string,row:GitPushRequest,sha:string|null):Prom
     const counts=await git(root,['rev-list','--left-right','--count','refs/heads/'+row.local+'...'+sha,'--']).catch(()=>null);
     if(counts?.length)[ahead,behind]=counts.toString().trim().split(/\s+/).map(Number);
   }
-  return {local:row.local,error:sha?changed:missing,remoteState:{sha,ahead,behind}};
+  const error=sha?`Remote branch changed from ${row.expectedSha!.slice(0,7)} to ${sha.slice(0,7)}. Review before retrying.`:missing;
+  return {local:row.local,error,remoteState:{sha,ahead,behind}};
 }
 
 export async function pushBranches(root:string,rows:GitPushRequest[],run:Runner):Promise<GitPushResult[]> {

@@ -65,7 +65,7 @@ test('force rows share one Fetch, compare the approved SHA, and retry with a new
   const run=recorder(root,commands);
   const responses=await pushBranches(root,[first,second],run);
   assert.deepEqual(responses[0].remoteState,{sha:newer,ahead:0,behind:1});
-  assert.equal(responses[0].error,'Remote branch changed. Review and retry.');
+  assert.equal(responses[0].error,`Remote branch changed from ${base.slice(0,7)} to ${newer.slice(0,7)}. Review before retrying.`);
   assert.equal(responses[1].error,undefined);
   assert.deepEqual(commands,[['fetch','backup'],pushArguments(second)]);
   assert.equal(await oid(remote,'refs/heads/main'),newer);
@@ -87,7 +87,7 @@ test('force respects deletion with stale tracking refs and rejects a change betw
     if(args[0]==='push')await git(remote,['update-ref','refs/heads/main',newer]);
     await git(root,args);
   });
-  assert.equal(raced[0].error,'Remote branch changed. Review and retry.');
+  assert.equal(raced[0].error,`Remote branch changed from ${base.slice(0,7)} to ${newer.slice(0,7)}. Review before retrying.`);
   assert.equal(await oid(remote,'refs/heads/main'),newer);
   await git(remote,['update-ref','-d','refs/heads/main']);
   const commands:string[][]=[];

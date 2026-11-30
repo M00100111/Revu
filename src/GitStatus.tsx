@@ -4,6 +4,7 @@ import {gitErrorText} from './GitDialog';
 import {formatGitCommand} from '../shared/gitPage';
 import {integrationCommand,operationTitles,type GitIntegrationResult,type GitIntegrationDialogAction,type GitIntegrationAction} from '../shared/gitIntegration';
 import GitIntegrationDialog from './GitIntegrationDialog';
+import type {GitStashPreview} from '../shared/gitStash';
 import GitStash from './GitStash';
 import {signalGitIndexChange} from './useGitRefresh';
 import GitStatusDialog,{type StatusConfirmation} from './GitStatusDialog';
@@ -19,6 +20,7 @@ interface GitStatusProps {
   refreshKey:number;
   onOpenFile:(path:string)=>void;
   onReviewFile:(path:string)=>void;
+  onStashPreview:(file:GitStashPreview)=>void;
   onOpenPreview:(path:string)=>void;
   onCommitted:(sha:string)=>void;
   onSettings:()=>void;
@@ -38,7 +40,7 @@ function updateDraft(root:string,text?:string){
   draftChanges.dispatchEvent(new Event(root));
 }
 
-export default function GitStatus({projectId,root,active=true,refreshKey,onOpenFile,onReviewFile,onOpenPreview,onCommitted,onSettings,onChanged,headerActions,hasUnsavedFile,onIntegrationResult,notify}:GitStatusProps) {
+export default function GitStatus({projectId,root,active=true,refreshKey,onOpenFile,onReviewFile,onOpenPreview,onStashPreview,onCommitted,onSettings,onChanged,headerActions,hasUnsavedFile,onIntegrationResult,notify}:GitStatusProps) {
   const [status,setStatus]=useState<RepositoryStatus>();
   const [readError,setReadError]=useState('');
   const [attempt,setAttempt]=useState(0);
@@ -146,7 +148,7 @@ export default function GitStatus({projectId,root,active=true,refreshKey,onOpenF
   return <div className="git-status">
     {readError && <p className="git-error" role="alert">{readError} {retry}</p>}
     <div className="git-status-lists" data-panel-scroll>
-      <GitStash projectId={projectId} refreshKey={refreshKey} active={active} headerActions={headerActions} onChanged={onChanged} notify={notify}/>
+      <GitStash onOpenPreview={onStashPreview} projectId={projectId} refreshKey={refreshKey} active={active} headerActions={headerActions} onChanged={onChanged} notify={notify}/>
       {status.conflicts.length>0&&<section className="git-status-group" aria-label="Conflicts">
         <header><h3>Conflicts</h3></header>
         {status.conflicts.map(path=><div className={'git-status-row'+(selected===path?' selected':'')} key={path}>

@@ -24,7 +24,7 @@ export default function GitBranchDialog({action,branches,busy,error,onChange,onC
       if(action.type==='rename')onChange({...action,newName:event.target.value});
     }}/>;
 
-  return <GitDialog title={titles[action.type]} busy={busy} onClose={onClose}>
+  return <GitDialog title={titles[action.type]} size={action.type==='delete'||action.type==='deleteRemote'?'compact':'form'} busy={busy} onClose={onClose}>
     <div className="git-branch-dialog-body">
       <fieldset className="git-branch-command" aria-label="Command preview" disabled={busy}>
         {action.type==='checkout'&&<><code>git checkout -b</code>{editName}<code>{readonlyArg(args[args.length-1])}</code></>}

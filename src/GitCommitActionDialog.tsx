@@ -62,7 +62,7 @@ export default function GitCommitActionDialog({projectId,type,sha,branches,paren
     onExecute={()=>void execute()}/>;
   const modes=['Soft','Mixed','Hard','Keep'];
   const selectedParent=parents[parent-1];
-  return <GitDialog title={commitActionLabels[type]} busy={busy} onClose={onClose}>
+  return <GitDialog title={commitActionLabels[type]} size={type==='reset'?'compact':'form'} busy={busy} onClose={onClose}>
     <div className="git-commit-action-body">
       {type==='reset'&&<Choice label="Mode" options={modes} value={modes.find(option=>option.toLowerCase()===mode)!}
         disabled={busy} change={value=>{setMode(value.toLowerCase() as GitResetMode);setError('');}}/>}

@@ -18,7 +18,7 @@ async function comparison(root:string,sha:string,parentNumber:number){
     parentShortSha:shortParents[parentNumber-1]??null,parentNumber};
 }
 
-async function changedEntries(root:string,point:Awaited<ReturnType<typeof comparison>>,path?:string){
+export async function changedEntries(root:string,point:{parentSha:string|null;sha:string},path?:string){
   const revisions=point.parentSha?[point.parentSha,point.sha]:['--root',point.sha];
   const fields=(await git(root,['diff-tree','--no-commit-id','--no-abbrev','--raw','-r','-z','--no-renames',
     '--ignore-submodules=none',...revisions,'--',...(path?[path]:[])])).toString().split('\0');
@@ -55,11 +55,16 @@ export async function commitFilePreview(root:string,sha:string,parentNumber:numb
   const point=await comparison(root,sha,parentNumber);
   const entry=(await changedEntries(root,point,path)).find(row=>row.path===path);
   if(!entry)throw new Error('The file has no changes in this comparison.');
+  return {sha,shortSha:point.shortSha,parentCount:point.parents.length,parentNumber,parentSha:point.parentSha,
+    parentShortSha:point.parentShortSha,...await fileSnapshot(root,entry)};
+}
+
+export async function fileSnapshot(root:string,entry:Awaited<ReturnType<typeof changedEntries>>[number]){
+  const {path}=entry;
   const [before,after]=await Promise.all([readBlob(root,path,entry.before),readBlob(root,path,entry.after)]);
   const deleted=!entry.after;
   const display=deleted?before:after;
   const chunks=before.reason||after.reason?[]:await fileChunks(before.text,after.text,!!entry.before,!!entry.after);
-  return {sha,shortSha:point.shortSha,parentCount:point.parents.length,parentNumber,parentSha:point.parentSha,
-    parentShortSha:point.parentShortSha,path,deleted,text:display.text,reason:display.reason,chunks,
+  return {path,deleted,text:display.text,reason:display.reason,chunks,
     diffMessage:before.reason??after.reason??(!chunks.length?'No text changes':undefined)};
 }

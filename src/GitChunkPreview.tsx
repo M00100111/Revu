@@ -1,0 +1,110 @@
+import {Fragment,useEffect,useMemo,useRef,useState} from 'react';
+import type {Chunk} from '../shared/types';
+import {inlineDiff,type InlineSegment} from '../shared/inlineDiff';
+import type {GitFileSnapshot} from '../shared/gitCommitPreview';
+import {monaco,tokenizeSnapshot} from './editor';
+import Icon from './Icon';
+import StagedChunkActions from './StagedChunkActions';
+
+export function ViewFileButton({disabled,onClick}:{disabled:boolean;onClick:()=>void}){
+  return <button type="button" className="icon-button" title="View File" aria-label="View File"
+    disabled={disabled} onClick={onClick}><Icon name="viewFile" size={16}/></button>;
+}
+
+type Snapshot=Pick<GitFileSnapshot,'text'|'chunks'|'deleted'>;
+type Span={start:number;end:number};
+type Token={offset:number;type:string};
+const lines=(text:string)=>text.match(/[^\n]*\n|[^\n]+$/g)??[];
+
+// Convert changed character runs to columns, retaining Git's original line endings.
+function lineHighlights(segments:InlineSegment[]){
+  const result:Span[][]=[[]];
+  let column=0;
+  for(const segment of segments){
+    const pieces=segment.text.split('\n');
+    pieces.forEach((piece,i)=>{
+      if(i){result.push([]);column=0;}
+      if(segment.changed&&piece.length)result[result.length-1].push({start:column,end:column+piece.length});
+      column+=piece.length;
+    });
+  }
+  return result;
+}
+
+function CodeLine({number,raw,kind,tokens,marks=[]}:{number:number;raw:string;kind:'context'|'before'|'after';tokens?:Token[];marks?:Span[]}){
+  const text=raw.replace(/\r?\n$/,'');
+  const stops=new Set([0,text.length]);
+  for(const token of tokens??[])if(token.offset<text.length)stops.add(token.offset);
+  for(const mark of marks){stops.add(Math.min(mark.start,text.length));stops.add(Math.min(mark.end,text.length));}
+  const points=[...stops].sort((a,b)=>a-b);
+  let tokenIndex=0,markIndex=0;
+  return <div className={'git-code-line '+kind}><span className="git-code-number">{number}</span><code>
+    {points.slice(0,-1).map((pos,i)=>{
+      while(tokens&&tokenIndex+1<tokens.length&&tokens[tokenIndex+1].offset<=pos)tokenIndex++;
+      while(markIndex<marks.length&&marks[markIndex].end<=pos)markIndex++;
+      return <span key={pos} data-token={tokens?.[tokenIndex]?.type.split('.')[0]}
+        className={marks[markIndex]?.start<=pos?'git-code-mark':undefined}>{text.slice(pos,points[i+1])}</span>;
+    })}</code></div>;
+}
+
+function previewLines({text,chunks,deleted}:Snapshot){
+  const after=deleted?'':text;
+  const source=lines(after);
+  let offset=0,oldDelta=0;
+  const oldParts:string[]=[];
+  const blocks=chunks.map(chunk=>{
+    oldParts.push(after.slice(offset,chunk.start),chunk.oldText);
+    offset=chunk.end;
+    const start=chunk.line-1;
+    const beforeLines=lines(chunk.oldText),afterLines=lines(chunk.newText);
+    const oldStart=start+oldDelta;
+    oldDelta+=beforeLines.length-afterLines.length;
+    const marked=chunk.kind==='modify'?inlineDiff(chunk.oldText,chunk.newText):undefined;
+    return {chunk,start,oldStart,end:start+afterLines.length,beforeLines,afterLines,
+      beforeMarks:marked?lineHighlights(marked.before):[],afterMarks:marked?lineHighlights(marked.after):[]};
+  });
+  oldParts.push(after.slice(offset));
+  return {after,before:oldParts.join(''),source,blocks};
+}
+
+export default function GitChunkPreview({preview,path,busy,onUnstage}:{preview:Snapshot;path:string;busy?:boolean;onUnstage?:(chunk:Chunk)=>void}){
+  const list=useRef<HTMLDivElement>(null);
+  const data=useMemo(()=>previewLines(preview),[preview]);
+  const [syntax,setSyntax]=useState<{source:typeof data;before:Token[][];after:Token[][]}>();
+  useEffect(()=>{
+    let live=true;
+    const name=path.split('/').at(-1)!.toLowerCase();
+    const language=monaco.languages.getLanguages().find(lang=>lang.filenames?.some(f=>f.toLowerCase()===name)
+      ||lang.extensions?.some(ext=>name.endsWith(ext.toLowerCase())))?.id;
+    if(language)void Promise.all([tokenizeSnapshot(data.before,language),tokenizeSnapshot(data.after,language)])
+      .then(([before,after])=>{if(live)setSyntax({source:data,before,after});}).catch(()=>{});
+    return ()=>{live=false;};
+  },[path,data]);
+  const tokens=syntax?.source===data?syntax:undefined;
+  function navigate(index:number,direction:number){
+    const rows=list.current?.querySelectorAll<HTMLElement>('section.inline-review');
+    if(!rows?.length)return;
+    const target=rows[(index+direction+rows.length)%rows.length];
+    target.focus({preventScroll:true});target.scrollIntoView({block:'start',inline:'nearest'});
+  }
+  const context=(from:number,to:number)=>data.source.slice(from,to).map((raw,i)=>
+    <CodeLine key={from+i} number={from+i+1} raw={raw} kind="context" tokens={tokens?.after[from+i]}/>);
+  let shown=0;
+  return <div className="staged-chunk-list git-code-preview" ref={list} data-panel-scroll>{data.blocks.map((block,i)=>{
+    const {chunk,start,oldStart,end}=block;
+    const from=Math.max(shown,start-3);
+    const gap=from>shown;
+    shown=Math.min(data.source.length,end+3,data.blocks[i+1]?.start??Infinity);
+    return <Fragment key={chunk.id}>{gap&&<div className="git-code-gap" aria-hidden="true">⋯</div>}
+      {context(from,start)}
+      <section className="inline-review" tabIndex={-1} data-staged-chunk={onUnstage?chunk.id:undefined} data-commit-chunk={onUnstage?undefined:chunk.id}>
+        <StagedChunkActions chunk={chunk} busy={busy} onUnstage={onUnstage} canNavigate={data.blocks.length>1}
+          onNavigate={direction=>navigate(i,direction)}/>
+        {block.beforeLines.map((raw,j)=><CodeLine key={j} raw={raw} kind="before" number={oldStart+j+1}
+          tokens={tokens?.before[oldStart+j]} marks={block.beforeMarks[j]}/>)}
+        {block.afterLines.map((raw,j)=><CodeLine key={j} raw={raw} kind="after" number={start+j+1}
+          tokens={tokens?.after[start+j]} marks={block.afterMarks[j]}/>)}
+      </section>{context(end,shown)}
+    </Fragment>;
+  })}</div>;
+}

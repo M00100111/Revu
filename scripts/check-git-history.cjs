@@ -77,7 +77,7 @@ module.exports = async function checkHistory({win,repository,remote,git,click,ha
   await tap('[aria-label="Git Command History"]');
   await until(async()=>/git fetch --all[\s\S]*Auto[\s\S]*Succeeded/.test(await contents(win,'dialog')),'background Fetch is logged as Auto');
   await close(win);
-  await historyButton('Auto Fit');
+  await tap('.git-commit-history button[aria-label="Auto Fit"]');
   const fitted = await evaluate(win,()=>JSON.parse(localStorage.getItem('revu-git-history-columns')));
   assert.equal(fitted.widths.length,6);
   await historyButton('Off');
@@ -86,17 +86,17 @@ module.exports = async function checkHistory({win,repository,remote,git,click,ha
   await tap(row(merge));
   await historyButton('Parent 1');
   await until(async()=>(await contents(win,'.git-commit-file-diff')).includes('side ending'),'changes against the first parent');
-  await historyButton('Open Preview');
+  await tap('.git-commit-file-diff button[aria-label="View File"]');
   const title = parent => 'history sample.txt · '+short+' · P'+parent;
   const activeTab = () => contents(win,'.tab.active');
   await until(async()=>(await activeTab()).includes(title(1)),'fixed first-parent preview');
   await historyButton('Parent 2');
   await until(async()=>(await contents(win,'.git-commit-file-diff')).includes('main beginning'),'changes against the second parent');
   assert.ok((await activeTab()).includes(title(1)));
-  await historyButton('Open Preview');
+  await tap('.git-commit-file-diff button[aria-label="View File"]');
   await until(async()=>(await activeTab()).includes(title(2)),'second-parent preview');
   await historyButton('Parent 1');
-  await historyButton('Open Preview');
+  await tap('.git-commit-file-diff button[aria-label="View File"]');
   await until(async()=>(await activeTab()).includes(title(1)),'opening the same comparison selects the first tab');
   assert.equal(await evaluate(win,text=>[...document.querySelectorAll('.tab')].filter(tab=>tab.textContent.includes(text)).length,title(1)),1);
 
