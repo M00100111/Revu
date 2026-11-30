@@ -46,6 +46,11 @@ dialog.agent-modal.git-dialog { box-sizing: border-box; margin: auto; padding: 0
 .git-dialog[data-size="form"] { --git-dialog-width: 560px; }
 .git-dialog[data-size="wide"] { --git-dialog-width: 650px; }
 .git-dialog[data-size="push"] { --git-dialog-width: 820px; }
+dialog.agent-modal.git-dialog:is([data-size="reset"],[data-size="merge"]) { width:max-content; min-width:min(var(--git-dialog-width,440px),calc(100vw - 32px)); max-width:calc(100vw - 32px); }
+.git-dialog[data-size="reset"] { --git-dialog-width:520px; }
+.git-dialog:is([data-size="reset"],[data-size="merge"]) .git-error { contain:inline-size; overflow-wrap:anywhere; }
+/* Reserve the longest mode's command width without adding a second visible line. */
+.git-action-preview[data-size-command]::before { content:attr(data-size-command); display:block; height:0; overflow:hidden; visibility:hidden; }
 .git-dialog :is(.git-branch-command,.git-push-command) input {
   field-sizing: content; width: auto; min-width: min(16ch,100%); max-width: min(32ch,100%);
 }
@@ -53,6 +58,7 @@ dialog.agent-modal.git-dialog { box-sizing: border-box; margin: auto; padding: 0
 .git-dialog:not([open]) { display: none; }
 .git-dialog::backdrop { background: #0005; }
 .git-dialog div.model-setting-switch { height: 24px; }
+.git-dialog .model-setting-switch { --git-switch-off:color-mix(in srgb,var(--hover) 72%,var(--text)); user-select:none; }
 .git-dialog .model-setting-switch > button {
   display: grid;
   place-items: center;

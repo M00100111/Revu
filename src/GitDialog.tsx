@@ -7,9 +7,9 @@ export function gitErrorText(error:unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
-export default function GitDialog({title, note, size='compact', children, onClose, busy=false}:{
-  size?:'compact'|'form'|'wide'|'push';
-  title:string; note?:string; children:ReactNode; onClose:()=>void; busy?:boolean;
+export default function GitDialog({title, note, noteHidden=false, size='compact', children, onClose, busy=false}:{
+  size?:'compact'|'form'|'wide'|'push'|'reset'|'merge';
+  title:string; note?:string; noteHidden?:boolean; children:ReactNode; onClose:()=>void; busy?:boolean;
 }) {
   const panelWindow=usePanelWindow();
   const ref=useRef<HTMLDialogElement>(null);
@@ -21,7 +21,7 @@ export default function GitDialog({title, note, size='compact', children, onClos
   return createPortal(<dialog ref={ref} className="agent-modal git-dialog" data-size={size} data-app-scrollbars aria-label={title}
     onCancel={event=>{event.preventDefault(); if(!busy) onClose();}}>
     <header>{note
-      ? <div className="git-dialog-caption"><strong>{title}</strong><span className="git-dialog-note" title={note}>{note}</span></div>
+      ? <div className="git-dialog-caption"><strong>{title}</strong><span className="git-dialog-note" aria-hidden={noteHidden||undefined} title={note}>{note}</span></div>
       : <strong>{title}</strong>}
       <button className="icon-button" title="Close" aria-label="Close" disabled={busy} onClick={onClose}><Icon name="close" size={13}/></button>
     </header>

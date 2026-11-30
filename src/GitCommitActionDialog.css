@@ -1,9 +1,15 @@
 .git-commit-action-body { padding:16px; display:grid; gap:10px; }
-.git-commit-action-body .git-error, .git-hard-reset-note { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; }
-.git-hard-reset-note { color:var(--warning, #b87311); }
+.git-commit-action-body .git-error { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; }
+.git-dialog[data-size="reset"] > header { height:auto; min-height:56px; flex:0 0 auto; padding:8px 20px 8px 24px; }
+.git-dialog[data-size="reset"] .git-dialog-caption { gap:12px; margin-right:20px; }
+.git-dialog[data-size="reset"] .git-commit-action-body { padding:22px 24px; }
+.git-dialog.agent-modal[data-size="reset"] > footer { padding:12px 20px; }
+.git-dialog[data-size="reset"] .git-dialog-note { color:var(--warning,#b87311); font-size:12px; white-space:normal; overflow-wrap:anywhere; }
+.git-dialog-note[aria-hidden="true"] { visibility:hidden; }
+.git-dialog[data-size="reset"] footer > .git-commit-choice { margin-right:auto; }
 .git-commit-action-options { display:flex; flex-wrap:wrap; align-items:center; margin-right:auto; gap:8px 16px; min-width:0; }
 .git-commit-choice, .git-parent-choice { display:flex; align-items:center; flex-wrap:wrap; gap:6px; font-size:12px; }
 .git-commit-choice .model-setting-switch { display:flex; width:auto; }
-.git-dialog .git-commit-choice .model-setting-switch .active[data-off] { background:var(--active); color:var(--text); }
+.git-dialog .git-commit-choice .model-setting-switch .active[data-off] { background:var(--git-switch-off); color:var(--text); }
 .git-parent-choice { min-width:0; }
 .git-parent-description { min-width:0; max-width:28ch; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--muted); }

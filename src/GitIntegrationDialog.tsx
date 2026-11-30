@@ -45,9 +45,10 @@ export default function GitIntegrationDialog({projectId,initial,onClose,onResult
     }
   }
 
-  return <GitDialog title={title} onClose={onClose} busy={busy}>
+  return <GitDialog title={title} size={initial.type==='merge'?'merge':'compact'} onClose={onClose} busy={busy}>
     <div className="git-integration-body">
-      <pre className="git-action-preview" aria-label="Command preview">{preview}</pre>
+      <pre className="git-action-preview" aria-label="Command preview"
+        data-size-command={initial.type==='merge'?formatGitCommand(integrationCommand({type:'merge',target:initial.target,mode:'ff'},initial.startPoint)):undefined}>{preview}</pre>
       {error&&<p className="git-error" role="alert">{error}</p>}
     </div>
     <footer>

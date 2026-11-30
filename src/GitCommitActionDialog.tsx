@@ -62,15 +62,16 @@ export default function GitCommitActionDialog({projectId,type,sha,branches,paren
     onExecute={()=>void execute()}/>;
   const modes=['Soft','Mixed','Hard','Keep'];
   const selectedParent=parents[parent-1];
-  return <GitDialog title={commitActionLabels[type]} size={type==='reset'?'compact':'form'} busy={busy} onClose={onClose}>
+  return <GitDialog title={commitActionLabels[type]} size={type==='reset'?'reset':'form'} busy={busy} onClose={onClose}
+    note={type==='reset'?'Uncommitted changes to tracked files may be lost.':undefined} noteHidden={mode!=='hard'}>
     <div className="git-commit-action-body">
-      {type==='reset'&&<Choice label="Mode" options={modes} value={modes.find(option=>option.toLowerCase()===mode)!}
-        disabled={busy} change={value=>{setMode(value.toLowerCase() as GitResetMode);setError('');}}/>}
-      <pre className="git-action-preview" aria-label="Command preview">{preview}</pre>
-      {type==='reset' && mode==='hard' && <p className="git-hard-reset-note">Uncommitted changes to tracked files may be lost.</p>}
+      <pre className="git-action-preview" aria-label="Command preview"
+        data-size-command={type==='reset'?formatGitCommand(commitActionCommand({type,sha,mode:'mixed'})):undefined}>{preview}</pre>
       {error && <p className="git-error" role="alert">{error}</p>}
     </div>
     <footer>
+      {type==='reset'&&<Choice label="Mode" options={modes} value={modes.find(option=>option.toLowerCase()===mode)!}
+        disabled={busy} change={value=>{setMode(value.toLowerCase() as GitResetMode);setError('');}}/>}
       {type!=='reset' && <div className="git-commit-action-options">
         <Choice label="Auto commit" options={['Off','On']} value={autoCommit?'On':'Off'} disabled={busy}
           change={value=>{setAutoCommit(value==='On');setError('');}}/>
