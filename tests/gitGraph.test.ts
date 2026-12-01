@@ -38,19 +38,23 @@ test('History walks selected branch tips, includes merged parents once and label
     const local = await repositoryGraph(root, current);
     assert.equal(local.items[0].subject, 'merge');
     assert.equal(local.items[0].sha, local.head);
-    assert.deepEqual(local.items[0].branches,['main','alias']);
+    assert.deepEqual(local.items[0].branches,[{name:'main',kind:'current'},{name:'alias',kind:'ordinary'}]);
     assert.deepEqual(local.items[0].parents.map(id => local.items.find(c => c.sha === id)!.subject),['main change','feature change']);
     assert.deepEqual(local.items.map(c => c.subject).sort(),['feature change','main change','merge','root']);
     const withLabels = await repositoryGraph(root, {...current,remotes:true});
     assert.deepEqual(withLabels.items.map(c => c.sha), local.items.map(c => c.sha));
-    assert.deepEqual(withLabels.items[0].branches,['main','alias','backup/main']);
+    assert.deepEqual(withLabels.items[0].branches,[{name:'main',kind:'current'},{name:'backup/main',kind:'remote-main'},{name:'alias',kind:'ordinary'}]);
+    await git(root,['branch','--set-upstream-to=refs/tracked/main','main']);
+    const tracking = await repositoryGraph(root,{...current,remotes:true});
+    assert.notEqual(tracking.version,withLabels.version);
+    assert.deepEqual(tracking.items[0].branches[1],{name:'backup/main',kind:'upstream'});
     assert.ok((await repositoryGraph(root,all)).items.some(c => c.subject === 'other'));
     const remoteTips = await repositoryGraph(root, {...all,remotes:true});
     assert.deepEqual(remoteTips.items.map(c => c.subject).sort(),['feature change','main change','merge','other','remote only','root']);
     await git(root,['switch','--detach','main~1']);
     const detached = await repositoryGraph(root,current);
     assert.equal(detached.items[0].sha,detached.head);
-    assert.deepEqual(detached.items[0].branches,['Detached HEAD']);
+    assert.deepEqual(detached.items[0].branches,[{name:'Detached HEAD',kind:'detached'}]);
     await assert.rejects(repositoryGraph(root,{...current,skip:-1}),/filter/);
   } finally {await rm(root,{recursive:true,force:true});}
 });

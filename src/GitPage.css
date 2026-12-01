@@ -3,7 +3,8 @@
 .git-page:has(> .resize-handle) .git-branch-pane,
 .git-detail:has(> .resize-handle) :is(.git-status-lists, .git-history-scroll, .git-commit-file-diff .staged-chunk-list) { margin-right: 3px; }
 .git-detail[hidden],.git-status-view[hidden] { display: none; }
-.git-toolbar { display: flex; align-items: center; gap: 4px; min-height: 38px; padding: 0 8px; border-bottom: 1px solid var(--border); }
+.git-page, .git-detail { --git-toolbar-height:38px; }
+.git-toolbar { display: flex; align-items: center; gap: 4px; min-height: var(--git-toolbar-height); padding: 0 8px; border-bottom: 1px solid var(--border); }
 .git-toolbar .project-dropdown { min-width: 0; }
 .git-toolbar .project-dropdown-trigger { max-width: 100%; }
 .git-toolbar .git-fetch { flex-shrink: 0; }

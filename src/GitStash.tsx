@@ -72,7 +72,7 @@ function StashDialog({dialog,busy,error,onChange,onClose,onExecute}:{
   const note=action.type==='clear'
     ? action.shas.length+(action.shas.length===1?' stash':' stashes')
     : dialog.message;
-  return <GitDialog title={title} note={note} size={action.type==='create'?'form':'compact'} busy={busy} onClose={onClose}>
+  return <GitDialog title={title} note={note} size={action.type==='create'?'stash':'compact'} busy={busy} onClose={onClose}>
     <div className="git-status-confirm">
       {action.type==='create'?<div className="git-stash-create-preview" aria-label="Command preview">
         <code>git stash push {action.includeUntracked?'-u ':''}-m "</code>

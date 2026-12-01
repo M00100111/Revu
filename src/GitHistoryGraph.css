@@ -13,7 +13,11 @@
 .git-history-filters {
   flex-wrap: wrap;
   gap: 6px 12px;
-  padding: 6px 8px 6px 12px;
+  min-height: var(--git-toolbar-height);
+  flex:none;
+  align-content:center;
+  padding: 4px 8px 4px 12px;
+  border-bottom:1px solid var(--border);
   color: var(--muted);
   font-size: 11px;
 }
@@ -38,7 +42,7 @@
   top: 0;
   z-index: 1;
   background: var(--bg);
-  border-block: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
   color: var(--muted);
   font-size: 11px;
 }
@@ -63,6 +67,7 @@
 }
 .git-history-grid [role="gridcell"]:first-child { line-height: 0; padding-inline: 6px; }
 .git-history-lanes path { stroke-width: 1.7; fill: none; }
+.git-history-branches { display:flex; align-items:center; gap:4px; min-width:0; }
 .git-history-tag {
   display: inline-block;
   vertical-align: middle;
@@ -71,12 +76,20 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   border-radius: 4px;
-  background: var(--hover);
+  background: var(--tag-light, var(--hover));
   color: var(--text);
   padding: 1px 5px;
   font-size: 11px;
   line-height: 16px;
 }
+.git-history-tag[data-kind="current"] { --tag-light:#dcebff; --tag-dark:#273e57; }
+.git-history-tag[data-kind="upstream"] { --tag-light:#d5f1ee; --tag-dark:#234642; }
+.git-history-tag[data-kind="local-main"] { --tag-light:#dcefd9; --tag-dark:#334b30; }
+.git-history-tag[data-kind="remote-main"] { --tag-light:#ecf5e9; --tag-dark:#2b382b; }
+.git-history-tag[data-kind="origin"] { --tag-light:#e8edf3; --tag-dark:#343d49; }
+.git-history-tag[data-kind="detached"] { --tag-light:#fbe8c2; --tag-dark:#594527; }
+:root[data-theme="dark"] .git-history-tag { background:var(--tag-dark,var(--hover)); }
+.git-history-overflow { flex:none; }
 .git-history-tag:is(button):hover { text-decoration: underline; }
 .git-history-branch-popup {
   position: fixed;
@@ -92,5 +105,6 @@
   font-size: 12px;
   line-height: 1.6;
 }
+.git-history-branch-popup .git-history-tag { white-space:normal; }
 .git-history-sha { font-family: var(--editor-font-family), monospace; color: var(--muted); }
 .git-more-commits { width: 100%; padding: 7px; color: var(--muted); font-size: 11px; }

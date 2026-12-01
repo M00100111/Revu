@@ -1,7 +1,7 @@
 import {useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent} from 'react';
 import {createPortal} from 'react-dom';
 import Icon from './Icon';
-import {graphRows, type GitGraphCommit, type GitGraphPage, type GitGraphQuery, type GraphRow} from '../shared/gitGraph';
+import {graphRows, type GitGraphBranch, type GitGraphCommit, type GitGraphPage, type GitGraphQuery, type GraphRow} from '../shared/gitGraph';
 import {gitCommitPageSize} from '../shared/gitStatus';
 import {gitErrorText} from './GitDialog';
 import {usePanelWindow} from './PanelPortal';
@@ -9,7 +9,7 @@ import './GitHistoryGraph.css';
 
 const columns = ['Graph', 'Branch', 'Commit message', 'Date', 'Author', 'SHA'];
 const widthsKey = 'revu-git-history-columns';
-const initialWidths = [58, 96, 120, 123, 96, 75];
+const initialWidths = [58, 160, 120, 123, 96, 75];
 const colors = ['#4988c6', '#c68140', '#48947b', '#a778b2', '#b26478', '#6a8f47', '#5f87a1'];
 const x = (lane: number) => 9 + lane * 14;
 const rowHeight = 28;
@@ -19,8 +19,15 @@ function dateText(iso: string) {
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? iso : dates.format(date);
 }
-function branchText(names: string[]) {
-  return names.length > 1 ? names[0] + ' +' + (names.length - 1) : names[0] ?? '';
+function BranchTag({branch}:{branch:GitGraphBranch}) {
+  return <span className="git-history-tag" data-kind={branch.kind} title={branch.name}>{branch.name}</span>;
+}
+
+function preferredBranchWidth(branches:GitGraphBranch[], ctx:CanvasRenderingContext2D) {
+  const labels = branches.slice(0,2).map(branch => branch.name);
+  if (branches.length > 2) labels.push('+' + (branches.length - 2));
+  // Match the cell padding, the two sides of each badge, and the gaps between badges.
+  return 16 + labels.reduce((width,label,i) => width + Math.ceil(ctx.measureText(label).width) + 10 + (i ? 4 : 0), 0);
 }
 interface Layout {widths: number[]; fixedMessage: boolean}
 function readLayout(): Layout {
@@ -61,7 +68,7 @@ function ColumnDivider({column, onResize}:{column:number; onResize:(column:numbe
     }} onLostPointerCapture={() => {drag.current = null;}}/>;
 }
 
-interface BranchPopup {anchor: HTMLButtonElement; names: string[]}
+interface BranchPopup {anchor: HTMLButtonElement; branches: GitGraphBranch[]; sha: string}
 function BranchPopup({popup, close}: {popup:BranchPopup; close:()=>void}) {
   const panel = usePanelWindow();
   const element = useRef<HTMLDivElement>(null);
@@ -85,7 +92,7 @@ function BranchPopup({popup, close}: {popup:BranchPopup; close:()=>void}) {
   return createPortal(<div className="git-history-branch-popup" data-app-scrollbars ref={element} aria-label="Branches at this commit"
     style={{bottom:panel.innerHeight-rect.top+3, left:Math.max(4, Math.min(rect.left, panel.innerWidth - 164)),
       maxWidth:Math.min(panel.innerWidth - 8, Math.max(160,panel.innerWidth-rect.left-4)), maxHeight:Math.max(24, rect.top-8)}}>
-    {popup.names.map((name,i) => <div key={i}>{name}</div>)}
+    {popup.branches.map((branch,i) => <div key={i}><BranchTag branch={branch}/></div>)}
   </div>, panel.document.body);
 }
 
@@ -116,6 +123,18 @@ export default function GitHistoryGraph({projectId, refreshKey, selectedSha, onS
   const loadedRange = useRef({key:queryKey,count:gitCommitPageSize});
   const activeQuery = useRef<string | null>(queryKey);
   const rows = useMemo(() => graphRows(page?.items ?? []), [page]);
+  const panel = usePanelWindow();
+  const branchWidths = useMemo(() => {
+    const widths = new Map<string,number>();
+    const ctx = panel.document.createElement('canvas').getContext('2d');
+    if (ctx && page) {
+      ctx.font = '11px ' + panel.getComputedStyle(panel.document.documentElement).fontFamily;
+      for (const commit of page.items) {
+        if (commit.branches.length) widths.set(commit.sha,preferredBranchWidth(commit.branches,ctx));
+      }
+    }
+    return widths;
+  }, [panel,page]);
   const lastSelection = useRef<string | null | undefined>(undefined);
   const closePopup = useCallback(() => setPopup(null), []);
 
@@ -143,7 +162,7 @@ export default function GitHistoryGraph({projectId, refreshKey, selectedSha, onS
     localStorage.setItem(widthsKey, JSON.stringify(layout));
   }, [layout]);
   useEffect(() => () => {fetchId.current++;}, [projectId]);
-  useEffect(() => {setPopup(null);}, [queryKey, page?.version]);
+  useEffect(() => {setPopup(null);}, [queryKey, page?.version, layout.widths]);
 
   const more = useCallback(async () => {
     if (!page?.more || loading.current) return;
@@ -204,7 +223,7 @@ export default function GitHistoryGraph({projectId, refreshKey, selectedSha, onS
     else {fetchId.current++; setFetchError('');}
   }
   function resize(column:number, value:number) {
-    setLayout(old => ({widths:old.widths.map((width,i) => i === column ? Math.round(Math.max(32,value)) : width),
+    setLayout(old => ({widths:old.widths.map((width,i) => i === column ? Math.round(Math.max(column === 1 ? 64 : 32,value)) : width),
       fixedMessage:column === 2 || old.fixedMessage}));
   }
   function autoFit() {
@@ -219,10 +238,10 @@ export default function GitHistoryGraph({projectId, refreshKey, selectedSha, onS
     ctx.font = font(node.querySelector('[role="columnheader"]')!);
     const widths = columns.map(name => Math.ceil(ctx.measureText(name).width) + 20);
     const normal = font(node), mono = font(node.querySelector('.git-history-sha') ?? node);
-    const tag = font(node.querySelector('.git-history-tag') ?? node);
     (page?.items ?? []).forEach((commit,i) => {
       widths[0] = Math.max(widths[0], x(rows[i].width - 1) + 23);
-      for (const [column,value,face,extra] of [[1,branchText(commit.branches),tag,26],[3,dateText(commit.date),normal,16],
+      widths[1] = Math.max(widths[1],branchWidths.get(commit.sha) ?? 0);
+      for (const [column,value,face,extra] of [[3,dateText(commit.date),normal,16],
         [4,commit.author,normal,16],[5,commit.shortSha,mono,16]] as const) {
         ctx.font = face;
         widths[column] = Math.max(widths[column], Math.ceil(ctx.measureText(value).width) + extra);
@@ -252,21 +271,28 @@ export default function GitHistoryGraph({projectId, refreshKey, selectedSha, onS
         <div role="row" className="git-history-head">{columns.map((name,i) => <div role="columnheader" key={name}>
           {name}<ColumnDivider column={i} onResize={resize}/>
         </div>)}</div>
-        {page?.items.map((commit,i) => <div key={commit.sha} className="git-commit-row" role="row" tabIndex={0}
+        {page?.items.map((commit,i) => {
+          const visible = (branchWidths.get(commit.sha) ?? 0) <= layout.widths[1] ? 2 : 1;
+          const hidden = commit.branches.length - visible;
+          return <div key={commit.sha} className="git-commit-row" role="row" tabIndex={0}
           aria-selected={selected?.sha === commit.sha} aria-pressed={selected?.sha === commit.sha}
           data-sha={commit.sha} data-panel-anchor onClick={() => select(commit)}
           onKeyDown={e => {if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {e.preventDefault(); select(commit);}}}
           onContextMenu={e => {e.preventDefault(); select(commit); onContextMenu(e,commit);}}>
           <div role="gridcell"><Lanes row={rows[i]} head={commit.sha === page.head}/></div>
-          <div role="gridcell">{commit.branches.length > 1 ? <button className="git-history-tag" aria-expanded={popup?.names === commit.branches}
-            onClick={e => {e.stopPropagation();setPopup(popup?.anchor === e.currentTarget ? null : {anchor:e.currentTarget, names:commit.branches});}}>
-            {branchText(commit.branches)}</button> : commit.branches.length === 1
-              ? <span className="git-history-tag" title={commit.branches[0]}>{commit.branches[0]}</span> : null}</div>
+          <div role="gridcell" className="git-history-branches">
+            {commit.branches.slice(0,visible).map((branch,index) => <BranchTag key={index} branch={branch}/>)}
+            {hidden > 0 && <button className="git-history-tag git-history-overflow" aria-expanded={popup?.sha === commit.sha}
+              aria-label={'Show all ' + commit.branches.length + ' branches'} onClick={e => {
+                e.stopPropagation();
+                setPopup(popup?.anchor === e.currentTarget ? null : {anchor:e.currentTarget,branches:commit.branches,sha:commit.sha});
+              }}>+{hidden}</button>}
+          </div>
           <div role="gridcell" className="git-commit-subject" title={commit.subject}>{commit.subject}</div>
           <div role="gridcell" title={commit.date}><time dateTime={commit.date}>{dateText(commit.date)}</time></div>
           <div role="gridcell" title={commit.author}>{commit.author}</div>
           <div role="gridcell" className="git-history-sha" title={commit.sha}>{commit.shortSha}</div>
-        </div>)}
+        </div>;})}
       </div>
       {!error && !page && <p className="git-empty">Loading commits…</p>}
       {!error && page?.items.length === 0 && <p className="git-empty">No commits yet</p>}

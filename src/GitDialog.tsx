@@ -8,7 +8,7 @@ export function gitErrorText(error:unknown) {
 }
 
 export default function GitDialog({title, note, noteHidden=false, size='compact', children, onClose, busy=false}:{
-  size?:'compact'|'form'|'wide'|'push'|'reset'|'merge';
+  size?:'compact'|'form'|'wide'|'push'|'reset'|'merge'|'stash';
   title:string; note?:string; noteHidden?:boolean; children:ReactNode; onClose:()=>void; busy?:boolean;
 }) {
   const panelWindow=usePanelWindow();

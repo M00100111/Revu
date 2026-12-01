@@ -6,7 +6,11 @@
 .git-stash-message { margin:0; padding:5px 3px; color:var(--muted); overflow-wrap:anywhere; font-size:12px; user-select:text; }
 .git-stash-folder .git-status-file { width:100%; border-radius:4px; }
 .git-stash-folder .git-status-file:hover { background:var(--hover); }
-.git-stash-create-preview { display:flex; align-items:center; gap:2px; min-width:0; }
-.git-stash-create-preview input { min-width:0; flex:1; height:26px; border:1px solid var(--border); border-radius:4px; padding:0 6px; font:11px var(--editor-font-family); color:var(--text); background:var(--bg); }
+dialog.agent-modal.git-dialog[data-size="stash"] { width:max-content; max-width:calc(100vw - 32px); }
+.git-stash-create-preview { display:grid; grid-template-columns:max-content minmax(0,185px) max-content; align-items:center; gap:0 2px; min-width:0; }
+.git-stash-create-preview > code:first-of-type,.git-stash-create-preview::before { grid-area:1 / 1; }
+.git-stash-create-preview::before { content:'git stash push -u -m "'; visibility:hidden; font:11px/1.5 var(--editor-font-family); }
+.git-stash-create-preview input { grid-area:1 / 2; width:100%; min-width:0; height:26px; border:1px solid var(--border); border-radius:4px; padding:0 6px; font:11px var(--editor-font-family); color:var(--text); background:var(--bg); }
+.git-dialog[data-size="stash"] .git-error { contain:inline-size; overflow-wrap:anywhere; }
 .git-stash-mode { display:flex; align-items:center; gap:8px; margin-right:auto; font-size:12px; }
 .git-stash-mode .model-setting-switch { width:110px; }

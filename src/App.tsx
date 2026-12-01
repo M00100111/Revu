@@ -331,7 +331,7 @@ export default function App(){
   useEffect(()=>localStorage.setItem('revu-chat-placement',chatAtTop?'top':'default'),[chatAtTop]);
   useEffect(()=>{window.revu.setDirty(documents.some(file=>file.dirty));},[documents]);
   useEffect(()=>{
-    const valid=new Set(documents.flatMap(file=>file.records.map(record=>record.id)));
+    const valid=new Set(documents.flatMap(file=>[...file.records,...(file.conflict?.records??[])].map(record=>record.id)));
     setExpandedReviewRecords(current=>{
       const next=new Set([...current].filter(id=>valid.has(id)));
       return next.size===current.size?current:next;

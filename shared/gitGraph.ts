@@ -7,9 +7,14 @@ export interface GitGraphQuery {
   count?: number;
 }
 
+export interface GitGraphBranch {
+  name: string;
+  kind: 'detached' | 'current' | 'upstream' | 'local-main' | 'remote-main' | 'origin' | 'ordinary';
+}
+
 export interface GitGraphCommit extends GitCommit {
   parents: string[];
-  branches: string[];
+  branches: GitGraphBranch[];
 }
 
 export interface GitGraphPage {

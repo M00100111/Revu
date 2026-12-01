@@ -1,5 +1,6 @@
 import { loader } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor';
+import {changedRanges, inlineDiff} from '../shared/inlineDiff';
 import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
 import JsonWorker from 'monaco-editor/esm/vs/language/json/json.worker?worker';
 import CssWorker from 'monaco-editor/esm/vs/language/css/css.worker?worker';
@@ -16,6 +17,16 @@ self.MonacoEnvironment = {
   },
 };
 loader.config({ monaco });
+
+export function markModifiedCharacters(model:monaco.editor.ITextModel, chunk:Pick<Chunk,'kind'|'start'|'newText'|'oldText'>,
+  marks:monaco.editor.IModelDeltaDecoration[]) {
+  if (chunk.kind !== 'modify') return;
+  for (const range of changedRanges(inlineDiff(chunk.oldText,chunk.newText).after)) {
+    const start = model.getPositionAt(chunk.start + range.start);
+    const end = model.getPositionAt(chunk.start + range.end);
+    marks.push({range:monaco.Range.fromPositions(start,end), options:{inlineClassName:'review-inline-added'}});
+  }
+}
 
 export async function tokenizeSnapshot(text:string,language:string){
   await monaco.editor.colorize('',language,{});

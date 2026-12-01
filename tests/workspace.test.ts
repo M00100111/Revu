@@ -260,7 +260,9 @@ test('an unmerged index is a conflict and becomes a valid baseline on resolution
   assert.equal(conflict.unmerged,true);
   assert.match(conflict.reason!,/conflict/i);
   assert.notEqual(conflict.hash,'missing');
-  assert.equal((await w.status(p)).files[0].status,'U');
+  const listed=(await w.status(p)).files[0];
+  assert.equal(listed.status,'U');
+  assert.equal(listed.reason,undefined,'Review can load the unmerged file before an editor tab is opened');
   await writeFile(join(root,'file.txt'),'resolved\n');
   assert.equal((await w.indexBaseline(p,'file.txt')).hash,conflict.hash);
   await writeFile(join(root,'file.txt'),'');

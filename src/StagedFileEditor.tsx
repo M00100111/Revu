@@ -2,7 +2,7 @@ import {Fragment,useLayoutEffect,useState,type ComponentProps} from 'react';
 import {createPortal} from 'react-dom';
 import type {GitStagedPreview} from '../shared/gitStatus';
 import type {Chunk} from '../shared/types';
-import {monaco} from './editor';
+import {markModifiedCharacters,monaco} from './editor';
 import {trackChunkHover} from './chunkHover';
 import DiffPreview from './DiffPreview';
 import ReadonlyEditor from './ReadonlyEditor';
@@ -68,6 +68,7 @@ export function GitSnapshotEditor({preview,busy,onUnstage,readOnlyMessage,onReve
             isWholeLine:true,className:preview.deleted?'staged-deleted-line':'review-added-line',
             linesDecorationsClassName:preview.deleted?'staged-deleted-gutter':'review-gutter',
           }});
+          if (!preview.deleted) markModifiedCharacters(model,chunk,marks);
         }
       }
     });

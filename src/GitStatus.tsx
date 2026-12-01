@@ -149,22 +149,23 @@ export default function GitStatus({projectId,root,active=true,refreshKey,onOpenF
     {readError && <p className="git-error" role="alert">{readError} {retry}</p>}
     <div className="git-status-lists" data-panel-scroll>
       <GitStash onOpenPreview={onStashPreview} projectId={projectId} refreshKey={refreshKey} active={active} headerActions={headerActions} onChanged={onChanged} notify={notify}/>
+      <GitStatusFiles status={status} staged busy={disabled} selected={preview?.path??null} onAction={request}
+        onSelect={(file,anchor)=>setPreview({path:file.path,anchor})}/>
+      <GitStatusFiles status={status} staged={false} busy={disabled} selected={selected} onAction={request}
+        blockStageAll={status.conflicts.some(hasUnsavedFile)}
+        onSelect={file=>{setSelected(file.path);onOpenFile(file.path);}} onReview={onReviewFile}/>
       {status.conflicts.length>0&&<section className="git-status-group" aria-label="Conflicts">
         <header><h3>Conflicts</h3></header>
         {status.conflicts.map(path=><div className={'git-status-row'+(selected===path?' selected':'')} key={path}>
-          <button type="button" className="git-status-file" aria-label={path} title={path} onClick={()=>{setSelected(path);onOpenFile(path);}}>
-            <span className="git-file-kind" data-kind="U">U</span><span className="git-file-path">{path}</span>
+          <button type="button" className="git-status-file" aria-label={path} title={path}
+            onClick={event=>{if(event.detail<2){setSelected(path);onOpenFile(path);}}} onDoubleClick={()=>onReviewFile(path)}>
+            <span className="git-file-kind" data-kind="C" title="Conflict">C</span><span className="git-file-path">{path}</span>
           </button>
           <button type="button" className="icon-button" aria-label={'Stage '+path}
             disabled={disabled||hasUnsavedFile(path)} title={hasUnsavedFile(path)?'Save the file before staging.':formatGitCommand(['add','--',path])}
             onClick={()=>request({type:'resolve',path})}><Icon name="gitStage" size={15}/></button>
         </div>)}
       </section>}
-      <GitStatusFiles status={status} staged busy={disabled} selected={preview?.path??null} onAction={request}
-        onSelect={(file,anchor)=>setPreview({path:file.path,anchor})}/>
-      <GitStatusFiles status={status} staged={false} busy={disabled} selected={selected} onAction={request}
-        blockStageAll={status.conflicts.some(hasUnsavedFile)}
-        onSelect={file=>{setSelected(file.path);onOpenFile(file.path);}} onReview={onReviewFile}/>
     </div>
     <section className="git-commit-box" aria-label="Commit changes">
       <header>{status.author.name && status.author.email

@@ -2,8 +2,7 @@ import Editor from '@monaco-editor/react';
 import { createPortal } from 'react-dom';
 import { Fragment, useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import type { Chunk, ReviewRecord } from '../shared/types';
-import { changedRanges, inlineDiff } from '../shared/inlineDiff';
-import { monaco, type OpenFile } from './editor';
+import { markModifiedCharacters, monaco, type OpenFile } from './editor';
 import { reviewItems, ReviewActions, PinActions, type ActionHandler,type PinActionHandler } from './ReviewActions';
 import DiffPreview from './DiffPreview';
 import {trackChunkHover} from './chunkHover';
@@ -137,15 +136,7 @@ export default function EditorArea({file,dark,editorRef,tick,onAction,onReviewRe
             marks.push({range:new monaco.Range(line,1,Math.max(line,endLine),1),options:{
               isWholeLine:true,className:'review-added-line',linesDecorationsClassName:'review-gutter',
             }});
-            if(item.kind==='modify'){
-              const parts=inlineDiff(item.oldText,item.newText);
-              for(const range of changedRanges(parts.after)){
-                const start=file.model.getPositionAt(item.start+range.start);
-                const finish=file.model.getPositionAt(item.start+range.end);
-                marks.push({range:new monaco.Range(start.lineNumber,start.column,finish.lineNumber,finish.column),
-                  options:{inlineClassName:'review-inline-added'}});
-              }
-            }
+            markModifiedCharacters(file.model,item,marks);
           }
         }
         decorations.set(marks);
@@ -254,7 +245,8 @@ export default function EditorArea({file,dark,editorRef,tick,onAction,onReviewRe
       {previewNode&&createPortal(<DiffPreview oldText={item.oldText} newText={item.newText}
         showAfter={'decision' in item} highlightChanges={item.kind==='modify'}/>,previewNode)}
     </Fragment>)}
-    {!readOnly&&editor&&file.conflict&&<ConflictEditor editor={editor} file={file} review={file.conflict} onCite={onCite}/>}
+    {!readOnly&&editor&&file.conflict&&<ConflictEditor editor={editor} file={file} review={file.conflict} onCite={onCite}
+      lineHeight={editorLineHeight} expandedRecords={expandedRecords} onToggleDetails={onToggleReviewPreview}/>}
     {stageSelection?.file===file&&onStageFinished&&!file.conflict&&<StageChunkPrompt selection={stageSelection}
       toolbar={portals.find(portal=>portal.item.id===stageSelection.request.chunk.id)?.toolbarNode}
       onClose={closeStagePrompt} onFinished={onStageFinished}/>}

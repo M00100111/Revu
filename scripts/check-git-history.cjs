@@ -31,6 +31,7 @@ module.exports = async function checkHistory({win,repository,remote,git,click,ha
   const merge = run('rev-parse','HEAD');
   const short = run('rev-parse','--short',merge);
   run('branch','history-alias');
+  run('branch','another-alias');
   run('switch','-qc','history-unmerged');
   run('commit','--allow-empty','-qm','Unmerged local tip');
   const unmerged = run('rev-parse','HEAD');
@@ -62,7 +63,7 @@ module.exports = async function checkHistory({win,repository,remote,git,click,ha
   assert.deepEqual(await evaluate(win,()=>[...document.querySelectorAll('.git-history-head [role=columnheader]')].map(node=>node.textContent)),
     ['Graph','Branch','Commit message','Date','Author','SHA']);
   assert.ok(await has(win,row(merge)+' svg[aria-label="Current HEAD"]'));
-  await tap(row(merge)+' button.git-history-tag');
+  await tap(row(merge)+' button.git-history-overflow');
   const badge = '[aria-label="Branches at this commit"]';
   await until(async()=>(await contents(win,badge)).includes('history-alias'),'all branch names at the merge');
   await evaluate(win,()=>document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})));

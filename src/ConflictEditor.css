@@ -1,7 +1,16 @@
 .conflict-toolbar-space { flex: 1; }
+.inline-review .review-actions.conflict-actions:not(.reviewed) { border-color: var(--conflict-gold); }
 .conflict-actions { max-width: 100%; }
-.conflict-actions .review-state { color: var(--text); }
-.conflict-side-label { font-weight: 600; color: var(--text); }
+.dashboard-chunk .conflict-actions:not(.reviewed) { background: #fff5c9; }
+:root[data-theme="dark"] .dashboard-chunk .conflict-actions:not(.reviewed) { background: #39321c; }
+.conflict-original { width:100%; height:100%; }
+.conflict-actions .review-state { color: var(--conflict-gold); }
+.conflict-actions [data-action="Current"], .conflict-preview-row[data-side="Current"] { color: #176851; }
+.conflict-actions [data-action="Incoming"], .conflict-preview-row[data-side="Incoming"] { color: #245d9b; }
+.conflict-actions [data-action="Both"] { color: #6049a2; }
+:root[data-theme="dark"] :is(.conflict-actions [data-action="Current"], .conflict-preview-row[data-side="Current"]) { color: #88d4b6; }
+:root[data-theme="dark"] :is(.conflict-actions [data-action="Incoming"], .conflict-preview-row[data-side="Incoming"]) { color: #94c2f7; }
+:root[data-theme="dark"] .conflict-actions [data-action="Both"] { color: #c6b3f4; }
 .conflict-section-current { background: #E3F3ED; }
 .conflict-section-base { background: #F0F1F3; }
 .conflict-section-incoming { background: #E6EFFB; }

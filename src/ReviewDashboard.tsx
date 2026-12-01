@@ -5,6 +5,8 @@ import {api,errorMessage} from './files';
 import type { OpenFile, Project } from './editor';
 import { reviewItems, ReviewActions, PinActions, type ActionHandler, type PinActionHandler } from './ReviewActions';
 import type {PinPlacement} from '../shared/pinLayout';
+import {conflictItems,type ConflictItem} from '../shared/gitConflicts';
+import ConflictActions from './ConflictActions';
 import ResizeHandle from './ResizeHandle';
 import ScrollbarScope from './ScrollbarScope';
 import ProjectDropdown from './ProjectDropdown';
@@ -30,6 +32,13 @@ const MIN_CHANGES_HEIGHT=160;
 const REVIEW_HEADER_HEIGHT=54;
 const REVIEW_RESIZE_HEIGHT=6;
 const firstPreviewLine=(text:string)=>text.split(/\r?\n/).find(line=>line.trim().length>0)??'';
+function ConflictPreview({item,onReveal}:{item:ConflictItem;onReveal:()=>void}){
+  const block='choice' in item?item.original:item;
+  return <button type="button" className="chunk-preview" title="Go to code" onClick={onReveal}>
+    <span className="conflict-preview-row" data-side="Current">{firstPreviewLine(block.current.text)||'(empty)'}</span>
+    <span className="conflict-preview-row" data-side="Incoming">{firstPreviewLine(block.incoming.text)||'(empty)'}</span>
+  </button>;
+}
 const fileName=(path:string)=>path.split(/[\\/]/).pop()??path;
 function ReviewFileName({path,snapshot,className,onOpen}:{path:string;snapshot:boolean;className:string;onOpen:()=>void}){
   const button=useRef<HTMLButtonElement>(null);
@@ -154,7 +163,13 @@ export default function ReviewDashboard({projects,documents,snapshots,statuses,f
   },[revealTarget?.token,selected]);
   const currentFile=current?.file;
   const currentChunks=currentFile?dashboardChunks(currentFile,pinsByFile.get(currentFile.id)??[]):undefined;
-  const currentItems=currentChunks?.items??[];
+  const conflictReview=currentFile?.conflict;
+  const conflictRows=currentFile&&conflictReview?conflictItems(conflictReview).map((conflict,index)=>({
+    conflict,review:conflictReview,id:'conflict:'+index,line:currentFile.model.getPositionAt(conflict.start).lineNumber,
+  })):[];
+  const currentItems=[...(currentChunks?.items??[]),...conflictRows].sort((a,b)=>a.line-b.line);
+  const warning=currentFile?.reason||(!conflictRows.length&&(current?.status?.reason||
+    ((conflictReview||current?.status?.status==='U')?'Unresolved Git conflict.':'')));
   const pending=rows.reduce((sum,row)=>sum+(row.file?.chunks.length??0),0);
   const reviewed=rows.reduce((sum,row)=>sum+(row.file?.records.length??0),0);
   const activeProject=projects.length===1?projects[0]:projects.find(project=>project.id===filter);
@@ -164,10 +179,16 @@ export default function ReviewDashboard({projects,documents,snapshots,statuses,f
   const fileRow=(row:ReviewFileRow)=>{
     const {id:key,file}=row;
     const pinCount=(pinsByFile.get(key)??[]).filter(pin=>pin.chunkId===undefined).length;
+    const conflictCount=file?.conflict?.blocks.length??0;
+    const reviewedCount=(file?.records.length??0)+(file?.conflict?.records.length??0);
+    const counts=[(file?.chunks.length??0)+' pending'];
+    if(conflictCount)counts.push(conflictCount+(conflictCount===1?' conflict':' conflicts'));
+    counts.push(reviewedCount+' reviewed');
+    if(pinCount)counts.push(pinCount+' pinned');
     const pinOnly=!row.status&&!!pinCount&&!file?.chunks.length&&!file?.records.length&&!file?.dirty;
     const status=(row.status?.status??(pinOnly?'P':'M'))[0].toUpperCase();
     const reviewedOnly=!!file&&!file.chunks.length&&!!file.records.length;
-    const nameClass=reviewedOnly?'review-complete':'status-'+status.toLowerCase();
+    const nameClass=reviewedOnly&&status!=='U'?'review-complete':'status-'+status.toLowerCase();
     const unavailable=!file||file.computing||file.syncing||file.saving||!!(file.syncError||file.diffError||file.reason);
     const open=()=>{
       onSelectedChange(key);
@@ -185,23 +206,30 @@ export default function ReviewDashboard({projects,documents,snapshots,statuses,f
           onClick={()=>file&&onFileBulk(file,'undo')}>Undo</button>
       </div>
       <button className="review-file-summary" onClick={open}>
-        {row.status?.previewKey?'Read-only preview':pinOnly?`${pinCount} pinned`:`${file?.chunks.length??0} pending · ${file?.records.length??0} reviewed${pinCount?` · ${pinCount} pinned`:''}`}
+        {row.status?.previewKey?'Read-only preview':pinOnly?`${pinCount} pinned`:counts.join(' · ')}
       </button>
-      <span className={'review-file-status status-'+status.toLowerCase()}>{status}</span>
+      <span className={'review-file-status status-'+status.toLowerCase()} title={status==='U'?'Conflict':undefined}>{status==='U'?'C':status}</span>
     </div>;
   };
   const detail=<ScrollbarScope><section className="review-detail" data-panel-scroll>
         {!current?<p className="sidebar-empty">Select a file to view chunks</p>:<>
           <div className="review-detail-heading"><strong title={current.path}>{fileName(current.path)}</strong>
             <span>{current.status?.previewKey?'Read-only':`${currentItems.length} chunk${currentItems.length===1?'':'s'}`}</span></div>
-          {(current.status?.reason||current.file?.reason)&&
-            <p className="review-warning">{current.status?.reason||current.file?.reason}</p>}
+          {warning&&<p className="review-warning">{warning}</p>}
           {current.file?.computing&&<p className="tree-note">Updating diff…</p>}
           {current.status?.previewKey&&<MixedPreview key={current.id+current.status.previewKey} projectId={current.project.id} path={current.path} previewKey={current.status.previewKey}/>}
           {current.file?.diffError&&<p className="review-warning">{current.file.diffError}</p>}
           {currentFile&&currentItems.map(item=>{
             const active=revealTarget?.fileId===selected&&revealTarget.itemId===item.id;
             const setRef=(node:HTMLDivElement|null)=>{if(node)chunkRefs.current.set(item.id,node);else chunkRefs.current.delete(item.id);};
+            if('conflict' in item){
+              const reveal=()=>onGoto(current.project,current.path,item.line);
+              return <div className="dashboard-chunk" data-panel-anchor={item.id} key={item.id} ref={setRef}>
+                <ConflictActions file={currentFile} review={item.review} item={item.conflict} line={item.line} onReveal={reveal}
+                  expandedRecords={expandedRecords} onToggleDetails={id=>onToggleReviewPreview(currentFile,id,item.line)}/>
+                <ConflictPreview item={item.conflict} onReveal={reveal}/>
+              </div>;
+            }
             if('reference' in item){
               const reveal=()=>onRevealPin(currentFile,item);
               return <div className="dashboard-chunk" data-panel-anchor={item.id} aria-current={active||undefined} key={item.id} ref={setRef}>

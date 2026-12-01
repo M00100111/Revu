@@ -302,6 +302,20 @@ export class Workspace {
       add(path, 'A');
     }
     for (const file of files.values()) {
+      if (file.status === 'U') {
+        // A readable unmerged file has its own conflict review, so let the
+        // workspace load it even before the user opens an Editor tab.
+        try {
+          const base = await this.indexBaseline(p, file.path);
+          if (base.unmerged) {
+            const disk = await this.read(p, file.path);
+            if (disk.exists) file.reason = disk.reason;
+          }
+        } catch (error) {
+          file.reason = error instanceof Error ? error.message : 'Unresolved Git conflict.';
+        }
+        continue;
+      }
       if (file.reason) continue;
       const snapshot = await this.read(p, file.path);
       const base = await this.indexBaseline(p, file.path);

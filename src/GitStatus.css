@@ -9,6 +9,8 @@
 .git-file-list { min-height:0; flex:1; overflow:auto; }
 .git-file-list > .git-status-row { min-height:var(--row-height); }
 .git-status-group > header,.git-commit-box > header { display:flex; align-items:center; gap:3px; min-height:33px; }
+.git-status-lists > .git-status-group:first-of-type { padding-top:0; }
+.git-status-lists > .git-status-group:first-of-type > header { min-height:var(--git-toolbar-height); padding-bottom:1px; }
 .git-status-group h3 { flex:1; margin:0 4px; color:var(--text); font-size:12px; font-weight:600; }
 .git-status .icon-button:disabled { opacity:.4; }
 .git-status-row { display:flex; align-items:center; min-width:0; border-radius:4px; }
@@ -16,10 +18,10 @@
 .git-status-file { display:flex; flex:1; align-items:center; gap:7px; min-width:0; padding:6px; text-align:left; font-size:12px; }
 .git-file-kind { min-width:12px; font:600 11px var(--editor-font-family); }
 .git-file-group .git-file-kind { flex:0 0 12px; font-family:inherit; font-size:12px; text-align:center; }
-.git-file-kind[data-kind="A"] { color:var(--status-done); }
-.git-file-kind[data-kind="M"] { color:var(--status-question); }
-.git-file-kind[data-kind="D"] { color:var(--status-error); }
-.git-file-kind[data-kind="U"] { color:var(--status-question); }
+.git-file-kind[data-kind="A"], .git-status .git-status-file:has(> .git-file-kind[data-kind="A"]) { color:var(--status-done); }
+.git-file-kind[data-kind="M"], .git-status .git-status-file:has(> .git-file-kind[data-kind="M"]) { color:var(--status-question); }
+.git-file-kind[data-kind="D"], .git-status .git-status-file:has(> .git-file-kind[data-kind="D"]) { color:var(--status-error); }
+.git-file-kind[data-kind="C"], .git-status .git-status-file:has(> .git-file-kind[data-kind="C"]) { color:var(--conflict-gold); }
 .git-file-path,.git-author { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .git-commit-box { flex:0 0 auto; padding:6px 10px 10px 12px; border-top:1px solid var(--border); }
 .git-author { flex:1; min-width:0; padding:0; color:var(--muted); text-align:left; font-size:11px; }

@@ -45,6 +45,7 @@ export function parseConflictBlocks(text: string): ConflictBlock[] {
 }
 
 export interface ResolvedConflict {
+  id:string;
   start:number; end:number; original:ConflictBlock; choice:ConflictChoice;
 }
 export interface ConflictReview {
@@ -72,7 +73,7 @@ export function conflictEdit(review:ConflictReview,item:ConflictItem,choice:Conf
   const records:ResolvedConflict[]=[];
   for(const [i,entry] of items.entries()){
     if(i===index){
-      if(choice!=='Undo')records.push({start:item.start,end:item.start+replacement.length,original:block,choice});
+      if(choice!=='Undo')records.push({id:crypto.randomUUID(),start:item.start,end:item.start+replacement.length,original:block,choice});
     }else if('choice' in entry){
       records.push(i<index?entry:{...entry,start:entry.start+delta,end:entry.end+delta});
     }
