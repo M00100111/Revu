@@ -1,5 +1,6 @@
 import {Fragment,useEffect,useMemo,useRef,useState,type MouseEvent,type ReactNode} from 'react';
-import {branchCommand,type GitBranchAction,type GitBranches as Branches,type GitLocalBranch} from '../shared/gitBranches';
+import {branchCommand,type GitBranchAction,type GitBranches as Branches} from '../shared/gitBranches';
+import type {GitWorktreeBranch as Branch} from '../shared/gitWorktreeCreate';
 import {formatGitCommand} from '../shared/gitPage';
 import type {GitIntegrationDialogAction} from '../shared/gitIntegration';
 import {showContextMenu,type RevuContextMenuItem} from './ContextMenu';
@@ -11,10 +12,9 @@ import './GitBranches.css';
 interface Props {
   projectId:string; branches:Branches; onChanged:()=>void; onSwitched:()=>void; onPush:()=>void;
   onIntegration:(action:GitIntegrationDialogAction)=>void;
-  onWorktree:(branch:GitLocalBranch)=>void;
+  onWorktree:(branch:Branch)=>void;
   notify:(level:'info'|'warning'|'error',message:string)=>void;
 }
-type Branch=GitLocalBranch|{name:string;remote:string};
 interface TreeNode {label:string; path:string; branch?:Branch; children:Map<string,TreeNode>}
 
 function buildTree(branches:Branch[]) {
@@ -48,7 +48,7 @@ export default function GitBranches({projectId,branches,onChanged,onSwitched,onP
   useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
   const localTree=useMemo(()=>buildTree(branches.local),[branches.local]);
   const remoteTrees=useMemo(()=>branches.remotes.map(remote=>({
-    name:remote.name,tree:buildTree(remote.branches.map(branch=>({name:branch.name,remote:remote.name}))),
+    name:remote.name,tree:buildTree(remote.branches.map(branch=>({...branch,remote:remote.name}))),
   })),[branches.remotes]);
   const pinned=branches.local.filter(branch=>branch.pinned);
   const toggle=(key:string)=>setFolded(previous=>{
@@ -98,9 +98,10 @@ export default function GitBranches({projectId,branches,onChanged,onSwitched,onP
     const upstreamRemote=!remote&&branches.remotes.some(item=>item.name===branch.upstream?.remote)?branch.upstream!.remote:
       branches.remotes.find(item=>item.name==='origin')?.name??branches.remotes[0]?.name??'';
     const upstream:BranchDialogAction={type:'upstream',name,remote:upstreamRemote,branch:!remote&&upstreamRemote===branch.upstream?.remote?branch.upstream.branch:''};
-    const entries:RevuContextMenuItem<MenuAction>[]=remote?[checkoutItem,deleteItem]:[
+    const worktreeItem={id:'Worktree' as const,label:'Worktree',title:'git worktree add'};
+    const entries:RevuContextMenuItem<MenuAction>[]=remote?[checkoutItem,worktreeItem,deleteItem]:[
       {id:'Switch',label:'Switch',disabled:isCurrent,title:command({type:'switch',name})},checkoutItem,
-      {id:'Worktree',label:'Worktree',title:'git worktree add'},
+      worktreeItem,
       {id:'Merge',label:'Merge',title:formatGitCommand(['merge',remote?name:branch.startPoint])},
       {id:'Rebase',label:'Rebase',title:formatGitCommand(['rebase',remote?name:branch.startPoint])},
       {id:'Pull',label:'Pull',title:'git pull',disabled:!isCurrent},
@@ -112,7 +113,7 @@ export default function GitBranches({projectId,branches,onChanged,onSwitched,onP
     switch(choice){
       case 'Switch':activate(branch);break;
       case 'Checkout':openDialog(source);break;
-      case 'Worktree':if(!remote)onWorktree(branch);break;
+      case 'Worktree':onWorktree(branch);break;
       case 'Merge':case 'Rebase':
         if(!remote)onIntegration({type:choice==='Merge'?'merge':'rebase',target:name,startPoint:branch.startPoint});
         break;

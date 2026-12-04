@@ -23,6 +23,35 @@ async function fixture(work:(root:string, linked:string, directory:string, servi
   }
 }
 
+test('remote worktrees use the local tracking ref at execution, with explicit upstream behavior and no fetch', () =>
+  fixture(async (root, _linked, directory, service) => {
+    await git(root,['remote','add','team',join(directory,'offline-remote')]);
+    await git(root,['config','remote.team.fetch','+refs/heads/*:refs/remotes/custom/*']);
+    const ref='refs/remotes/custom/topic/remote';
+    await git(root,['update-ref',ref,'HEAD']);
+    const detach:GitWorktreeCreateRequest={remote:'team',branch:'topic/remote',mode:'detach',
+      destination:join(directory,'review'),newBranch:''};
+    assert.equal(await service.validateWorktreeCreate(root,detach),null);
+    await git(root,['-c','user.name=Test','-c','user.email=test@example.invalid','-c','commit.gpgSign=false','commit','--allow-empty','-qm','New tip']);
+    const tip=(await git(root,['rev-parse','HEAD'])).toString().trim();
+    await git(root,['update-ref',ref,tip]);
+    const review=await service.createWorktree(root,detach);
+    assert.equal((await git(review,['rev-parse','HEAD'])).toString().trim(),tip);
+    assert.equal((await git(review,['symbolic-ref','-q','HEAD'],[1])).length,0);
+
+    for(const track of [true,false]){
+      const newBranch=track?'topic/remote':'separate-task';
+      const request:GitWorktreeCreateRequest={...detach,mode:'checkout',track,newBranch,destination:join(directory,track?'tracked':'independent')};
+      const tree=await service.createWorktree(root,request);
+      assert.equal((await git(tree,['symbolic-ref','--short','HEAD'])).toString().trim(),newBranch);
+      assert.equal((await git(tree,['rev-parse','HEAD'])).toString().trim(),tip);
+      assert.equal((await git(tree,['for-each-ref','--format=%(upstream)','refs/heads/'+newBranch])).toString().trim(),track?ref:'');
+      assert.match(await service.validateWorktreeCreate(root,request)??'',/already exists/);
+    }
+    await git(root,['update-ref','-d',ref]);
+    await assert.rejects(service.createWorktree(root,{...detach,destination:join(directory,'stale')}),/remote branch is no longer available/);
+  }));
+
 test('porcelain inventory resolves main and current independently, detached HEAD and locked/offline reasons', () =>
   fixture(async (root, linked, directory, service) => {
     const detached = join(directory, 'detached [1]');

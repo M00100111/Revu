@@ -193,9 +193,25 @@ async function run(win) {
     await until(()=>evaluate(()=>!!document.querySelector('input[aria-label="Worktree path"]')),'creation dialog');
   }
   const sourcePath=join(profile,basename(root)+'-topic-mod-tests');
-  const remoteMenu=await branchMenu('Remotes','origin/main');
-  assert.equal(remoteMenu.includes('Worktree'),false);
-  await evaluate(()=>document.querySelector('[role="menu"]').dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key:'Escape'})));
+  await createDialog('Remotes','origin/main');
+  const trackSwitch=createPanel+' [role="switch"][aria-label="Track"]';
+  const remotePath=join(profile,basename(root)+'-main-detach');
+  assert.equal(normalize(await fieldValue('Worktree path')),remotePath);
+  assert.equal(await evaluate(css=>document.querySelector(css)===null,trackSwitch),true);
+  await click(createPanel+' button','Checkout');
+  assert.equal(await fieldValue('New branch name'),'main');
+  assert.equal(await evaluate(css=>document.querySelector(css).getAttribute('aria-checked'),trackSwitch),'true');
+  await setValue('New branch name','custom-remote');
+  const editedRemotePath=join(profile,'custom remote worktree');
+  await setValue('Worktree path',editedRemotePath);
+  await click(trackSwitch);
+  assert.equal(await fieldValue('New branch name'),'custom-remote');
+  assert.equal(normalize(await fieldValue('Worktree path')),editedRemotePath);
+  assert.equal(await evaluate(css=>document.querySelector(css+' fieldset').textContent.includes('--no-track -b'),createPanel),true);
+  await click(createPanel+' button','Detach');
+  await click(checkbox);
+  await execute('Worktree');
+  assert.equal(execFileSync('git',['rev-parse','--abbrev-ref','HEAD'],{cwd:remotePath,encoding:'utf8',windowsHide:true}).trim(),'HEAD');
   await createDialog('Local',draft);
   assert.equal(normalize(await fieldValue('Worktree path')),sourcePath);
   assert.equal(await evaluate(css=>document.querySelector(css).getAttribute('aria-checked'),checkbox),'true');

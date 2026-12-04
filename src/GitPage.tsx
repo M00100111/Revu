@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useState} from 'react';
 import type {Project} from '../shared/types';
-import type {GitBranches as BranchSnapshot,GitLocalBranch} from '../shared/gitBranches';
+import type {GitBranches as BranchSnapshot} from '../shared/gitBranches';
+import type {GitWorktreeBranch} from '../shared/gitWorktreeCreate';
 import type {GitIntegrationDialogAction,GitIntegrationResult} from '../shared/gitIntegration';
 import type {GitStashPreview} from '../shared/gitStash';
 import type {GitCommitFilePreview} from '../shared/gitCommitPreview';
@@ -100,7 +101,7 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
   const [integration,setIntegration]=useState<GitIntegrationDialogAction|null>(null);
   const [headerActions,setHeaderActions]=useState<HTMLSpanElement|null>(null);
   const [branches,setBranches]=useState<BranchSnapshot>();
-  const [worktreeBranch,setWorktreeBranch]=useState<GitLocalBranch|null>(null);
+  const [worktreeBranch,setWorktreeBranch]=useState<GitWorktreeBranch|null>(null);
   const [branchError,setBranchError]=useState('');
   const [detail,setDetail]=useState<{view:GitView;visible:boolean}>({view:'Status',visible:true});
   const tab=detail.visible?detail.view:null;
