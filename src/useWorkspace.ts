@@ -376,8 +376,7 @@ export function useWorkspace(onError: (message: string) => void,onNotice:(messag
     projectRef.current=[...projectRef.current,project];setProjects(projectRef.current);void refresh(project);return project;
   }
 
-  async function removeProject(project:Project) {
-    await api('removeProject',{projectId:project.id});
+  function forgetProject(project:Project) {
     for(const [id,file] of docs.current){
       if(file.project.id!==project.id)continue;
       clearTimeout(timers.current.get(id));timers.current.delete(id);
@@ -411,5 +410,5 @@ export function useWorkspace(onError: (message: string) => void,onNotice:(messag
     return ()=>{live=false;unsubscribe();unwatchIndex();window.removeEventListener('focus',refreshAll);};
   },[onError]);
 
-  return { projects, projectsLoaded, documents, statuses, tick, load, addProject, adoptProject, removeProject, save, act, bulk, bulkFile, refresh };
+  return { projects, projectsLoaded, documents, statuses, tick, load, addProject, adoptProject, forgetProject, save, act, bulk, bulkFile, refresh };
 }

@@ -14,6 +14,7 @@ import Sidebar, { type Panel } from './Sidebar';
 import TabBar, { type EditorTabItem, type TabContextAction } from './TabBar';
 import ReviewDashboard from './ReviewDashboard';
 import GitPage from './GitPage';
+import type {WorktreeProjectChanges} from '../shared/gitPage';
 import {signalGitIndexChange} from './useGitRefresh';
 import {useGitPreferences} from './gitPreferences';
 import ReadonlyEditor from './ReadonlyEditor';
@@ -637,22 +638,43 @@ export default function App(){
   }
   async function closeProject(project:Project){
     const affected=documents.filter(file=>file.project.id===project.id);
-    const affectedTools=toolDocuments.filter(document=>document.projectId===project.id);
     if(affected.some(file=>file.saving||file.syncing)){notify('warning','Wait for active file operations before closing the folder.');return;}
     const dirty=affected.filter(file=>file.dirty);
     if(dirty.length&&!window.confirm(`${project.name} has ${dirty.length} unsaved file${dirty.length===1?'':'s'}. Discard the drafts and close the folder?`))return;
-    const remaining=openFiles.filter(file=>file.project.id!==project.id);
-    const remainingTools=toolDocuments.filter(document=>document.projectId!==project.id);
     try{
-      await workspace.removeProject(project);
-      dispatchTabs({type:'remove',ids:new Set(affected.map(file=>file.id))});lastFile.current.delete(project.id);
-      setToolDocuments(current=>current.filter(document=>document.projectId!==project.id));
-      for(const document of affectedTools)document.model.dispose();
-      if(activeFile?.project.id===project.id||activeToolDocument?.projectId===project.id){
-        const next=remaining[0];if(next)selectFile(next);else if(remainingTools[0])selectToolDocument(remainingTools[0]);else setActiveId(null);
-      }
-      if(projectId===project.id)setProjectId(remaining[0]?.project.id??projects.find(item=>item.id!==project.id)?.id??null);
+      await api('removeProject',{projectId:project.id});
+      updateFileProjects({closed:[project.id],restored:[]});
     }catch(error){notifyError(errorMessage(error));}
+  }
+  function updateFileProjects({closed,restored,mainRoot}:WorktreeProjectChanges){
+    if(!closed.length)return;
+    const ids=new Set(closed);
+    for(const project of projects.filter(item=>ids.has(item.id))){
+      workspace.forgetProject(project);
+      lastFile.current.delete(project.id);
+    }
+    for(const {project} of restored)workspace.adoptProject(project);
+    const removedFiles=documents.filter(file=>ids.has(file.project.id));
+    dispatchTabs({type:'remove',ids:new Set(removedFiles.map(file=>file.id))});
+    const closedTools=toolDocuments.filter(doc=>doc.projectId && ids.has(doc.projectId));
+    const removedTools=new Set(closedTools.map(doc=>doc.id));
+    setToolDocuments(current=>current.filter(doc=>!removedTools.has(doc.id)));
+    for(const doc of closedTools)doc.model.dispose();
+    if(lastToolDocument.current && removedTools.has(lastToolDocument.current))lastToolDocument.current=null;
+    if((activeFile && ids.has(activeFile.project.id)) || (activeToolDocument && removedTools.has(activeToolDocument.id))){
+      const next=openFiles.find(file=>!ids.has(file.project.id));
+      const nextTool=toolDocuments.find(doc=>!removedTools.has(doc.id));
+      if(next)selectFile(next);else if(nextTool)selectToolDocument(nextTool);else setActiveId(null);
+    }
+    if(projectId && ids.has(projectId)){
+      const replacement=restored.find(item=>item.previousId===projectId)?.project;
+      if(replacement)selectProject(replacement.id);
+      else setProjectId(openFiles.find(file=>!ids.has(file.project.id))?.project.id??projects.find(p=>!ids.has(p.id))?.id??null);
+    }
+    const gitReplacement=restored.find(item=>item.previousId===selectedGitProject?.id);
+    if(gitReplacement)setGitProjectRoot(gitReplacement.project.root);
+    else if(selectedGitProject && ids.has(selectedGitProject.id) && mainRoot && projects.some(p=>p.root===mainRoot && !ids.has(p.id)))
+      setGitProjectRoot(mainRoot);
   }
   const sidebarWidth=panel?(syncWidths?widths.shared:widths[panel]):0;
   const resizeSidebar=(width:number)=>{
@@ -710,6 +732,8 @@ export default function App(){
       split={reviewSplit} onSplitChange={setReviewSplit}
       chunkWidth={reviewChunkWidth} onChunkResize={setReviewChunkWidth}/>}
     {gitVisible&&<GitPage projects={projects} projectId={selectedGitProject?.id??null} onProjectChange={selectGitProject}
+      onOpenWorktree={project=>{selectProject(workspace.adoptProject(project).id);setPanel('files');focusWindow('main');}}
+      onWorktreeProjects={updateFileProjects}
       onWorkingFile={(project,root,path,review)=>void openGitFile(project,root,path,review)} onStagedPreview={openStagedPreview} onSnapshotPreview={openSnapshotPreview}
       hasUnsavedFile={(root,path)=>documents.some(file=>file.dirty && projectRelativePath(root,file.project.root+'/'+file.path)===path)}
       width={syncWidths?widths.shared:widths.git} onResize={width=>setWidths(current=>syncWidths?{...current,shared:width}:{...current,git:width})}

@@ -2,9 +2,13 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, shell, type OpenD
 import { randomUUID } from 'node:crypto';
 import { watch, type FSWatcher } from 'node:fs';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, normalize, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { diff } from '../server/git';
 import { GitPageService, gitWorktree } from '../server/gitPage';
+import { validateWorktreePath } from '../server/gitWorktrees';
+import type { GitWorktreeAction } from '../shared/gitWorktrees';
+import type { GitWorktreeCreateRequest } from '../shared/gitWorktreeCreate';
+import { WorktreeProjects } from './worktreeProjects';
 import { repositoryGraph } from '../server/gitGraph';
 import type { GitGraphQuery } from '../shared/gitGraph';
 import { commitChanges, commitFilePreview } from '../server/gitCommitPreview';
@@ -19,7 +23,7 @@ import { basicCommits, repositoryStatus, stagedPreview } from '../server/gitStat
 import { stageChunk, unstageChunk } from '../server/gitChunks';
 import type { Chunk } from '../shared/types';
 import type { GitStageChunkRequest, GitStatusAction } from '../shared/gitStatus';
-import type { GitCommandSource, GitRepositoryConfig } from '../shared/gitPage';
+import type { GitCommandSource, GitRepositoryConfig, GitWorktreeCreateResult } from '../shared/gitPage';
 import { HttpError, Workspace } from '../server/workspace';
 import {isCodeEncoding} from '../shared/codeSource';
 import type { PiAgentRequest } from '../shared/piTypes';
@@ -169,9 +173,11 @@ ipcMain.handle('revu:invoke',async(_event,body)=>{
 // The workspace already watches each open folder and its Git directory. A project
 // opened below the worktree also needs to see edits in its sibling folders.
 let gitWorktreeWatcher:FSWatcher|undefined;
+let watchedGitProject='';
 function watchGitWorktree(id:string){
   gitWorktreeWatcher?.close();
   gitWorktreeWatcher=undefined;
+  watchedGitProject=id;
   if(!id)return;
   const project=workspace.get(id);
   if(!project.repo||project.root===project.repo)return;
@@ -192,6 +198,18 @@ function watchGitWorktree(id:string){
   gitWorktreeWatcher=watcher;
 }
 
+async function chooseWorktreeDirectory(owner:BrowserWindow, root:string, initial:string, selectParent:boolean) {
+  const selection=await dialog.showOpenDialog(BrowserWindow.getFocusedWindow()??owner,{
+    title:selectParent?'Select Parent Directory':'Select Worktree Directory',
+    defaultPath:isAbsolute(initial)?dirname(initial):dirname(root),
+    properties:['openDirectory'],
+  });
+  const selected=selection.filePaths[0];
+  if(selection.canceled||!selected)return null;
+  return selectParent?join(selected,basename(initial)):selected;
+}
+
+let worktreeManager:{id:string;projects:WorktreeProjects}|undefined;
 ipcMain.handle('revu:git',async(event,action:string,projectId:string,first?:unknown,second?:unknown,third?:unknown)=>{
   try {
     if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame)
@@ -204,6 +222,43 @@ ipcMain.handle('revu:git',async(event,action:string,projectId:string,first?:unkn
       await gitPage.commands.setLimit(first as number);
       return {ok:true};
     }
+    if(action==='beginWorktreeManager'){
+      const root=await gitPage.repository(workspace.get(projectId).root);
+      const main=(await gitPage.worktrees(root)).find(tree=>tree.main);
+      if(!main)throw new Error('Cannot locate the main worktree.');
+      const projects=new WorktreeProjects(main.path,root,gitPage,workspace,async id=>{
+        await piManager?.closeProject(id);
+        if(id===watchedGitProject)watchGitWorktree('');
+        workspace.remove(id);
+      },persistOpenFolders);
+      worktreeManager={id:randomUUID(),projects};
+      return {ok:true,value:worktreeManager.id};
+    }
+    if(action==='endWorktreeManager'){
+      if(worktreeManager?.id===projectId)worktreeManager=undefined;
+      return {ok:true};
+    }
+    if(worktreeManager && projectId===worktreeManager.id){
+      const manager=worktreeManager.projects;
+      switch(action){
+        case 'worktrees':return {ok:true,value:await manager.list(typeof first==='string'?workspace.projects.get(first)?.repo??null:null)};
+        case 'previewWorktreePrune':return {ok:true,value:await gitPage.previewWorktreePrune(manager.mainRoot,manager.historyRoot)};
+        case 'worktreeAction':return {ok:true,value:await manager.execute(first as GitWorktreeAction)};
+        case 'openWorktree':{
+          const project=await manager.open(first as string);
+          await rememberFolder(project.root);await persistOpenFolders();
+          return {ok:true,value:project};
+        }
+        case 'validateWorktreePath':
+        case 'chooseWorktreeDirectory':{
+          if(first!=='move' && first!=='repair')throw new Error('Invalid worktree operation.');
+          if(action==='validateWorktreePath')
+            return {ok:true,value:await validateWorktreePath(manager.mainRoot,first,second as string,third as string)};
+          return {ok:true,value:await chooseWorktreeDirectory(mainWindow,manager.mainRoot,typeof second==='string'?second:'',first==='move')};
+        }
+        default:throw new Error('Unknown worktree manager action.');
+      }
+    }
     const project = workspace.get(projectId);
     if (action === 'inspect' || action === 'initialize') {
       const root = action === 'inspect' ? await gitWorktree(project.root) : await gitPage.initialize(project.root);
@@ -212,6 +267,27 @@ ipcMain.handle('revu:git',async(event,action:string,projectId:string,first?:unkn
     }
     const root = await gitPage.repository(project.root);
     switch(action) {
+      case 'chooseWorktreeDirectory':
+        if(first!=='create' || typeof second!=='string')throw new Error('Invalid worktree picker request.');
+        return {ok:true,value:await chooseWorktreeDirectory(mainWindow,root,second,true)};
+      case 'validateWorktreeCreate':return {ok:true,value:await gitPage.validateWorktreeCreate(root,first as GitWorktreeCreateRequest)};
+      case 'createWorktree':{
+        if(typeof second!=='boolean')throw new Error('Invalid Open option.');
+        const path=await gitPage.createWorktree(root,first as GitWorktreeCreateRequest);
+        const result:GitWorktreeCreateResult={path};
+        try {
+          const existing=[...workspace.projects.values()].find(item=>relative(item.root,path)==='');
+          if(existing)await workspace.syncRepository(existing,path);
+          if(second){
+            result.project=await workspace.add(path);
+            await rememberFolder(result.project.root);
+            await persistOpenFolders();
+          }
+        } catch(error) {
+          result.openError=error instanceof Error?error.message:String(error);
+        }
+        return {ok:true,value:result};
+      }
       case 'graph':return {ok:true,value:await repositoryGraph(root,first as GitGraphQuery)};
       case 'commitChanges':return {ok:true,value:await commitChanges(root,first as string,second as number)};
       case 'commitFilePreview':return {ok:true,value:await commitFilePreview(root,first as string,second as number,third as string)};

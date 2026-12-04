@@ -7,6 +7,8 @@ import type { GitStashAction, GitStashEntry, GitStashFile } from './gitStash';
 import type { GitGraphPage, GitGraphQuery } from './gitGraph';
 import type { GitCommitChanges, GitCommitFilePreview, GitFileSnapshot } from './gitCommitPreview';
 import type { GitCommitAction } from './gitCommitActions';
+import type { GitWorktree, GitWorktreeAction } from './gitWorktrees';
+import type { GitWorktreeCreateRequest } from './gitWorktreeCreate';
 
 export type GitCommandSource = 'manual' | 'auto';
 export type GitCommandStatus = 'Running' | 'Succeeded' | 'Conflict' | 'Failed';
@@ -30,6 +32,16 @@ export interface GitRepositoryConfig {
 }
 
 export interface GitPageApi {
+  beginWorktreeManager(projectId:string):Promise<string>;
+  endWorktreeManager(managerId:string):Promise<void>;
+  worktrees(managerId:string,currentProjectId:string|null):Promise<GitWorktree[]>;
+  previewWorktreePrune(managerId:string):Promise<string>;
+  chooseWorktreeDirectory(id:string,mode:'move'|'repair'|'create',initial:string):Promise<string|null>;
+  validateWorktreeCreate(projectId:string,request:GitWorktreeCreateRequest):Promise<string|null>;
+  createWorktree(projectId:string,request:GitWorktreeCreateRequest,open:boolean):Promise<GitWorktreeCreateResult>;
+  validateWorktreePath(managerId:string,mode:'move'|'repair',source:string,destination:string):Promise<string|null>;
+  openWorktree(managerId:string,path:string):Promise<Project>;
+  worktreeAction(managerId:string,action:GitWorktreeAction):Promise<WorktreeProjectChanges>;
   graph(projectId: string, query: GitGraphQuery): Promise<GitGraphPage>;
   commitChanges(projectId: string, sha: string, parentNumber: number): Promise<GitCommitChanges>;
   commitFilePreview(projectId: string, sha: string, parentNumber: number, path: string): Promise<GitCommitFilePreview>;
@@ -61,6 +73,19 @@ export interface GitPageApi {
   latestManual(projectId: string): Promise<GitCommandRecord | null>;
   setHistoryLimit(limit: number): Promise<void>;
   onCommand(listener: (record: GitCommandRecord) => void): () => void;
+}
+
+export interface GitWorktreeCreateResult {
+  path:string;
+  project?:Project;
+  openError?:string;
+}
+
+export interface WorktreeProjectChanges {
+  closed:string[];
+  restored:{previousId:string;project:Project}[];
+  mainRoot?:string;
+  error?:string;
 }
 
 export function concealGitCredentials(text: string) {

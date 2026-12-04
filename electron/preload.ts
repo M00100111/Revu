@@ -14,6 +14,16 @@ async function gitInvoke<T>(action:string,projectId:string,...args:unknown[]):Pr
 }
 
 const git:GitPageApi={
+  beginWorktreeManager:id=>gitInvoke('beginWorktreeManager',id),
+  endWorktreeManager:id=>gitInvoke('endWorktreeManager',id),
+  worktrees:(id,currentProjectId)=>gitInvoke('worktrees',id,currentProjectId),
+  previewWorktreePrune:id=>gitInvoke('previewWorktreePrune',id),
+  chooseWorktreeDirectory:(id,mode,initial)=>gitInvoke('chooseWorktreeDirectory',id,mode,initial),
+  validateWorktreeCreate:(id,request)=>gitInvoke('validateWorktreeCreate',id,request),
+  createWorktree:(id,request,open)=>gitInvoke('createWorktree',id,request,open),
+  validateWorktreePath:(id,mode,source,destination)=>gitInvoke('validateWorktreePath',id,mode,source,destination),
+  openWorktree:(id,path)=>gitInvoke('openWorktree',id,path),
+  worktreeAction:(id,action)=>gitInvoke('worktreeAction',id,action),
   graph:(id,query)=>gitInvoke('graph',id,query),
   commitChanges:(id,sha,parent)=>gitInvoke('commitChanges',id,sha,parent),
   commitFilePreview:(id,sha,parent,path)=>gitInvoke('commitFilePreview',id,sha,parent,path),

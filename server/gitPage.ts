@@ -17,6 +17,10 @@ import { applyBranchAction } from './gitBranches';
 import { pushBranches } from './gitPush';
 import type { GitBranchAction } from '../shared/gitBranches';
 import type { GitPushRequest } from '../shared/gitPush';
+import type { GitWorktreeAction } from '../shared/gitWorktrees';
+import { applyWorktreeAction, previewPrune, repositoryWorktrees, worktreeCommonDir } from './gitWorktrees';
+import type { GitWorktreeCreateRequest } from '../shared/gitWorktreeCreate';
+import { prepareWorktreeCreate } from './gitWorktreeCreate';
 
 // Do not treat a permission error, a bare repository, or broken metadata as an empty folder.
 export async function gitWorktree(folder: string): Promise<string | null> {
@@ -129,6 +133,45 @@ export class GitPageService {
       async args => requireSuccess(await this.run(root, args, 'manual'))));
   }
 
+  worktrees(root: string) {
+    return repositoryWorktrees(root);
+  }
+
+  private worktreeRunner(root: string) {
+    return async (cwd: string, args: string[]) => {
+      const result = await this.runCommands(root, [args], 'manual', undefined, false, cwd);
+      requireSuccess(result);
+      return result.output;
+    };
+  }
+
+  previewWorktreePrune(root: string, historyRoot = root) {
+    return previewPrune(root, this.worktreeRunner(historyRoot));
+  }
+
+  private async serializeWorktree<T>(root: string, mutate: () => Promise<T>) {
+    const common = await worktreeCommonDir(root);
+    const key = 'worktree:' + (process.platform === 'win32' ? common.toLowerCase() : common);
+    return this.serialize(key, mutate);
+  }
+
+  async validateWorktreeCreate(root: string, request: GitWorktreeCreateRequest) {
+    try { await prepareWorktreeCreate(root, request); return null; }
+    catch (error) { return error instanceof Error ? error.message : String(error); }
+  }
+
+  createWorktree(root: string, request: GitWorktreeCreateRequest) {
+    return this.serializeWorktree(root, async () => {
+      const {args, path} = await prepareWorktreeCreate(root, request);
+      requireSuccess(await this.run(root, args, 'manual'));
+      return path;
+    });
+  }
+
+  worktreeAction(root: string, action: GitWorktreeAction, beforeRun?: () => Promise<void>, historyRoot = root) {
+    return this.serializeWorktree(root, () => applyWorktreeAction(root, action, this.worktreeRunner(historyRoot), beforeRun));
+  }
+
   async pushBranches(root: string, rows: GitPushRequest[]) {
     return this.serialize(root, () => pushBranches(root, rows,
       async (args, source) => requireSuccess(await this.run(root, args, source))));
@@ -206,7 +249,7 @@ export class GitPageService {
   }
 
   private runCommands(root: string, commands: string[][], source: GitCommandSource,
-    started?: (record: GitCommandRecord) => void, showSteps = false) {
+    started?: (record: GitCommandRecord) => void, showSteps = false, cwd = root) {
     const names = commands.map(formatGitCommand);
     return this.record(root,names.join(' && '),source,async record=>{
       for (const [index, args] of commands.entries()) {
@@ -216,7 +259,7 @@ export class GitPageService {
           this.commands.publish(record);
           await this.commands.checkpoint();
         }
-        const succeeded = await this.execute(root, args, output => {
+        const succeeded = await this.execute(cwd, args, output => {
           if (step) step.output = output;
           record.output = record.steps ? record.steps.map(item => item.output).filter(Boolean).join('\n') : output;
           this.commands.publish(record);

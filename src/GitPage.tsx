@@ -1,6 +1,6 @@
 import {useCallback, useEffect, useState} from 'react';
 import type {Project} from '../shared/types';
-import type {GitBranches as BranchSnapshot} from '../shared/gitBranches';
+import type {GitBranches as BranchSnapshot,GitLocalBranch} from '../shared/gitBranches';
 import type {GitIntegrationDialogAction,GitIntegrationResult} from '../shared/gitIntegration';
 import type {GitStashPreview} from '../shared/gitStash';
 import type {GitCommitFilePreview} from '../shared/gitCommitPreview';
@@ -8,11 +8,14 @@ import GitIntegrationDialog from './GitIntegrationDialog';
 import GitCommandHistory from './GitCommandHistory';
 import GitBranches from './GitBranches';
 import GitPushDialog from './GitPushDialog';
+import GitWorktrees from './GitWorktrees';
+import GitWorktreeCreateDialog from './GitWorktreeCreateDialog';
+import type {WorktreeProjectChanges} from '../shared/gitPage';
 import {gitErrorText} from './GitDialog';
 import GitRepositorySettings from './GitRepositorySettings';
 import GitStatus from './GitStatus';
 import GitHistory from './GitHistory';
-import {useGitRefresh} from './useGitRefresh';
+import {signalGitIndexChange,useGitRefresh} from './useGitRefresh';
 import {useGitPreferences} from './gitPreferences';
 import Icon from './Icon';
 import {PanelPortal} from './PanelPortal';
@@ -38,6 +41,8 @@ interface GitPageProps {
   onStagedPreview:(project:Project,root:string,path:string)=>void;
   onSnapshotPreview:(project:Project,root:string,file:GitCommitFilePreview|GitStashPreview)=>void;
   hasUnsavedFile:(root:string,path:string)=>boolean;
+  onOpenWorktree:(project:Project)=>void;
+  onWorktreeProjects:(result:WorktreeProjectChanges)=>void;
 }
 const fetchInterval=5*60*1000;
 
@@ -84,7 +89,7 @@ function useFetch(projectId:string|null,root:string|null,enabled:boolean,notify:
   return {busy,fetchNow};
 }
 
-function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidths,onDetailResize,detachedWindow,onToggleWindow,notify,onWorkingFile,onStagedPreview,onSnapshotPreview,hasUnsavedFile}:GitPageProps) {
+function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidths,onDetailResize,detachedWindow,onToggleWindow,notify,onWorkingFile,onStagedPreview,onSnapshotPreview,hasUnsavedFile,onOpenWorktree,onManageWorktrees}:GitPageProps & {onManageWorktrees:(id:string)=>void}) {
   const {autoFetch,commandHistoryLimit}=useGitPreferences();
   const [location,setLocation]=useState<{root:string|null}>();
   const [attempt,setAttempt]=useState(0);
@@ -95,6 +100,7 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
   const [integration,setIntegration]=useState<GitIntegrationDialogAction|null>(null);
   const [headerActions,setHeaderActions]=useState<HTMLSpanElement|null>(null);
   const [branches,setBranches]=useState<BranchSnapshot>();
+  const [worktreeBranch,setWorktreeBranch]=useState<GitLocalBranch|null>(null);
   const [branchError,setBranchError]=useState('');
   const [detail,setDetail]=useState<{view:GitView;visible:boolean}>({view:'Status',visible:true});
   const tab=detail.visible?detail.view:null;
@@ -167,9 +173,14 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
           <button className="icon-button" aria-label="Push" title="git push" onClick={()=>setPushOpen(true)}>
             <Icon name="gitPush" size={16}/>
           </button>
-          <div className="model-setting-switch git-view-switch" role="group" aria-label="Git view">
-            {(['Status','History'] as const).map(view=><button key={view} aria-pressed={view===detail.view} aria-expanded={view===tab}
-              className={view===detail.view?'active':''} onClick={()=>openTab(view)}>{view}</button>)}
+          <div className="git-view-controls">
+            <button className="icon-button" aria-label="Worktree" title="git worktree" onClick={()=>onManageWorktrees(activeProject.id)}>
+              <Icon name="gitWorktree" size={16}/>
+            </button>
+            <div className="model-setting-switch git-view-switch" role="group" aria-label="Git view">
+              {(['Status','History'] as const).map(view=><button key={view} aria-pressed={view===detail.view} aria-expanded={view===tab}
+                className={view===detail.view?'active':''} onClick={()=>openTab(view)}>{view}</button>)}
+            </div>
           </div>
         </>}
       </div>}
@@ -186,6 +197,7 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
       {root && projectId && <>
         {branchError && <p className="git-error" role="alert">{branchError} <button onClick={refresh}>Retry</button></p>}
         {branches && <GitBranches projectId={projectId} branches={branches} onChanged={refresh}
+          onWorktree={setWorktreeBranch}
           onSwitched={()=>openTab('Status')} onPush={()=>setPushOpen(true)} onIntegration={setIntegration} notify={notify}/>}
       </>}
       {root && projectId && <GitCommandHistory projectId={projectId} root={root} limit={commandHistoryLimit}/>}
@@ -216,6 +228,14 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
         onOpenPreview={file=>onSnapshotPreview(activeProject,root,file)} notify={notify}/>}
       {!detachedWindow && tab && <ResizeHandle width={detailWidth} onResize={next=>onDetailResize(tab,next)} label="Resize Git detail pane"/>}
     </section>}
+    {worktreeBranch && branches && projectId && root && <GitWorktreeCreateDialog
+      projectId={projectId} root={root} branch={worktreeBranch} branches={branches} onClose={()=>setWorktreeBranch(null)}
+      onCreated={result=>{
+        setWorktreeBranch(null);
+        refresh();
+        if(result.project)onOpenWorktree(result.project);
+        if(result.openError)notify('warning','Worktree created at '+result.path+'. File: '+result.openError);
+      }}/>}
     {settings && projectId && <GitRepositorySettings projectId={projectId} onClose={()=>{setSettings(false);refresh();}}/>}
     {pushOpen && root && projectId && <GitPushDialog projectId={projectId} branches={branches} branchError={branchError} notify={notify}
       onClose={()=>setPushOpen(false)} onSettings={()=>{setPushOpen(false);setSettings(true);}} onChanged={refresh}/>}
@@ -225,7 +245,30 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
 }
 
 export default function GitPage(props:GitPageProps) {
+  const [source,setSource]=useState<string|null>(null);
+  const [manager,setManager]=useState<string|null>(null);
+  const {notify}=props;
+  useEffect(()=>{
+    if(!source)return;
+    let active=true;
+    let opened:string|undefined;
+    const release=(id:string)=>{void window.revu.git.endWorktreeManager(id).catch(error=>notify('error',gitErrorText(error)));};
+    void window.revu.git.beginWorktreeManager(source).then(id=>{
+      if(!active){release(id);return;}
+      opened=id;setManager(id);
+    }).catch(error=>{if(active){notify('error',gitErrorText(error));setSource(null);}});
+    return ()=>{active=false;if(opened)release(opened);};
+  },[source,notify]);
   return <PanelPortal targetWindow={props.detachedWindow}><ScrollbarScope>
-    <GitPanes key={props.projectId} {...props}/>
+    <GitPanes key={props.projectId} {...props} onManageWorktrees={setSource}/>
+    {manager && <GitWorktrees projectId={manager} currentProjectId={props.projectId} projects={props.projects} notify={notify}
+      onClose={()=>{setManager(null);setSource(null);}}
+      onOpen={async path=>props.onOpenWorktree(await window.revu.git.openWorktree(manager,path))}
+      onAction={async action=>{
+        const result=await window.revu.git.worktreeAction(manager,action);
+        props.onWorktreeProjects(result);
+        if(result.error)throw new Error(result.error);
+      }}
+      onChanged={()=>{if(props.projectId)signalGitIndexChange(props.projectId);}}/>}
   </ScrollbarScope></PanelPortal>;
 }

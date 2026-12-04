@@ -1,0 +1,33 @@
+.git-worktree-prune { margin-left:auto; margin-right:4px; }
+.git-worktree-prune:disabled { opacity:.45; }
+.git-worktree-list { margin:0; padding:0 16px; overflow:auto; list-style:none; container-type:inline-size; }
+.git-worktree-row {
+  display:flex; align-items:center; justify-content:space-between; gap:12px; padding:13px 0;
+  border-bottom:1px solid var(--border);
+}
+.git-worktree-row:last-child { border-bottom:0; }
+.git-worktree-details { min-width:0; }
+.git-worktree-summary,.git-worktree-actions { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.git-worktree-summary strong { font-size:12px; font-weight:600; overflow-wrap:anywhere; }
+.git-worktree-summary code,.git-worktree-path { color:var(--muted); }
+.git-worktree-tag { padding:1px 4px; border-radius:3px; background:var(--hover); color:var(--muted); font-size:10px; }
+.git-worktree-tag.status,.git-worktree-warning { color:var(--status-question); }
+.git-worktree-path { margin-top:4px; font:11px/1.5 var(--editor-font-family); overflow-wrap:anywhere; }
+.git-worktree-actions { justify-content:flex-end; flex-shrink:0; }
+.git-worktree-form { display:grid; gap:12px; padding:16px 20px; overflow:auto; min-height:0; }
+.git-worktree-field { display:grid; gap:5px; min-width:0; color:var(--muted); font-size:12px; }
+.git-worktree-field code,.git-worktree-form pre { color:var(--text); overflow-wrap:anywhere; white-space:pre-wrap; }
+.git-worktree-form pre { margin:0; font:11px/1.5 var(--editor-font-family); }
+.git-worktree-field ul { display:grid; gap:2px; padding:0; margin:0; list-style:none; }
+.git-worktree-path-input { display:flex; align-items:center; gap:8px; }
+.git-worktree-field input {
+  width:100%; min-width:0; height:32px; padding:0 8px; border:1px solid var(--border); border-radius:4px;
+  background:var(--bg); color:var(--text); font:12px var(--editor-font-family);
+}
+.git-worktree-form .git-error,.git-worktree-warning { margin:0; padding:0; font-size:12px; white-space:pre-wrap; }
+.git-worktree-force { margin-right:auto; }
+.git-dialog > footer .git-worktree-force .git-push-switch { width:70px; height:24px; padding:2px; font-size:10px; }
+@container (max-width:520px) {
+  .git-worktree-row { align-items:flex-start; flex-direction:column; gap:4px; }
+  .git-worktree-actions { justify-content:flex-start; }
+}

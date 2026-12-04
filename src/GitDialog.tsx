@@ -7,9 +7,9 @@ export function gitErrorText(error:unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
-export default function GitDialog({title, note, noteHidden=false, size='compact', children, onClose, busy=false}:{
-  size?:'compact'|'form'|'wide'|'push'|'reset'|'merge'|'stash';
-  title:string; note?:string; noteHidden?:boolean; children:ReactNode; onClose:()=>void; busy?:boolean;
+export default function GitDialog({title, note, noteHidden=false, headerAction, size='compact', children, onClose, busy=false}:{
+  size?:'compact'|'form'|'wide'|'push'|'reset'|'merge'|'stash'|'worktree';
+  title:string; note?:string; noteHidden?:boolean; headerAction?:ReactNode; children:ReactNode; onClose:()=>void; busy?:boolean;
 }) {
   const panelWindow=usePanelWindow();
   const ref=useRef<HTMLDialogElement>(null);
@@ -23,6 +23,7 @@ export default function GitDialog({title, note, noteHidden=false, size='compact'
     <header>{note
       ? <div className="git-dialog-caption"><strong>{title}</strong><span className="git-dialog-note" aria-hidden={noteHidden||undefined} title={note}>{note}</span></div>
       : <strong>{title}</strong>}
+      {headerAction}
       <button className="icon-button" title="Close" aria-label="Close" disabled={busy} onClick={onClose}><Icon name="close" size={13}/></button>
     </header>
     {children}

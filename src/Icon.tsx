@@ -6,6 +6,7 @@ const assets={
   readAll:new URL('../assets/icons/notification/readAll.svg',import.meta.url).href,
   review:new URL('../assets/icons/activity-bar/review.svg',import.meta.url).href,
   git:new URL('../assets/icons/activity-bar/git.svg',import.meta.url).href,
+  gitWorktree:new URL('../assets/icons/git/worktree.svg',import.meta.url).href,
   gitFetch:new URL('../assets/icons/git/fetch.svg',import.meta.url).href,
   gitPull:new URL('../assets/icons/git/pull.svg',import.meta.url).href,
   gitAbort:new URL('../assets/icons/git/abort.svg',import.meta.url).href,
