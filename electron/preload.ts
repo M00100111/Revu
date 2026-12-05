@@ -23,6 +23,7 @@ const git:GitPageApi={
   createWorktree:(id,request,open)=>gitInvoke('createWorktree',id,request,open),
   validateWorktreePath:(id,mode,source,destination)=>gitInvoke('validateWorktreePath',id,mode,source,destination),
   openWorktree:(id,path)=>gitInvoke('openWorktree',id,path),
+  openBranchWorktree:(id,branch,path,onlyIfOpen)=>gitInvoke('openBranchWorktree',id,branch,path,onlyIfOpen),
   worktreeAction:(id,action)=>gitInvoke('worktreeAction',id,action),
   graph:(id,query)=>gitInvoke('graph',id,query),
   commitChanges:(id,sha,parent)=>gitInvoke('commitChanges',id,sha,parent),

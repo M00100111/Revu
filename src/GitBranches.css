@@ -28,7 +28,7 @@
   border-radius: 4px;
 }
 .git-branch-fold:hover,.git-branch-row:is(button):hover { background: var(--hover); }
-.git-branch-row.selected { background: var(--active); }
+.git-branch-row.selected,.git-branch-pane .git-branch-row[aria-current="true"] { background: var(--active); }
 .git-branch-heading { min-height: 30px; font-weight: 600; }
 .git-branch-fold[aria-expanded="false"] > .app-icon:first-child { transform: rotate(-90deg); }
 .git-branch-pane button.git-branch-row { column-gap: inherit; padding-left: 0; }

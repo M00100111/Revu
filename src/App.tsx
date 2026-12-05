@@ -71,7 +71,7 @@ export default function App(){
   const [showDockButton,setShowDockButton]=useState(()=>localStorage.getItem('revu-show-dock-button')!=='false');
   const chatToolbar=useChatToolbarSettings();
   const [panel,setPanel]=useState<Panel>('files');
-  const {followActiveProject,commandHistoryLimit}=useGitPreferences();
+  const {commandHistoryLimit}=useGitPreferences();
   const [gitProjectRoot,setGitProjectRoot]=useState(()=>localStorage.getItem('revu-git-project'));
   const [gitDetailWidths,setGitDetailWidths]=useState(()=>{
     const previous=savedWidth('revu-git-detail-width',320);
@@ -207,21 +207,17 @@ export default function App(){
   const clearNotifications=useCallback(()=>setNotifications([]),[]);
   const workspace=useWorkspace(notifyError,notifyWarning,keepTab);
   const {projects,projectsLoaded,documents,statuses,tick}=workspace;
-  const selectedGitProject=projects.find(project=>project.root===gitProjectRoot)
-    ??projects.find(project=>project.id===projectId)??projects[0];
+  const selectedGitProject=projects.find(project=>project.root===gitProjectRoot)??projects[0];
   useEffect(()=>{
-    if(gitVisible&&selectedGitProject){
-      localStorage.setItem('revu-git-project',selectedGitProject.root);
-      setGitProjectRoot(selectedGitProject.root);
-    }
-  },[gitVisible,selectedGitProject]);
+    if(!projectsLoaded)return;
+    const root=selectedGitProject?.root??null;
+    if(root)localStorage.setItem('revu-git-project',root);
+    else localStorage.removeItem('revu-git-project');
+    setGitProjectRoot(root);
+  },[projectsLoaded,selectedGitProject?.root]);
   function selectGitProject(id:string){
     const project=projects.find(item=>item.id===id);
     if(project)setGitProjectRoot(project.root);
-  }
-  function selectActivityPanel(next:Panel){
-    if(next==='git'&&followActiveProject&&projectId)selectGitProject(projectId);
-    setPanel(next);
   }
   const snapshots=useMemo(()=>toolDocuments.flatMap(document=>document.snapshotFile?[document.snapshotFile]:[]),[toolDocuments]);
   const pins=useCodePins(documents,snapshots,tick);
@@ -646,7 +642,7 @@ export default function App(){
       updateFileProjects({closed:[project.id],restored:[]});
     }catch(error){notifyError(errorMessage(error));}
   }
-  function updateFileProjects({closed,restored,mainRoot}:WorktreeProjectChanges){
+  function updateFileProjects({closed,restored}:WorktreeProjectChanges){
     if(!closed.length)return;
     const ids=new Set(closed);
     for(const project of projects.filter(item=>ids.has(item.id))){
@@ -673,8 +669,6 @@ export default function App(){
     }
     const gitReplacement=restored.find(item=>item.previousId===selectedGitProject?.id);
     if(gitReplacement)setGitProjectRoot(gitReplacement.project.root);
-    else if(selectedGitProject && ids.has(selectedGitProject.id) && mainRoot && projects.some(p=>p.root===mainRoot && !ids.has(p.id)))
-      setGitProjectRoot(mainRoot);
   }
   const sidebarWidth=panel?(syncWidths?widths.shared:widths[panel]):0;
   const resizeSidebar=(width:number)=>{
@@ -695,7 +689,7 @@ export default function App(){
     {windows.review&&<PanelWindowControls panel="review" maximized={reviewMaximized} targetWindow={windows.review}/>}
     {windows.git&&<PanelWindowControls panel="git" maximized={gitMaximized} targetWindow={windows.git}/>}
     {windows.chat&&<PanelWindowControls panel="chat" maximized={chatMaximized} targetWindow={windows.chat}/>}
-    <Sidebar chatAtTop={chatAtTop} panel={panel} setPanel={selectActivityPanel} dark={dark} toggleTheme={()=>setDark(!dark)}
+    <Sidebar chatAtTop={chatAtTop} panel={panel} setPanel={setPanel} dark={dark} toggleTheme={()=>setDark(!dark)}
       showThemeSwitcher={showThemeSwitcher}
       showDock={showDockButton&&!!(windows.review||windows.chat||windows.git)} onDockAll={dockAll}
       reviewDetached={!!windows.review} chatDetached={!!windows.chat}

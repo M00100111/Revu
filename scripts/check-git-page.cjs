@@ -252,11 +252,14 @@ async function checkGitPage(win) {
   await click(win, '[aria-label="Auto Fetch"] button', 'Off');
   await until(async () => (await timerCount()) === 0, 'turning off Auto Fetch cancels the timer while Git remains open');
   await input(win, 'Command history limit', '1');
+  await evaluate(win,()=>document.querySelector('input[aria-label="Command history limit"]')
+    .dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true})));
   await click(win, '[aria-label="Merge all windows"]');
   await until(async () => !detachedGit() && await has(win, sidebar), 'Git docked back in main window');
   await click(win, '.activity-button[aria-label="File"]');
   await click(win, '.activity-button[aria-label="Git"]');
-  await until(async () => (await contents(win, sidebar + ' .project-dropdown-trigger')) === 'nested', 're-entering Git follows the active editor project');
+  await until(async () => (await contents(win, sidebar + ' .project-dropdown-trigger')) === 'plain', 're-entering Git retains its project');
+  await chooseProject(win, 'nested');
   await click(win, '[aria-label="Git Command History"]');
   await until(async () => (await contents(win, dialog)).split('git fetch --all').length === 2, 'history limit applied to other repository');
   assert.equal((await contents(win, dialog)).includes('Auto'), false);
@@ -264,9 +267,9 @@ async function checkGitPage(win) {
   await chooseProject(win, 'plain');
   await click(win, '.activity-button[aria-label="Settings"]');
   await click(win, '.settings-categories button', 'Git');
-  await click(win, '[aria-label="Follow Active Project"] button', 'Off');
+  assert.equal(await has(win,'[aria-label="Follow Active Project"]'),false);
   await click(win, '.activity-button[aria-label="Git"]');
-  await until(async () => (await contents(win, sidebar + ' .project-dropdown-trigger')) === 'plain', 'manual project retained with follow disabled');
+  await until(async () => (await contents(win, sidebar + ' .project-dropdown-trigger')) === 'plain', 'manual project retained after Settings');
 }
 
 async function checkStatus(win) {

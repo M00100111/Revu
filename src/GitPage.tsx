@@ -198,7 +198,7 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
       {root && projectId && <>
         {branchError && <p className="git-error" role="alert">{branchError} <button onClick={refresh}>Retry</button></p>}
         {branches && <GitBranches projectId={projectId} branches={branches} onChanged={refresh}
-          onWorktree={setWorktreeSource}
+          onWorktree={setWorktreeSource} onOpenWorktree={onOpenWorktree}
           onSwitched={()=>openTab('Status')} onPush={()=>setPushOpen(true)} onIntegration={setIntegration} notify={notify}/>}
       </>}
       {root && projectId && <GitCommandHistory projectId={projectId} root={root} limit={commandHistoryLimit}/>}

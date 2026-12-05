@@ -1,5 +1,6 @@
 import { branchCommand, type GitBranches, type GitBranchAction, type GitLocalBranch, type GitRemoteBranch } from '../shared/gitBranches';
 import { git } from './git';
+import { repositoryWorktrees } from './gitWorktrees';
 
 const heads = 'refs/heads/';
 const tracking = 'refs/remotes/';
@@ -103,6 +104,17 @@ export async function repositoryBranches(root: string): Promise<GitBranches> {
   }
   return {current, detachedSha, local: local.sort(compareNames),
     remotes: Array.from(remotes.values(), ({name, branches}) => ({name, branches: [...branches.values()].sort(compareNames)}))};
+}
+
+export async function branchesWithWorktrees(root: string): Promise<GitBranches> {
+  const [branches, trees] = await Promise.all([repositoryBranches(root), repositoryWorktrees(root)]);
+  const occupied = new Map(trees.filter(tree => !tree.current && !tree.bare && tree.branch).map(tree => [tree.branch, tree]));
+  for (const branch of branches.local) {
+    const tree = occupied.get(branch.name);
+    if (tree && branch.name !== branches.current)
+      branch.worktree = {path:tree.path, accessible:tree.accessible && !tree.prunable};
+  }
+  return branches;
 }
 
 function validArgument(value: unknown): value is string {

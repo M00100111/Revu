@@ -9,7 +9,7 @@ import {setGitPreference, useGitPreferences} from './gitPreferences';
 export type SettingsCategory='system'|'interaction'|'editor'|'git'|'appearance'|'activity-bar'|'chat';
 
 function GitSettings() {
-  const {followActiveProject, commandHistoryLimit, autoFetch} = useGitPreferences();
+  const {commandHistoryLimit, autoFetch} = useGitPreferences();
   const [draft, setDraft] = useState(String(commandHistoryLimit));
   useEffect(() => setDraft(String(commandHistoryLimit)), [commandHistoryLimit]);
 
@@ -23,13 +23,10 @@ function GitSettings() {
     }
   }
 
-  const followTip = 'Open Git with the active project.';
   const historyTip = 'Maximum number of Git commands saved per repository.';
   const fetchTip = 'Keep remote branches up to date.';
   return <>
     <h1>Git</h1>
-    <BooleanSetting label="Follow Active Project" description={followTip} tooltip={followTip}
-      value={followActiveProject} onChange={value => setGitPreference('followActiveProject', value)}/>
     <label className="setting-row" title={historyTip}>
       <span><strong>Command history limit</strong><small>{historyTip}</small></span>
       <input className="setting-number-input" type="number" min={1} step={1} inputMode="numeric"

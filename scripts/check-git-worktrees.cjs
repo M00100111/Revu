@@ -10,6 +10,7 @@ const {setTimeout:delay} = require('node:timers/promises');
 const profile = mkdtempSync(join(tmpdir(),'revu-worktree-ui-'));
 const root = join(profile,'main repo');
 const linked = join(profile,'feature tree');
+const review = join(profile,'review tree');
 const movedParent = join(profile,'new parent');
 const moved = join(movedParent,'renamed feature');
 const stale = join(profile,'stale worktree');
@@ -28,6 +29,10 @@ git('init','-q','-b','main');
 git('-c','user.name=Fixture','-c','user.email=test@example.invalid','-c','commit.gpgSign=false',
   'commit','-q','--allow-empty','-m','Initial');
 git('worktree','add','-q','-b','feature',linked);
+git('worktree','add','-q','-b','review',review);
+git('config','branch.main.revuPinned','true');
+git('config','branch.review.revuPinned','true');
+mkdirSync(join(review,'client'));
 mkdirSync(join(linked,'client'));
 git('worktree','add','-q','-b','repair-example',stale);
 git('worktree','add','-q','--detach',prunable);
@@ -36,7 +41,7 @@ git('branch',draft);
 git('config','branch.'+draft+'.revuPinned','true');
 git('remote','add','origin',root);
 git('update-ref','refs/remotes/origin/main',git('rev-parse','HEAD'));
-writeFileSync(openFolders,JSON.stringify([root,linked,join(linked,'client'),stale]));
+writeFileSync(openFolders,JSON.stringify([root,linked,join(linked,'client'),stale,join(review,'client')]));
 // Simulate external moves while Revu is closed, including a previously open File project.
 renameSync(stale,repaired);
 renameSync(prunable,join(profile,'offline disposable tree'));
@@ -91,6 +96,45 @@ async function run(win) {
     },'Git project and Current marker both point to '+path);
   }
   await click('.activity-button[aria-label="Git"]');
+  const branchRow=(area,name)=>'section[aria-label="'+area+'"] [data-branch="'+name+'"]';
+  const doubleClick=async selector=>until(()=>evaluate(css=>{
+    const row=document.querySelector(css);
+    if(!row)return false;
+    row.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));
+    return true;
+  },selector),'double-click '+selector);
+  const openConfirmation=dialogSelector('Open Worktree');
+  for(const area of ['Local','Pinned']){
+    await until(()=>evaluate((row,path)=>document.querySelector(row+' .git-branch-marker')?.title===path,branchRow(area,'review'),review),'leaf marker in '+area);
+    assert.equal(await evaluate(row=>document.querySelector(row)?.getAttribute('aria-current'),branchRow(area,'main')),'true');
+  }
+  const missing=branchRow('Local','repair-example');
+  assert.deepEqual((await contextMenu(missing)).slice(0,2),['Open','Switch']);
+  assert.deepEqual(await evaluate(()=>[...document.querySelectorAll('[role="menuitem"]')].slice(0,2).map(item=>item.disabled)),[true,true]);
+  await evaluate(()=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})));
+  await doubleClick(missing);
+  await until(()=>evaluate(path=>document.body.innerText.includes('Worktree directory is unavailable: '+path),stale),'unavailable directory warning');
+  assert.equal(await evaluate(css=>!!document.querySelector(css),openConfirmation),false);
+
+  await doubleClick(branchRow('Pinned','review'));
+  await until(()=>evaluate((css,path)=>document.querySelector(css)?.textContent.includes(path),openConfirmation,review),'subproject alone requires confirmation');
+  assert.equal(projectOpen(review),false);
+  await click(openConfirmation+' button','Open');
+  async function returnFromFile(path){
+    await until(()=>evaluate(()=>!document.querySelector('aside[aria-label="Git"]')),'File activated');
+    await until(()=>evaluate(name=>document.querySelector('.project-tab[aria-pressed="true"]')?.textContent.trim()===name,basename(path)),'target File project activated');
+    assert.equal(projectOpen(path),true);
+    await click('.activity-button[aria-label="Git"]');
+    await until(async()=>await selectedGitProject()===basename(root),'Git remembers its own root');
+  }
+  await returnFromFile(review);
+  await doubleClick(branchRow('Local','review'));
+  await returnFromFile(review);
+  assert.deepEqual((await contextMenu(branchRow('Local','feature'))).slice(0,2),['Open','Switch']);
+  assert.deepEqual(await evaluate(()=>[...document.querySelectorAll('[role="menuitem"]')].slice(0,2).map(item=>item.disabled)),[false,true]);
+  await click('[role="menuitem"]','Open');
+  await returnFromFile(linked);
+  assert.equal(git('symbolic-ref','--short','HEAD'),'main');
   await open();
   const toolbar = await evaluate(()=>{
     const bar=document.querySelector('.git-toolbar');

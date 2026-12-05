@@ -41,6 +41,7 @@ export interface GitPageApi {
   createWorktree(projectId:string,request:GitWorktreeCreateRequest,open:boolean):Promise<GitWorktreeCreateResult>;
   validateWorktreePath(managerId:string,mode:'move'|'repair',source:string,destination:string):Promise<string|null>;
   openWorktree(managerId:string,path:string):Promise<Project>;
+  openBranchWorktree(projectId:string,branch:string,path:string,onlyIfOpen:boolean):Promise<Project|null>;
   worktreeAction(managerId:string,action:GitWorktreeAction):Promise<WorktreeProjectChanges>;
   graph(projectId: string, query: GitGraphQuery): Promise<GitGraphPage>;
   commitChanges(projectId: string, sha: string, parentNumber: number): Promise<GitCommitChanges>;

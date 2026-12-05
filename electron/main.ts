@@ -16,7 +16,7 @@ import type { GitCommitAction } from '../shared/gitCommitActions';
 import { listStashes, stashFiles, stashDiff, stashFilePreview } from '../server/gitStash';
 import type { GitStashAction } from '../shared/gitStash';
 import type { GitIntegrationAction } from '../shared/gitIntegration';
-import { repositoryBranches } from '../server/gitBranches';
+import { branchesWithWorktrees } from '../server/gitBranches';
 import type { GitBranchAction } from '../shared/gitBranches';
 import type { GitPushRequest } from '../shared/gitPush';
 import { basicCommits, repositoryStatus, stagedPreview } from '../server/gitStatus';
@@ -298,7 +298,17 @@ ipcMain.handle('revu:git',async(event,action:string,projectId:string,first?:unkn
       case 'stashDiff':return {ok:true,value:await stashDiff(root,first as string,second as string)};
       case 'stashFilePreview':return {ok:true,value:await stashFilePreview(root,first as string,second as string)};
       case 'stashAction':return {ok:true,value:await gitPage.stashAction(root,first as GitStashAction)};
-      case 'branches':return {ok:true,value:await repositoryBranches(root)};
+      case 'branches':return {ok:true,value:await branchesWithWorktrees(root)};
+      case 'openBranchWorktree':{
+        if(typeof first!=='string'||typeof second!=='string'||typeof third!=='boolean')throw new Error('Invalid branch worktree.');
+        const tree=(await gitPage.worktrees(root)).find(item=>item.branch===first && !item.current && relative(item.path,second)==='');
+        if(!tree || !tree.accessible || tree.bare || tree.prunable)throw new Error('Worktree directory is unavailable: '+second);
+        const existing=[...workspace.projects.values()].find(item=>relative(item.root,tree.path)==='');
+        if(third && !existing)return {ok:true,value:null};
+        const opened=existing?workspace.public(existing):await workspace.add(tree.path);
+        await rememberFolder(opened.root);await persistOpenFolders();
+        return {ok:true,value:opened};
+      }
       case 'branchAction':return {ok:true,value:await gitPage.branchAction(root,first as GitBranchAction)};
       case 'pushBranches':return {ok:true,value:await gitPage.pushBranches(root,first as GitPushRequest[])};
       case 'status':return {ok:true,value:await repositoryStatus(root)};

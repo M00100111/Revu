@@ -1,4 +1,5 @@
 export interface GitLocalBranch {
+  worktree?: {path:string; accessible:boolean};
   name: string;
   sha: string;
   startPoint: string;

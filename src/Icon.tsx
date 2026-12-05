@@ -19,6 +19,7 @@ const assets={
   gitPinBranch:new URL('../assets/icons/git/pinBranch.svg',import.meta.url).href,
   gitOriginBranch:new URL('../assets/icons/git/originBranch.svg',import.meta.url).href,
   gitCurrent:new URL('../assets/icons/git/current.svg',import.meta.url).href,
+  gitLeaf:new URL('../assets/icons/git/leaf.svg',import.meta.url).href,
   gitPullNum:new URL('../assets/icons/git/pullNum.svg',import.meta.url).href,
   gitPushNum:new URL('../assets/icons/git/pushNum.svg',import.meta.url).href,
   gitLogo:new URL('../assets/icons/git/gitLogo.svg',import.meta.url).href,

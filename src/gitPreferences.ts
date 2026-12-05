@@ -1,14 +1,13 @@
 import {useMemo, useSyncExternalStore} from 'react';
 
 interface GitPreferences {
-  followActiveProject: boolean;
   autoFetch: boolean;
   commandHistoryLimit: number;
 }
 
 const storageKey = 'revu-git-preferences';
 const changeEvent = 'revu-git-preferences-changed';
-const defaults: GitPreferences = {followActiveProject: true, autoFetch: true, commandHistoryLimit: 200};
+const defaults: GitPreferences = {autoFetch: true, commandHistoryLimit: 200};
 
 function storedPreferences() {
   return localStorage.getItem(storageKey);
@@ -19,7 +18,6 @@ function parsePreferences(stored: string | null): GitPreferences {
   try {
     const value = JSON.parse(stored);
     return {
-      followActiveProject: typeof value.followActiveProject === 'boolean' ? value.followActiveProject : defaults.followActiveProject,
       autoFetch: typeof value.autoFetch === 'boolean' ? value.autoFetch : defaults.autoFetch,
       commandHistoryLimit: Number.isSafeInteger(value.commandHistoryLimit) && value.commandHistoryLimit > 0
         ? value.commandHistoryLimit : defaults.commandHistoryLimit,

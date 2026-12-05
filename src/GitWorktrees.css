@@ -16,6 +16,8 @@
 .git-worktree-actions { justify-content:flex-end; flex-shrink:0; }
 .git-worktree-form { display:grid; gap:12px; padding:16px 20px; overflow:auto; min-height:0; }
 .git-worktree-field { display:grid; gap:5px; min-width:0; color:var(--muted); font-size:12px; }
+.git-worktree-open-fields .git-worktree-field { grid-template-columns:5ch minmax(0,1fr); column-gap:12px; align-items:baseline; }
+.git-worktree-open-fields code { user-select:text; }
 .git-worktree-field code,.git-worktree-form pre { color:var(--text); overflow-wrap:anywhere; white-space:pre-wrap; }
 .git-worktree-form pre { margin:0; font:11px/1.5 var(--editor-font-family); }
 .git-worktree-field ul { display:grid; gap:2px; padding:0; margin:0; list-style:none; }

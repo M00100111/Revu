@@ -5,7 +5,8 @@ import {formatGitCommand} from '../shared/gitPage';
 import type {GitIntegrationDialogAction} from '../shared/gitIntegration';
 import {showContextMenu,type RevuContextMenuItem} from './ContextMenu';
 import GitBranchDialog,{type BranchDialogAction} from './GitBranchDialog';
-import {gitErrorText} from './GitDialog';
+import GitDialog,{gitErrorText} from './GitDialog';
+import type {Project} from '../shared/types';
 import Icon from './Icon';
 import './GitBranches.css';
 
@@ -13,6 +14,7 @@ interface Props {
   projectId:string; branches:Branches; onChanged:()=>void; onSwitched:()=>void; onPush:()=>void;
   onIntegration:(action:GitIntegrationDialogAction)=>void;
   onWorktree:(branch:Branch)=>void;
+  onOpenWorktree:(project:Project)=>void;
   notify:(level:'info'|'warning'|'error',message:string)=>void;
 }
 interface TreeNode {label:string; path:string; branch?:Branch; children:Map<string,TreeNode>}
@@ -35,11 +37,12 @@ function buildTree(branches:Branch[]) {
 
 const primaryRank=(node:TreeNode)=>node.branch&&node.path==='main'?0:node.branch&&node.path==='master'?1:2;
 const fullName=(branch:Branch)=>'remote' in branch?branch.remote+'/'+branch.name:branch.name;
-type MenuAction='Switch'|'Checkout'|'Worktree'|'Merge'|'Rebase'|'Pull'|'Push'|'Upstream'|'Pin'|'Unpin'|'Copy'|'Rename'|'Delete';
+type MenuAction='Open'|'Switch'|'Checkout'|'Worktree'|'Merge'|'Rebase'|'Pull'|'Push'|'Upstream'|'Pin'|'Unpin'|'Copy'|'Rename'|'Delete';
 
-export default function GitBranches({projectId,branches,onChanged,onSwitched,onPush,onIntegration,onWorktree,notify}:Props){
+export default function GitBranches({projectId,branches,onChanged,onSwitched,onPush,onIntegration,onWorktree,onOpenWorktree,notify}:Props){
   const [folded,setFolded]=useState<Set<string>>(()=>new Set());
-  const [selection,setSelection]=useState('');
+  const [selectedRemote,setSelectedRemote]=useState('');
+  const [openTarget,setOpenTarget]=useState<{name:string;path:string}|null>(null);
   const [dialog,setDialog]=useState<BranchDialogAction|null>(null);
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
@@ -80,14 +83,33 @@ export default function GitBranches({projectId,branches,onChanged,onSwitched,onP
     type:'checkout',from:branch.name,name:'remote' in branch?branch.name:'',
     ...('remote' in branch?{remote:branch.remote}:{}),
   });
+  async function openTree(name:string,path:string,onlyIfOpen:boolean){
+    if(running.current)return;
+    running.current=true;setBusy(true);
+    try{
+      const project=await window.revu.git.openBranchWorktree(projectId,name,path,onlyIfOpen);
+      if(!mounted.current)return;
+      if(project){setOpenTarget(null);onOpenWorktree(project);}
+      else setOpenTarget({name,path});
+    }catch(issue){
+      if(mounted.current){
+        setOpenTarget(null);
+        const message=gitErrorText(issue);
+        notify(message.startsWith('Worktree directory is unavailable:')?'warning':'error',message);
+        onChanged();
+      }
+    }finally{running.current=false;if(mounted.current)setBusy(false);}
+  }
   function activate(branch:Branch){
     if(running.current)return;
     if('remote' in branch)openDialog(checkout(branch));
+    else if(branch.worktree)void openTree(branch.name,branch.worktree.path,true);
     else if(branch.name!==branches.current)void execute({type:'switch',name:branch.name});
   }
   async function openMenu(event:MouseEvent,branch:Branch,key:string){
-    setSelection(key);
     const name=branch.name,remote='remote' in branch;
+    setSelectedRemote(remote?key:'');
+    const tree=remote?undefined:branch.worktree;
     const isCurrent=!remote&&branches.current===name;
     const source=checkout(branch);
     const deletion:BranchDialogAction=remote?{type:'deleteRemote',name,remote:branch.remote}:{type:'delete',name,force:false};
@@ -100,7 +122,8 @@ export default function GitBranches({projectId,branches,onChanged,onSwitched,onP
     const upstream:BranchDialogAction={type:'upstream',name,remote:upstreamRemote,branch:!remote&&upstreamRemote===branch.upstream?.remote?branch.upstream.branch:''};
     const worktreeItem={id:'Worktree' as const,label:'Worktree',title:'git worktree add'};
     const entries:RevuContextMenuItem<MenuAction>[]=remote?[checkoutItem,worktreeItem,deleteItem]:[
-      {id:'Switch',label:'Switch',disabled:isCurrent,title:command({type:'switch',name})},checkoutItem,
+      ...(tree?[{id:'Open' as const,label:'Open',disabled:!tree.accessible,title:tree.path}]:[]),
+      {id:'Switch',label:'Switch',disabled:isCurrent||!!tree,title:command({type:'switch',name})},checkoutItem,
       worktreeItem,
       {id:'Merge',label:'Merge',title:formatGitCommand(['merge',remote?name:branch.startPoint])},
       {id:'Rebase',label:'Rebase',title:formatGitCommand(['rebase',remote?name:branch.startPoint])},
@@ -111,6 +134,7 @@ export default function GitBranches({projectId,branches,onChanged,onSwitched,onP
     const choice=await showContextMenu(event,entries.map(entry=>({...entry,disabled:busy||entry.disabled})),fullName(branch));
     if(!mounted.current||running.current)return;
     switch(choice){
+      case 'Open':if(tree)void openTree(name,tree.path,false);break;
       case 'Switch':activate(branch);break;
       case 'Checkout':openDialog(source);break;
       case 'Worktree':onWorktree(branch);break;
@@ -134,12 +158,14 @@ export default function GitBranches({projectId,branches,onChanged,onSwitched,onP
     const local='remote' in branch?null:branch;
     const current=local?.name===branches.current;
     return <button key={key} type="button" data-branch={full} data-panel-anchor
-      className={'git-branch-row'+(selection===key?' selected':'')} title={full}
-      aria-label={full} aria-current={current||undefined} onClick={()=>setSelection(key)} onDoubleClick={()=>activate(branch)}
+      className={'git-branch-row'+(selectedRemote===key?' selected':'')} title={full}
+      aria-label={full} aria-current={current||undefined} onClick={()=>setSelectedRemote(local?'':key)} onDoubleClick={()=>activate(branch)}
       onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();activate(branch);}}}
       onContextMenu={event=>void openMenu(event,branch,key)}>
       <span className="git-branch-label" style={{paddingLeft:8+depth*13}}>
-        <span className="git-branch-marker">{current&&<Icon name="gitCurrent" size={6}/>}</span>
+        <span className="git-branch-marker" title={local?.worktree?.path}>
+          {current ? <Icon name="gitCurrent" size={6}/> : local?.worktree && <Icon name="gitLeaf" size={9}/>}
+        </span>
         <span className="git-branch-name">{label}</span>
       </span>
       {local&&<>
@@ -166,7 +192,7 @@ export default function GitBranches({projectId,branches,onChanged,onSwitched,onP
   return <nav className="git-branch-pane" aria-label="Branches" data-panel-scroll>
     <section aria-label="Local">{foldButton('Local','local',0,'gitLocalBranch')}
       {!folded.has('local')&&<>
-        {branches.detachedSha&&<div className="git-branch-row git-detached-head"><span className="git-branch-marker"><Icon name="gitCurrent" size={6}/></span>
+        {branches.detachedSha&&<div className="git-branch-row git-detached-head" aria-current="true"><span className="git-branch-marker"><Icon name="gitCurrent" size={6}/></span>
           <span>Detached HEAD</span><code>{branches.detachedSha}</code></div>}
         {renderNodes(localTree,'local',1)}
       </>}
@@ -182,5 +208,12 @@ export default function GitBranches({projectId,branches,onChanged,onSwitched,onP
     </section>
     {dialog&&<GitBranchDialog action={dialog} branches={branches} busy={busy} error={error} onChange={openDialog} onClose={()=>setDialog(null)}
       onExecute={action=>void execute(action,true)}/>}
+    {openTarget&&<GitDialog title="Open Worktree" busy={busy} onClose={()=>setOpenTarget(null)}>
+      <div className="git-worktree-form git-worktree-open-fields">
+        <div className="git-worktree-field"><span>Branch</span><code>{openTarget.name}</code></div>
+        <div className="git-worktree-field"><span>Path</span><code>{openTarget.path}</code></div>
+      </div>
+      <footer><button className="agent-primary" disabled={busy} onClick={()=>void openTree(openTarget.name,openTarget.path,false)}>Open</button></footer>
+    </GitDialog>}
   </nav>;
 }
