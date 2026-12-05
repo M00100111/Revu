@@ -42,6 +42,7 @@ type MenuAction='Open'|'Switch'|'Checkout'|'Worktree'|'Merge'|'Rebase'|'Pull'|'P
 export default function GitBranches({projectId,branches,onChanged,onSwitched,onPush,onIntegration,onWorktree,onOpenWorktree,notify}:Props){
   const [folded,setFolded]=useState<Set<string>>(()=>new Set());
   const [selectedRemote,setSelectedRemote]=useState('');
+  const [menuRow,setMenuRow]=useState<{key:string}|null>(null);
   const [openTarget,setOpenTarget]=useState<{name:string;path:string}|null>(null);
   const [dialog,setDialog]=useState<BranchDialogAction|null>(null);
   const [error,setError]=useState('');
@@ -131,7 +132,10 @@ export default function GitBranches({projectId,branches,onChanged,onSwitched,onP
       {id:'Push',label:'Push',title:'git push'},{id:'Upstream',label:'Upstream',disabled:!branches.remotes.length,title:command(upstream)},
       {id:pin,label:pin},{id:'Copy',label:'Copy'},{id:'Rename',label:'Rename',title:command({type:'rename',name,newName:'<new-branch>'})},deleteItem,
     ];
+    const rowForMenu=remote?null:{key};
+    setMenuRow(rowForMenu);
     const choice=await showContextMenu(event,entries.map(entry=>({...entry,disabled:busy||entry.disabled})),fullName(branch));
+    if(mounted.current && rowForMenu)setMenuRow(current=>current===rowForMenu?null:current);
     if(!mounted.current||running.current)return;
     switch(choice){
       case 'Open':if(tree)void openTree(name,tree.path,false);break;
@@ -158,7 +162,7 @@ export default function GitBranches({projectId,branches,onChanged,onSwitched,onP
     const local='remote' in branch?null:branch;
     const current=local?.name===branches.current;
     return <button key={key} type="button" data-branch={full} data-panel-anchor
-      className={'git-branch-row'+(selectedRemote===key?' selected':'')} title={full}
+      className={'git-branch-row'+(selectedRemote===key || menuRow?.key===key?' selected':'')} title={full}
       aria-label={full} aria-current={current||undefined} onClick={()=>setSelectedRemote(local?'':key)} onDoubleClick={()=>activate(branch)}
       onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();activate(branch);}}}
       onContextMenu={event=>void openMenu(event,branch,key)}>
