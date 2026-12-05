@@ -3,6 +3,7 @@ import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } fr
 import { worktreeCreateCommand, type GitWorktreeCreateRequest } from '../shared/gitWorktreeCreate';
 import { git } from './git';
 import { repositoryBranches, validateNewName } from './gitBranches';
+import { gitCommitObject } from './gitCommitObject';
 import { repositoryWorktrees, worktreeCommonDir } from './gitWorktrees';
 
 // Git can create missing parent directories. Resolve the existing prefix so a junction
@@ -25,15 +26,17 @@ async function canonicalDestination(path: string): Promise<string> {
 
 export async function prepareWorktreeCreate(root: string, request: GitWorktreeCreateRequest) {
   if (!request) throw new Error('Select a worktree mode.');
-  const {branch, destination, mode, newBranch, remote, track} = request;
+  const {branch, commit, destination, mode, newBranch, remote, track} = request;
   const isRemote = remote !== undefined;
-  if (mode !== 'checkout' && mode !== (isRemote ? 'detach' : 'switch')) throw new Error('Invalid worktree mode for this branch.');
+  const isCommit = commit !== undefined;
+  if (isCommit && (branch !== undefined || isRemote)) throw new Error('Select a single worktree source.');
+  if (mode !== 'checkout' && mode !== (isRemote || isCommit ? 'detach' : 'switch')) throw new Error('Invalid worktree mode for this source.');
   if (isRemote && mode === 'checkout' ? typeof track !== 'boolean' : track !== undefined) throw new Error('Invalid Track setting.');
   const [branches, trees] = await Promise.all([repositoryBranches(root), repositoryWorktrees(root)]);
   const candidates = isRemote ? branches.remotes.find(group => group.name === remote)?.branches : branches.local;
-  const source = candidates?.find(item => item.name === branch);
+  const source = isCommit ? await gitCommitObject(root, commit) : candidates?.find(item => item.name === branch);
   if (!source) throw new Error(`The selected ${isRemote ? 'remote' : 'local'} branch is no longer available.`);
-  if (branch.startsWith('-') && mode === 'switch') throw new Error('This name cannot be checked out as a local branch.');
+  if (mode === 'switch' && branch?.startsWith('-')) throw new Error('This name cannot be checked out as a local branch.');
   const selectedName = mode === 'switch' ? branch : newBranch;
   const registered = mode !== 'detach' && trees.find(tree => tree.branch === selectedName);
   if (mode === 'checkout') {

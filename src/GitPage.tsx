@@ -1,7 +1,7 @@
 import {useCallback, useEffect, useState} from 'react';
 import type {Project} from '../shared/types';
 import type {GitBranches as BranchSnapshot} from '../shared/gitBranches';
-import type {GitWorktreeBranch} from '../shared/gitWorktreeCreate';
+import type {GitWorktreeSource} from '../shared/gitWorktreeCreate';
 import type {GitIntegrationDialogAction,GitIntegrationResult} from '../shared/gitIntegration';
 import type {GitStashPreview} from '../shared/gitStash';
 import type {GitCommitFilePreview} from '../shared/gitCommitPreview';
@@ -101,7 +101,7 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
   const [integration,setIntegration]=useState<GitIntegrationDialogAction|null>(null);
   const [headerActions,setHeaderActions]=useState<HTMLSpanElement|null>(null);
   const [branches,setBranches]=useState<BranchSnapshot>();
-  const [worktreeBranch,setWorktreeBranch]=useState<GitWorktreeBranch|null>(null);
+  const [worktreeSource,setWorktreeSource]=useState<GitWorktreeSource|null>(null);
   const [branchError,setBranchError]=useState('');
   const [detail,setDetail]=useState<{view:GitView;visible:boolean}>({view:'Status',visible:true});
   const tab=detail.visible?detail.view:null;
@@ -198,7 +198,7 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
       {root && projectId && <>
         {branchError && <p className="git-error" role="alert">{branchError} <button onClick={refresh}>Retry</button></p>}
         {branches && <GitBranches projectId={projectId} branches={branches} onChanged={refresh}
-          onWorktree={setWorktreeBranch}
+          onWorktree={setWorktreeSource}
           onSwitched={()=>openTab('Status')} onPush={()=>setPushOpen(true)} onIntegration={setIntegration} notify={notify}/>}
       </>}
       {root && projectId && <GitCommandHistory projectId={projectId} root={root} limit={commandHistoryLimit}/>}
@@ -225,14 +225,14 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
           onSettings={()=>setSettings(true)} notify={notify}/>
       </div>
       {tab==='History'&&<GitHistory projectId={projectId} selectedSha={committedSha} refreshKey={revision}
-        branches={branches} onSelect={setCommittedSha} onResult={integrationFinished} onIntegration={setIntegration}
+        branches={branches} onSelect={setCommittedSha} onWorktree={setWorktreeSource} onResult={integrationFinished} onIntegration={setIntegration}
         onOpenPreview={file=>onSnapshotPreview(activeProject,root,file)} notify={notify}/>}
       {!detachedWindow && tab && <ResizeHandle width={detailWidth} onResize={next=>onDetailResize(tab,next)} label="Resize Git detail pane"/>}
     </section>}
-    {worktreeBranch && branches && projectId && root && <GitWorktreeCreateDialog
-      projectId={projectId} root={root} branch={worktreeBranch} branches={branches} onClose={()=>setWorktreeBranch(null)}
+    {worktreeSource && projectId && root && <GitWorktreeCreateDialog
+      projectId={projectId} root={root} source={worktreeSource} branches={branches} onClose={()=>setWorktreeSource(null)}
       onCreated={result=>{
-        setWorktreeBranch(null);
+        setWorktreeSource(null);
         refresh();
         if(result.project)onOpenWorktree(result.project);
         if(result.openError)notify('warning','Worktree created at '+result.path+'. File: '+result.openError);

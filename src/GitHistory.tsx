@@ -13,11 +13,12 @@ import GitHistoryGraph from './GitHistoryGraph';
 import './GitHistory.css';
 
 type CommitAction = 'checkout' | 'reset' | 'revert' | 'cherry-pick';
-type MenuAction = CommitAction | 'merge' | 'rebase' | 'short' | 'full';
+type MenuAction = CommitAction | 'worktree' | 'merge' | 'rebase' | 'short' | 'full';
 function commitMenu({sha, parents}: GitGraphCommit): RevuContextMenuItem<MenuAction>[] {
   const mainline = parents.length > 1 ? ['-m','1'] : [];
   return [
     {id:'checkout', label:commitActionLabels.checkout, title:'git checkout -b <new branch name> ' + sha},
+    {id:'worktree', label:'Worktree from this commit', title:'git worktree add --detach <directory> ' + sha},
     {id:'reset', label:commitActionLabels.reset, title:formatGitCommand(['reset','--soft',sha])},
     {id:'revert', label:commitActionLabels.revert, title:formatGitCommand(['revert','-n',...mainline,sha])},
     {id:'cherry-pick', label:commitActionLabels['cherry-pick'], title:formatGitCommand(['cherry-pick','-n',...mainline,sha])},
@@ -34,13 +35,14 @@ interface HistoryProps {
   refreshKey: number;
   branches?: GitBranches;
   onSelect: (sha: string | null) => void;
+  onWorktree: (commit: Pick<GitGraphCommit,'sha'|'shortSha'>) => void;
   onIntegration: (action: GitIntegrationDialogAction) => void;
   onResult: (result: GitIntegrationResult) => void;
   onOpenPreview: (file: GitCommitFilePreview) => void;
   notify: (level:'info'|'warning'|'error', message:string) => void;
 }
 
-export default function GitHistory({projectId, selectedSha, refreshKey, branches, onSelect, onIntegration, onResult, onOpenPreview, notify}: HistoryProps) {
+export default function GitHistory({projectId, selectedSha, refreshKey, branches, onSelect, onWorktree, onIntegration, onResult, onOpenPreview, notify}: HistoryProps) {
   const [selected, setSelected] = useState<GitGraphCommit | null>(null);
   const [dialog, setDialog] = useState<{type:CommitAction; sha:string; parents:ChangeList['parents']; branches:GitBranches} | null>(null);
   const menuId = useRef(0);
@@ -58,6 +60,8 @@ export default function GitHistory({projectId, selectedSha, refreshKey, branches
       if (action === 'short' || action === 'full') {
         if (!await window.revu.copyText(action === 'short' ? commit.shortSha : commit.sha))
           throw new Error('Could not copy the commit SHA.');
+      } else if (action === 'worktree') {
+        onWorktree({sha:commit.sha, shortSha:commit.shortSha});
       } else if (action === 'merge' || action === 'rebase') {
         onIntegration({type:action, target:commit.sha, targetKind:'commit'});
       } else {

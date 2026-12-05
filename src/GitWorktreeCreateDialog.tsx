@@ -1,7 +1,7 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
 import type {GitBranches} from '../shared/gitBranches';
 import {formatGitCommand, type GitWorktreeCreateResult} from '../shared/gitPage';
-import {worktreeCreateCommand, type GitWorktreeBranch, type GitWorktreeCreateRequest} from '../shared/gitWorktreeCreate';
+import {worktreeCreateCommand, type GitWorktreeSource, type GitWorktreeCreateRequest} from '../shared/gitWorktreeCreate';
 import GitDialog, {gitErrorText} from './GitDialog';
 import {RowSwitch} from './GitPushDialog';
 import './GitWorktreeCreateDialog.css';
@@ -10,8 +10,8 @@ type Mode = GitWorktreeCreateRequest['mode'];
 interface Props {
   projectId:string;
   root:string;
-  branch:GitWorktreeBranch;
-  branches:GitBranches;
+  source:GitWorktreeSource;
+  branches?:GitBranches;
   onClose:()=>void;
   onCreated:(result:GitWorktreeCreateResult)=>void;
 }
@@ -30,28 +30,30 @@ function compactPath(path:string, windows:boolean) {
   return '...'+slash+parts.slice(-2).join(slash)+(path.endsWith(slash)?slash:'');
 }
 
-export default function GitWorktreeCreateDialog({projectId, root, branch, branches, onClose, onCreated}:Props) {
+export default function GitWorktreeCreateDialog({projectId, root, source, branches, onClose, onCreated}:Props) {
   const windows=/^(?:[a-z]:|\\\\|\/\/)/i.test(root);
   const repo=splitPath(root,windows);
-  const remote='remote' in branch ? branch.remote : undefined;
-  const initialMode=remote===undefined ? 'switch' : 'detach';
+  const remote='remote' in source ? source.remote : undefined;
+  const commit='shortSha' in source ? source : undefined;
+  const name='name' in source ? source.name : source.shortSha;
+  const initialMode=commit || remote!==undefined ? 'detach' : 'switch';
   const [mode,setMode]=useState<Mode>(initialMode);
-  const [newBranch,setNewBranch]=useState(remote===undefined ? branch.name+'-new' : branch.name);
+  const [newBranch,setNewBranch]=useState(remote===undefined ? name+'-new' : name);
   const [track,setTrack]=useState(true);
   const [open,setOpen]=useState(true);
   const [folder,setFolder]=useState<{parent:string} & Partial<Record<Mode,string>>>({parent:repo.parent});
   const checkout=mode==='checkout';
-  const suggestedLeaf=(repo.leaf || 'worktree')+'-'+(checkout ? newBranch : branch.name).replaceAll('/','-')+(mode==='detach' ? '-detach' : '');
+  const suggestedLeaf=(repo.leaf || 'worktree')+'-'+(checkout ? newBranch : name).replaceAll('/','-')+(mode==='detach' ? '-detach' : '');
   const destination=folder.parent+(folder[mode] ?? suggestedLeaf);
-  const request=useMemo<GitWorktreeCreateRequest>(()=>({mode,branch:branch.name,remote,destination,newBranch,
-    track:remote!==undefined && checkout ? track : undefined}),
-    [mode,branch.name,remote,destination,newBranch,checkout,track]);
+  const request=useMemo<GitWorktreeCreateRequest>(()=>({mode,destination,newBranch,
+    ...(commit ? {commit:commit.sha} : {branch:name,remote,track:remote!==undefined && checkout ? track : undefined})}),
+    [mode,commit,name,remote,destination,newBranch,checkout,track]);
   const [validation,setValidation]=useState<{request:GitWorktreeCreateRequest; error:string|null}>();
   const [attempt,setAttempt]=useState(0);
   const [actionError,setActionError]=useState('');
   const [busy,setBusy]=useState(false);
   const running=useRef(false);
-  const duplicate=checkout && branches.local.some(item=>item.name===newBranch);
+  const duplicate=checkout && branches?.local.some(item=>item.name===newBranch);
   const localError=duplicate ? 'Branch already exists.' : checkout && !newBranch ? 'Enter a new branch name.' : '';
   useEffect(()=>{
     if(localError)return;
@@ -68,9 +70,9 @@ export default function GitWorktreeCreateDialog({projectId, root, branch, branch
   const checked=validation?.request===request;
   const error=actionError || localError || (checked ? validation.error : '');
   const ready=!localError && checked && !validation.error;
-  const args=worktreeCreateCommand(request,branch);
-  const source=args[args.length-1];
-  const label=remote===undefined ? branch.name : remote+'/'+branch.name;
+  const args=worktreeCreateCommand(request,source);
+  const startPoint=args[args.length-1];
+  const label=remote===undefined ? name : remote+'/'+name;
   let note='Use the selected local branch';
   if(mode==='detach')note='Detach at '+label;
   if(checkout)note=remote!==undefined && track ? 'Create a branch tracking '+label : 'Create a new branch from '+label;
@@ -103,7 +105,7 @@ export default function GitWorktreeCreateDialog({projectId, root, branch, branch
     }
     finally{running.current=false;setBusy(false);}
   }
-  return <GitDialog title="Worktree" size="worktree" busy={busy} onClose={onClose} note={note}>
+  return <GitDialog title="Worktree" size="worktree" busy={busy} onClose={onClose} note={note} noteTitle={commit?.sha}>
     <div className="git-branch-dialog-body">
       <fieldset className="git-branch-command git-worktree-create-command" aria-label="Command preview" disabled={busy}>
         <div className="git-worktree-command-scroll">
@@ -131,7 +133,7 @@ export default function GitWorktreeCreateDialog({projectId, root, branch, branch
           </span>
           {/\s/.test(destination) && <code>"</code>}
         </span>
-        <code className="git-worktree-source" title={source}>{formatGitCommand([source]).slice(4)}</code>
+        <code className="git-worktree-source" title={startPoint}>{commit?.shortSha ?? formatGitCommand([startPoint]).slice(4)}</code>
         </div>
         <button type="button" className="git-worktree-select" onClick={()=>void selectParent()}>Select</button>
       </fieldset>

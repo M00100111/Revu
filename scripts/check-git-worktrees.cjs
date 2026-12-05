@@ -175,24 +175,47 @@ async function run(win) {
   const checkbox=createPanel+' [role="switch"][aria-label="Open"]';
   const executeReady=()=>evaluate(css=>[...document.querySelectorAll(css+' button')].some(button=>
     button.textContent.trim()==='Execute' && !button.disabled),createPanel);
-  async function branchMenu(area,name){
-    const row='section[aria-label="'+area+'"] [data-branch="'+name+'"]';
+  async function contextMenu(row){
     await until(()=>evaluate(css=>{
       const item=document.querySelector(css);
       if(!item)return false;
       item.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:100,clientY:100}));
       return true;
-    },row),'branch row '+area+'/'+name);
-    await until(()=>evaluate(()=>!!document.querySelector('[role="menuitem"]')),'branch menu');
+    },row),'context menu for '+row);
+    await until(()=>evaluate(()=>!!document.querySelector('[role="menuitem"]')),'context menu');
     return evaluate(()=>[...document.querySelectorAll('[role="menuitem"]')].map(item=>item.textContent));
   }
   async function createDialog(area,name){
-    const labels=await branchMenu(area,name);
+    const labels=await contextMenu('section[aria-label="'+area+'"] [data-branch="'+name+'"]');
     assert.equal(labels[labels.indexOf('Checkout')+1],'Worktree');
     await click('[role="menuitem"]','Worktree');
     await until(()=>evaluate(()=>!!document.querySelector('input[aria-label="Worktree path"]')),'creation dialog');
   }
   const sourcePath=join(profile,basename(root)+'-topic-mod-tests');
+  const sha=git('rev-parse','HEAD');
+  const short=git('rev-parse','--short',sha);
+  await click('[aria-label="Git view"] button','History');
+  const historyLabels=await contextMenu('.git-commit-row[data-sha="'+sha+'"]');
+  assert.equal(historyLabels[historyLabels.indexOf('Checkout from this commit')+1],'Worktree from this commit');
+  await click('[role="menuitem"]','Worktree from this commit');
+  await until(()=>evaluate(()=>!!document.querySelector('.git-worktree-source')),'History creation dialog');
+  assert.deepEqual(await evaluate(()=>{
+    const source=document.querySelector('.git-worktree-source');
+    return [source.textContent,source.title,document.querySelector('.git-dialog-note').title];
+  }),[short,sha,sha]);
+  const historyLeaf=basename(root)+'-'+short;
+  assert.equal(normalize(await fieldValue('Worktree path')),join(profile,historyLeaf+'-detach'));
+  await click(createPanel+' button','Checkout');
+  assert.equal(await fieldValue('New branch name'),short+'-new');
+  assert.equal(await evaluate(()=>!!document.querySelector('dialog [aria-label="Track"]')),false);
+  const historyPath=join(profile,historyLeaf+'-new');
+  assert.equal(normalize(await fieldValue('Worktree path')),historyPath);
+  await click(checkbox);
+  await execute('Worktree');
+  assert.equal(git('-C',historyPath,'rev-parse','HEAD'),sha);
+  assert.equal(git('-C',historyPath,'symbolic-ref','--short','HEAD'),short+'-new');
+  assert.equal(projectOpen(historyPath),false);
+  assert.equal(await evaluate(()=>!!document.querySelector('.git-detail[aria-label="History"]')),true);
   await createDialog('Remotes','origin/main');
   const trackSwitch=createPanel+' [role="switch"][aria-label="Track"]';
   const remotePath=join(profile,basename(root)+'-main-detach');
