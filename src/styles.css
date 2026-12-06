@@ -73,12 +73,11 @@ button, input, label, .tab-bar, .project-bar, .tab, .project-tab, .project-dropd
   :is(:scope, *)[data-scrollbar-hover="horizontal"]::-webkit-scrollbar-thumb:horizontal { background: light-dark(#bdbdbd, #555); }
 }
 .file-tree { padding: 0; margin: 0; list-style: none; }
-.tree-row { display: flex; align-items: center; gap: 7px; width: 100%; height: 31px; text-align: left; font-size: 12px; padding-right: 8px; border-radius: 4px; }
+.tree-row { display: grid; grid-template-columns: 12px 15px minmax(0,1fr); align-items: center; gap: 6px; width: 100%; height: 31px; text-align: left; font-size: 12px; padding-right: 8px; border-radius: 4px; }
 .tree-row span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tree-row svg, .tree-row .app-icon { color: var(--muted); }
 .tree-row:hover { background: var(--hover); }
 .tree-row.active { background: var(--active); }
-.directory-row { gap: 5px; }
 .tree-note { color: var(--muted); font-size: 11px; padding: 8px 20px; }
 .sidebar-empty { margin: 0; padding: 20px 21px; color: var(--muted); font-size: 12px; }
 .main { display: flex; flex: 1; min-width: 0; flex-direction: column; background: var(--bg); }
@@ -128,6 +127,7 @@ kbd { font: inherit; border: 1px solid var(--border); border-radius: 3px; paddin
 .project-tree { margin-bottom: 4px; }
 .project-tree > summary { display: flex; align-items: center; gap: 6px; padding: 6px 7px; cursor: pointer; list-style: none; }
 .sidebar-top-entry > summary:hover { background: var(--hover); border-radius: 4px; }
+.sidebar-top-entry > summary.active { background: var(--active); border-radius: 4px; }
 .project-tree > summary::-webkit-details-marker { display: none; }
 .project-tree > summary > .app-icon:first-child { transform: rotate(-90deg); }
 .project-tree[open] > summary > .app-icon:first-child { transform: none; }

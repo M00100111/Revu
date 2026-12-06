@@ -12,6 +12,7 @@ import type {CiteRequest} from '../shared/citations';
 import { moveFileSidebarItem, OPEN_EDITORS_KEY, reconcileFileSidebarOrder } from './fileSidebarOrder';
 
 type SidebarEditorTab = EditorTabItem & {file?: Pick<OpenFile,'project'|'path'>};
+type SidebarSelection = {kind:'tree';projectId:string;path:string} | {kind:'editor';id:string} | {kind:'header'};
 
 const savedOrder=()=>{
   try{
@@ -33,6 +34,12 @@ export default function FileSidebar({width,projects,projectsLoaded,tabs,activeId
 }){
   const rootsKey=projects.map(project=>project.root).join('\0');
   const revealRoot=useFileTreeReveal(target);
+  const [selection,setSelection]=useState<SidebarSelection|null>(null);
+  useEffect(()=>{
+    if(target)setSelection(target.projectId===null?{kind:'header'}:{kind:'tree',projectId:target.projectId,path:target.path});
+  },[target]);
+  const selected=selection??(activeFile?{kind:'tree',projectId:activeFile.project.id,path:activeFile.path}:
+    {kind:'editor',id:activeId});
   const [historyOpen,setHistoryOpen]=useState(false);
   const [recent,setRecent]=useState<string[]>([]);
   const historyRef=useRef<HTMLDivElement>(null);
@@ -84,8 +91,8 @@ export default function FileSidebar({width,projects,projectsLoaded,tabs,activeId
   const dragClass=(key:string)=>'sidebar-top-entry '+(dragged===key?'dragging ':'')+
     (drop?.key===key?(drop.after?'drop-after':'drop-before'):'');
   const editorRow=(tab:SidebarEditorTab,showProject:boolean)=><button key={tab.id}
-    className={'open-editor-row '+(activeId===tab.id?'active':'')} title={tab.title}
-    onClick={()=>onSelectTab(tab)} onDoubleClick={()=>onKeep(tab.id)}
+    className={'open-editor-row '+(selected.kind==='editor'&&selected.id===tab.id?'active':'')} title={tab.title}
+    onClick={()=>{setSelection({kind:'editor',id:tab.id});onSelectTab(tab);}} onDoubleClick={()=>onKeep(tab.id)}
     onContextMenu={async event=>{
       const {file}=tab;
       if(!file)return;
@@ -108,7 +115,8 @@ export default function FileSidebar({width,projects,projectsLoaded,tabs,activeId
   const openEditors=<details key={OPEN_EDITORS_KEY} className={dragClass(OPEN_EDITORS_KEY)} open={!openEditorsCollapsed}
     onToggle={event=>setOpenEditorsCollapsed(!event.currentTarget.open)}
     >
-    <summary className="workspace-name" ref={target?.projectId===null?revealRoot:undefined} draggable onDragStart={event=>beginDrag(event,OPEN_EDITORS_KEY)}
+    <summary className={'workspace-name'+(selected.kind==='header'?' active':'')} onClick={()=>setSelection({kind:'header'})}
+      ref={target?.projectId===null?revealRoot:undefined} draggable onDragStart={event=>beginDrag(event,OPEN_EDITORS_KEY)}
       onDragOver={event=>dragOver(event,OPEN_EDITORS_KEY)} onDrop={event=>finishDrop(event,OPEN_EDITORS_KEY)}
       onDragEnd={()=>{setDragged(null);setDrop(null);}}>
       <Icon name="down" size={12}/><Icon name="openEditors" size={15}/><span>Open Editors</span>
@@ -117,7 +125,9 @@ export default function FileSidebar({width,projects,projectsLoaded,tabs,activeId
   const projectEntry=(project:Project)=><details className={dragClass(project.root)+' project-tree'} key={project.root}
     open={!collapsedProjects.has(project.root)} onToggle={event=>onProjectToggle(project.root,event.currentTarget.open)}
     >
-    <summary className="workspace-name" title={project.root} draggable ref={target?.projectId===project.id&&!target.path?revealRoot:undefined}
+    <summary className={'workspace-name'+(selected.kind==='tree'&&selected.projectId===project.id&&selected.path===''?' active':'')}
+      onClick={()=>setSelection({kind:'tree',projectId:project.id,path:''})}
+      title={project.root} draggable ref={target?.projectId===project.id&&!target.path?revealRoot:undefined}
       onDragStart={event=>beginDrag(event,project.root)} onDragEnd={()=>{setDragged(null);setDrop(null);}}
       onDragOver={event=>dragOver(event,project.root)} onDrop={event=>finishDrop(event,project.root)}
       onContextMenu={async event=>{
@@ -128,7 +138,8 @@ export default function FileSidebar({width,projects,projectsLoaded,tabs,activeId
         if(action==='collapseAll')onCollapseAllSubfolders(project,'');
       }}><Icon name="down" size={12}/><Icon name="folder" size={15}/><span>{project.name}</span></summary>
     <FileTree projectId={project.id} projectRoot={project.root} onCite={onCite} target={target?.projectId===project.id?target:undefined}
-      activePath={activeFile?.project.id===project.id?activeFile.path:null}
+      activePath={selected.kind==='tree'&&selected.projectId===project.id?selected.path:null}
+      onSelect={path=>setSelection({kind:'tree',projectId:project.id,path})}
       onOpen={(path,keep)=>onOpenFile(project,path,keep)} onError={onError}
       expandedDirectories={expandedDirectories} onDirectoryToggle={onDirectoryToggle}
       onExpandAllSubfolders={path=>onExpandAllSubfolders(project,path)}

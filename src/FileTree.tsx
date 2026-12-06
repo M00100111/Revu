@@ -7,14 +7,15 @@ import { showContextMenu } from './ContextMenu';
 import type {CiteRequest} from '../shared/citations';
 type Props = {
   projectId: string; projectRoot:string; activePath: string | null;
+  onSelect:(path:string)=>void;
   onOpen: (path: string,keep:boolean) => void; onError: (message: string) => void;
   expandedDirectories: ReadonlySet<string>; onDirectoryToggle: (key: string) => void;
   onExpandAllSubfolders:(path:string)=>void;onCollapseAllSubfolders:(path:string)=>void;
   path?: string; depth?: number;
   onCite:(request:CiteRequest)=>void;target?:{path:string;token:number;fromEditor?:boolean};
 };
-export default function FileTree({ projectId, projectRoot, activePath, onOpen, onError, expandedDirectories, onDirectoryToggle,
-  onExpandAllSubfolders, onCollapseAllSubfolders,onCite,target, path = '', depth = 0 }: Props) {
+export default function FileTree({ projectId, projectRoot, activePath, onSelect, onOpen, onError, expandedDirectories, onDirectoryToggle,
+  onExpandAllSubfolders, onCollapseAllSubfolders,onCite,target, path = '', depth = 1 }: Props) {
   const [entries,setEntries]=useState<Entry[]>([]);
   const revealRow=useFileTreeReveal(target);
   const [status,setStatus]=useState('Loading…');
@@ -34,13 +35,14 @@ export default function FileTree({ projectId, projectRoot, activePath, onOpen, o
       const entryPath=path?path+'/'+entry.name:entry.name;
       return entry.kind==='directory'
         ? <Directory key={entry.name} projectId={projectId} projectRoot={projectRoot} name={entry.name} path={entryPath}
-          depth={depth} activePath={activePath} onOpen={onOpen} onError={onError} onCite={onCite} target={target}
+          depth={depth} activePath={activePath} onSelect={onSelect} onOpen={onOpen} onError={onError} onCite={onCite} target={target}
             expandedDirectories={expandedDirectories} onDirectoryToggle={onDirectoryToggle}
             onExpandAllSubfolders={onExpandAllSubfolders} onCollapseAllSubfolders={onCollapseAllSubfolders}/>
         : <li key={entry.name}><button className={'tree-row '+(activePath===entryPath?'active':'')}
             ref={target?.path===entryPath?revealRow:undefined}
             onContextMenu={async event=>{if(await showContextMenu(event,[{id:'cite',label:'Cite'}]))onCite({projectId,path:entryPath});}}
-            style={{paddingLeft:16+depth*14}} title={entryPath} onClick={event=>onOpen(entryPath,event.detail>=2)}>
+            style={{paddingLeft:7+depth*14}} title={entryPath} onClick={event=>{onSelect(entryPath);onOpen(entryPath,event.detail>=2);}}>
+            <span aria-hidden="true"/>
             <Icon name="file" size={15}/><span>{entry.name}</span>
           </button></li>;
     })}
@@ -50,9 +52,9 @@ function Directory(props:Props & {name:string;path:string;depth:number}){
   const key=props.projectRoot+'\n'+props.path;
   const expanded=props.expandedDirectories.has(key);
   const revealRow=useFileTreeReveal(props.target);
-  return <li><button className={'tree-row directory-row '+(props.target?.path===props.path?'active':'')} style={{paddingLeft:8+props.depth*14}}
+  return <li><button className={'tree-row directory-row '+(props.activePath===props.path?'active':'')} style={{paddingLeft:7+props.depth*14}}
     ref={props.target?.path===props.path?revealRow:undefined}
-    aria-expanded={expanded} onClick={()=>props.onDirectoryToggle(key)} onContextMenu={async event=>{
+    aria-expanded={expanded} onClick={()=>{props.onSelect(props.path);props.onDirectoryToggle(key);}} onContextMenu={async event=>{
       event.stopPropagation();const action=await showContextMenu(event,[{id:'cite',label:'Cite'},{id:'expandAll',label:'Expand Subfolders',separatorBefore:true},{id:'collapseAll',label:'Collapse Subfolders'}] as const);
       if(action==='cite')props.onCite({projectId:props.projectId,path:props.path,directory:true});
       if(action==='expandAll')props.onExpandAllSubfolders(props.path);
