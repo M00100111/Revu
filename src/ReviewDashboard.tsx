@@ -100,13 +100,14 @@ function alignReviewActions(list:HTMLDivElement|null){
   return ()=>observer.disconnect();
 }
 
-export default function ReviewDashboard({projects,documents,snapshots,statuses,filter,selected,revealTarget,expandedRecords,onToggleReviewPreview,width,onResize,onOpen,onGoto=onOpen,onOpenSnapshot,onAction,onBulk,onFileBulk,onFilterChange,onSelectedChange,split,onSplitChange,chunkWidth,onChunkResize,pinsByFile,keptIds,onPinAction,onPinSource,onRevealPin,detachedWindow,onToggleWindow}:{
+export default function ReviewDashboard({projects,documents,snapshots,statuses,filter,selected,revealTarget,expandedRecords,onToggleReviewPreview,width,onResize,onOpen,onGoto=onOpen,onChunkGoto,onOpenSnapshot,onAction,onBulk,onFileBulk,onFilterChange,onSelectedChange,split,onSplitChange,chunkWidth,onChunkResize,pinsByFile,keptIds,onPinAction,onPinSource,onRevealPin,detachedWindow,onToggleWindow}:{
   projects:Project[];documents:OpenFile[];statuses:Record<string,ProjectStatus>;
   snapshots:OpenFile[];
   filter:string;selected:string;
   revealTarget:{fileId:string;itemId:string;token:number}|null;
   expandedRecords:ReadonlySet<string>;onToggleReviewPreview:(file:OpenFile,itemId:string,line:number)=>void;
   width:number;onResize:(width:number)=>void;onOpen:(project:Project,path:string,line?:number)=>void;
+  onChunkGoto:(file:OpenFile,itemId:string,line:number)=>void;
   onGoto?:(project:Project,path:string,line?:number)=>void;detachedWindow?:Window|null;onToggleWindow?:()=>void;
   onOpenSnapshot:(fileId:string)=>void;
   onAction:ActionHandler;onBulk:(projectIds:string[],action:ReviewBulkAction)=>void;
@@ -238,15 +239,16 @@ export default function ReviewDashboard({projects,documents,snapshots,statuses,f
                 {item.reference.note&&<div className="code-pin-notes">{item.reference.note}</div>}
               </div>;
             }
+            const reveal=()=>onChunkGoto(currentFile,item.id,item.line);
             const record='decision' in item;
             const expanded=record&&expandedRecords.has(item.id);
             const notes=currentChunks?.notes.get(item.id);
-            return <div className={'dashboard-chunk '+(active?'active':'')} data-panel-anchor={item.id} key={item.id} ref={setRef}>
+            return <div className={'dashboard-chunk '+item.kind+' '+(active?'active':'')} data-panel-anchor={item.id} key={item.id} ref={setRef}>
               <ReviewActions file={currentFile} item={item} onAction={onAction}
                 detailsExpanded={expanded} onToggleDetails={record?()=>onToggleReviewPreview(currentFile,item.id,item.line):undefined}
-                onReveal={()=>onGoto(current.project,current.path,item.line)}/>
+                onReveal={reveal}/>
               <button className="chunk-preview" title="Go to code"
-                onClick={()=>onGoto(current.project,current.path,item.line)}>
+                onClick={reveal}>
                 <span className="removed">{firstPreviewLine(item.oldText)?'- '+firstPreviewLine(item.oldText):''}</span>
                 <span className="added">{firstPreviewLine(item.newText)?'+ '+firstPreviewLine(item.newText):''}</span>
               </button>

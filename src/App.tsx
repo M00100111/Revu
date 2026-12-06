@@ -9,6 +9,8 @@ import {commitPreviewLabels,type GitCommitFilePreview} from '../shared/gitCommit
 import { useWorkspace } from './useWorkspace';
 import EditorArea from './EditorArea';
 import FileSidebar from './FileSidebar';
+import {moveFileSidebarItem,reconcileFileSidebarOrder} from './fileSidebarOrder';
+
 import Icon from './Icon';
 import Sidebar, { type Panel } from './Sidebar';
 import TabBar, { type EditorTabItem, type TabContextAction } from './TabBar';
@@ -61,6 +63,13 @@ const savedFontSize=()=>{
 const savedColor=(key:string,fallback:string)=>{
   const value=localStorage.getItem(key)?.toUpperCase();
   return value&&/^#[0-9A-F]{6}$/.test(value)?value:fallback;
+};
+
+const savedSidebarOrder=()=>{
+  try{
+    const value=JSON.parse(localStorage.getItem('revu-file-sidebar-order')??'[]');
+    return Array.isArray(value)?value.filter((item:unknown)=>typeof item==='string'):[];
+  }catch{return [];}
 };
 
 export default function App(){
@@ -207,6 +216,15 @@ export default function App(){
   const clearNotifications=useCallback(()=>setNotifications([]),[]);
   const workspace=useWorkspace(notifyError,notifyWarning,keepTab);
   const {projects,projectsLoaded,documents,statuses,tick}=workspace;
+  const [savedOrder,setSavedOrder]=useState<string[]>(savedSidebarOrder);
+  const displayOrder=useMemo(()=>reconcileFileSidebarOrder(savedOrder,projects.map(project=>project.root)),[savedOrder,projects]);
+  useEffect(()=>{
+    if(!projectsLoaded)return;
+    localStorage.setItem('revu-file-sidebar-order',JSON.stringify(displayOrder));
+    if(displayOrder.length!==savedOrder.length||displayOrder.some((key,index)=>key!==savedOrder[index]))setSavedOrder(displayOrder);
+  },[projectsLoaded,displayOrder,savedOrder]);
+  const projectByRoot=new Map(projects.map(project=>[project.root,project]));
+  const displayProjects=displayOrder.map(key=>projectByRoot.get(key)).filter((project):project is Project=>!!project);
   const selectedGitProject=projects.find(project=>project.root===gitProjectRoot)??projects[0];
   useEffect(()=>{
     if(!projectsLoaded)return;
@@ -490,13 +508,16 @@ export default function App(){
       showFile(file,mode);if(line)setReveal({id:file.id,line});
     }catch(error){notifyError(errorMessage(error));}
   }
-  function revealListedPin(file:OpenFile,pin:PinPlacement){
+  function showReviewFile(file:OpenFile){
     showEditor();
     const snapshot=toolDocuments.find(document=>document.id===file.id&&document.snapshotFile);
     if(snapshot)selectToolDocument(snapshot);
     else{
       showFile(file);
     }
+  }
+  function revealListedPin(file:OpenFile,pin:PinPlacement){
+    showReviewFile(file);
     setReveal({id:file.id,line:pin.line,pinId:pin.id});
   }
   function toggleEditorTarget(key:string,project?:Project,path=''){
@@ -701,7 +722,8 @@ export default function App(){
     <NotificationCenter notifications={notifications} open={notificationsOpen}
       onClose={()=>setNotificationsOpen(false)} onDismissToast={dismissToast}
       onDelete={deleteNotification} onActivate={activateNotification} onReadAll={readAllNotifications} onClear={clearNotifications}/>
-    {panel==='files'&&<FileSidebar width={sidebarWidth} projects={projects} projectsLoaded={projectsLoaded}
+    {panel==='files'&&<FileSidebar width={sidebarWidth} projects={displayProjects} order={displayOrder}
+      onMove={(source,target,after)=>setSavedOrder(moveFileSidebarItem(displayOrder,source,target,after))}
       tabs={editorTabs} activeFile={activeFile} activeId={activeId} onCite={cite} target={treeTarget}
       mixed={mixed} picking={picking} collapsedProjects={collapsedProjects} expandedDirectories={expandedDirectories}
       onResize={resizeSidebar} onAddFolder={addFolder} onSelectTab={selectEditorTab} onKeep={keepTab}
@@ -719,6 +741,11 @@ export default function App(){
         void openFile(file.project,file.path,line);toggleReviewPreview(itemId);
       }}
       width={sidebarWidth} onResize={resizeSidebar} onOpen={openFile} onAction={workspace.act}
+      onChunkGoto={(file,itemId,line)=>{
+        showReviewFile(file);
+        focusReviewChunk(file,itemId);
+        setReveal({id:file.id,line});
+      }}
       onGoto={(project,path,line)=>{showEditor();void openFile(project,path,line);}}
       onOpenSnapshot={fileId=>{const document=toolDocuments.find(item=>item.id===fileId);if(document)selectToolDocument(document);}}
       onBulk={workspace.bulk} onFileBulk={workspace.bulkFile}
@@ -752,7 +779,7 @@ export default function App(){
     <main className="main">
       {(projects.length>0||toolDocuments.length>0)&&<>
         {showProjectBar&&<div className="project-bar"><div className="project-tabs" aria-label="Project tabs">
-          {projects.map(project=><button key={project.id} className={'project-tab '+(!otherSelected&&project.id===projectId?'active':'')}
+          {displayProjects.map(project=><button key={project.id} className={'project-tab '+(!otherSelected&&project.id===projectId?'active':'')}
             aria-pressed={!otherSelected&&project.id===projectId} onClick={()=>selectProject(project.id)} onDoubleClick={()=>toggleEditorTarget('project:'+project.id,project)} onContextMenu={event=>void projectMenu(event,project)}>
             <Icon name="projectFolder" size={14}/><span>{project.name}</span>
             {documents.some(file=>file.project.id===project.id&&file.dirty)&&<span className="dirty-dot"/>}
@@ -775,7 +802,7 @@ export default function App(){
       {activeFile?<>
         <div className="breadcrumb"><span>{activeFile.project.name}</span><span>/</span><span>{activeFile.path}</span></div>
         {(activeFile.reason||activeFile.diffError)&&<div className="review-warning">{activeFile.reason||activeFile.diffError}</div>}
-        <div className="editor-container"><EditorArea file={activeFile} dark={dark} editorRef={editorRef} onCite={cite}
+        <div className="editor-container"><EditorArea selectedChunkId={reviewReveal?.fileId===activeFile.id?reviewReveal.itemId:undefined} file={activeFile} dark={dark} editorRef={editorRef} onCite={cite}
           onStageFinished={(file,error)=>{
             signalGitIndexChange(file.project.id);
             if(error)notify('warning',error);
@@ -794,7 +821,7 @@ export default function App(){
       </>:activeToolDocument?<>
         <div className="breadcrumb"><span>{activeToolDocument.snapshotFile?.project.name??'Other'}</span><span>/</span><span>{activeToolDocument.gitSnapshot?.path??activeToolDocument.stagedPath??activeToolDocument.snapshotFile?.path??activeToolDocument.name}</span></div>
         <div className="editor-container">{activeToolDocument.snapshotFile
-          ?<EditorArea file={activeToolDocument.snapshotFile} dark={dark} editorRef={editorRef} fontSize={fontSize} tick={tick}
+          ?<EditorArea selectedChunkId={reviewReveal?.fileId===activeToolDocument.id?reviewReveal.itemId:undefined} file={activeToolDocument.snapshotFile} dark={dark} editorRef={editorRef} fontSize={fontSize} tick={tick}
             onAction={workspace.act} onReviewReveal={itemId=>{
               if(activeToolDocument.snapshotFile){showReview();focusReviewChunk(activeToolDocument.snapshotFile,itemId);}
             }} expandedRecords={expandedReviewRecords} onToggleReviewPreview={toggleReviewPreview}

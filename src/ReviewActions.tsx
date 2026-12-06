@@ -30,7 +30,9 @@ export function ReviewActions({file,item,onAction,onNavigate,navigationDisabled=
   const disabled=!!(file.computing||file.syncing||file.saving||file.diffError||file.syncError||file.reason);
   const label=item.kind[0].toUpperCase()+item.kind.slice(1);
   const reviewedLabel=record?`${label} · ${record.decision==='accepted'?'Accepted':'Rejected'}`:label;
-  return <div className={'review-actions '+(record?'reviewed':item.kind)}>
+  return <div className={'review-actions '+(record?'reviewed':item.kind)} onClick={event=>{
+    if(!(event.target as Element).closest('button,[role="button"]'))onReveal?.();
+  }}>
     {record&&onToggleDetails?<button className={'review-state review-record-toggle '+item.kind}
       aria-expanded={detailsExpanded} onClick={onToggleDetails}>
       {reviewedLabel}

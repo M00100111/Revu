@@ -17,10 +17,11 @@ const EDITOR_FONT="'Cascadia Code', Consolas, 'Courier New', monospace";
 const noPins:PinPlacement[]=[];
 type Portal={toolbarNode:HTMLElement;previewNode?:HTMLElement;item:Chunk|ReviewRecord|PinPlacement};
 
-export default function EditorArea({file,dark,editorRef,tick,onAction,onReviewReveal,expandedRecords,onToggleReviewPreview,reveal,fontSize,pins=noPins,keptIds,onPinAction,onPinSource,readOnly=false,onCite,onStageFinished}:{
+export default function EditorArea({selectedChunkId,file,dark,editorRef,tick,onAction,onReviewReveal,expandedRecords,onToggleReviewPreview,reveal,fontSize,pins=noPins,keptIds,onPinAction,onPinSource,readOnly=false,onCite,onStageFinished}:{
   file:OpenFile;dark:boolean;editorRef:MutableRefObject<monaco.editor.IStandaloneCodeEditor|null>;
   tick:number;onAction:ActionHandler;onReviewReveal:(itemId:string)=>void;
   expandedRecords:ReadonlySet<string>;onToggleReviewPreview:(itemId:string)=>void;
+  selectedChunkId?:string;
   reveal?:{line:number;lastLine?:number;href?:string;pinId?:string;diff?:DiffSnapshot};fontSize:number;pins?:PinPlacement[];keptIds:ReadonlySet<string>;readOnly?:boolean;onCite?:(request:CiteRequest)=>void;
   onPinAction:PinActionHandler;onPinSource:(pin:PinPlacement)=>void;
   onStageFinished?:(file:OpenFile,error?:string)=>void;
@@ -93,7 +94,7 @@ export default function EditorArea({file,dark,editorRef,tick,onAction,onReviewRe
           const position=file.model.getPositionAt(item.start);
           const line=Math.max(1,Math.min(file.model.getLineCount(),position.lineNumber));
           const record='decision' in item?item:null;
-          const node=document.createElement('div');node.className='inline-review '+(record?'reviewed':item.kind);
+          const node=document.createElement('div');node.className='inline-review '+item.kind+(record?' reviewed':'');
           if(workingChunks)node.dataset.chunkId=item.id;
           if(item.end>item.start){
             const end=file.model.getPositionAt(item.end);
@@ -158,6 +159,9 @@ export default function EditorArea({file,dark,editorRef,tick,onAction,onReviewRe
       editor.changeViewZones(accessor=>zones.forEach(id=>accessor.removeZone(id)));
     };
   },[editor,file.id,file.chunks,file.records,file.version,workingChunks,expandedRecords,editorLineHeight,pins,requestedPin]);
+  useEffect(()=>{
+    for(const portal of portals)portal.toolbarNode.parentElement?.classList.toggle('active',portal.item.id===selectedChunkId);
+  },[portals,selectedChunkId]);
   useEffect(()=>{
     if(!editor||!reveal||lastReveal.current===reveal)return;
     const go=()=>{

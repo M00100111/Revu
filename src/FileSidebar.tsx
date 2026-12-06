@@ -9,30 +9,22 @@ import ResizeHandle from './ResizeHandle';
 import ScrollbarScope from './ScrollbarScope';
 import { showContextMenu } from './ContextMenu';
 import type {CiteRequest} from '../shared/citations';
-import { moveFileSidebarItem, OPEN_EDITORS_KEY, reconcileFileSidebarOrder } from './fileSidebarOrder';
+import { OPEN_EDITORS_KEY } from './fileSidebarOrder';
 
 type SidebarEditorTab = EditorTabItem & {file?: Pick<OpenFile,'project'|'path'>};
 type SidebarSelection = {kind:'tree';projectId:string;path:string} | {kind:'editor';id:string} | {kind:'header'};
 
-const savedOrder=()=>{
-  try{
-    const value=JSON.parse(localStorage.getItem('revu-file-sidebar-order')??'[]');
-    return Array.isArray(value)?value.filter((item:unknown)=>typeof item==='string'):[];
-  }catch{return [];}
-};
-
-export default function FileSidebar({width,projects,projectsLoaded,tabs,activeId,activeFile,mixed,picking,collapsedProjects,
+export default function FileSidebar({width,projects,order,onMove,tabs,activeId,activeFile,mixed,picking,collapsedProjects,
   expandedDirectories,onResize,onAddFolder,onSelectTab,onKeep,onOpenFile,onCloseProject,onExpandAllSubfolders,onCollapseAllSubfolders,
   onProjectToggle,onDirectoryToggle,onError,onCite,target}:{
   onCite:(request:CiteRequest)=>void;target?:{projectId:string|null;path:string;token:number;fromEditor?:boolean};
-  width:number;projects:Project[];projectsLoaded:boolean;tabs:SidebarEditorTab[];activeId:string|null;activeFile?:OpenFile;mixed:boolean;picking:boolean;
+  width:number;projects:Project[];order:string[];onMove:(source:string,target:string,after:boolean)=>void;tabs:SidebarEditorTab[];activeId:string|null;activeFile?:OpenFile;mixed:boolean;picking:boolean;
   collapsedProjects:ReadonlySet<string>;expandedDirectories:ReadonlySet<string>;
   onResize:(width:number)=>void;onAddFolder:(root?:string)=>void;onSelectTab:(tab:EditorTabItem)=>void;onKeep:(id:string)=>void;
   onOpenFile:(project:Project,path:string,keep:boolean)=>void;onCloseProject:(project:Project)=>void;
   onExpandAllSubfolders:(project:Project,path:string)=>void;onCollapseAllSubfolders:(project:Project,path:string)=>void;
   onProjectToggle:(root:string,open:boolean)=>void;onDirectoryToggle:(key:string)=>void;onError:(message:string)=>void;
 }){
-  const rootsKey=projects.map(project=>project.root).join('\0');
   const revealRoot=useFileTreeReveal(target);
   const [selection,setSelection]=useState<SidebarSelection|null>(null);
   useEffect(()=>{
@@ -54,26 +46,11 @@ export default function FileSidebar({width,projects,projectsLoaded,tabs,activeId
     window.addEventListener('pointerdown',outside);window.addEventListener('keydown',escape);
     return()=>{live=false;window.removeEventListener('pointerdown',outside);window.removeEventListener('keydown',escape);};
   },[historyOpen,onError]);
-  const [order,setOrder]=useState(()=>{
-    const saved=savedOrder();return saved.length?saved:[OPEN_EDITORS_KEY];
-  });
   const [openEditorsCollapsed,setOpenEditorsCollapsed]=useState(()=>localStorage.getItem('revu-open-editors-collapsed')==='true');
   const [dragged,setDragged]=useState<string|null>(null);
   const [drop,setDrop]=useState<{key:string;after:boolean}|null>(null);
-  useEffect(()=>{
-    if(!projectsLoaded)return;
-    const roots=rootsKey?rootsKey.split('\0'):[];
-    setOrder(current=>{
-      const next=reconcileFileSidebarOrder(current,roots);
-      return next.length===current.length&&next.every((key,index)=>key===current[index])?current:next;
-    });
-  },[projectsLoaded,rootsKey]);
-  useEffect(()=>{
-    if(projectsLoaded)localStorage.setItem('revu-file-sidebar-order',JSON.stringify(order));
-  },[projectsLoaded,order]);
   useEffect(()=>localStorage.setItem('revu-open-editors-collapsed',String(openEditorsCollapsed)),[openEditorsCollapsed]);
   const projectByRoot=useMemo(()=>new Map(projects.map(project=>[project.root,project])),[projects]);
-  const orderedProjects=order.map(key=>projectByRoot.get(key)).filter((project):project is Project=>!!project);
   const beginDrag=(event:DragEvent<HTMLElement>,key:string)=>{
     event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',key);setDragged(key);
   };
@@ -85,7 +62,7 @@ export default function FileSidebar({width,projects,projectsLoaded,tabs,activeId
   };
   const finishDrop=(event:DragEvent<HTMLElement>,key:string)=>{
     event.preventDefault();
-    if(dragged)setOrder(current=>moveFileSidebarItem(current,dragged,key,drop?.key===key&&!!drop.after));
+    if(dragged)onMove(dragged,key,drop?.key===key&&!!drop.after);
     setDragged(null);setDrop(null);
   };
   const dragClass=(key:string)=>'sidebar-top-entry '+(dragged===key?'dragging ':'')+
@@ -106,7 +83,7 @@ export default function FileSidebar({width,projects,projectsLoaded,tabs,activeId
     if(!tabs.length)return <div className="open-editor-empty">No open editors</div>;
     if(mixed||tabs.every(tab=>tab.groupId===tabs[0].groupId))
       return <div className="open-editor-list">{tabs.map(tab=>editorRow(tab,mixed))}</div>;
-    return <div className="open-editor-groups">{[...orderedProjects,{id:null,name:'Other'}].map(group=>{
+    return <div className="open-editor-groups">{[...projects,{id:null,name:'Other'}].map(group=>{
       const items=tabs.filter(tab=>tab.groupId===group.id);
       return items.length?<section key={group.id??'other'}><div className="open-editor-project">{group.name}</div>
         <div className="open-editor-list">{items.map(tab=>editorRow(tab,false))}</div></section>:null;

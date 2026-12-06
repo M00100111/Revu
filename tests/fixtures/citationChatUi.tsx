@@ -20,7 +20,7 @@ function Fixture(){
       onOpenSettings={noop} onResize={noop} onResizeEnd={noop} notify={(_level,message)=>console.error(message)} onNotice={noop} onProjectAdded={project=>project}
       onOpenToolDetail={noop} onUpdateToolDetail={noop} onPinSession={noop} onShowPins={noop} onOpenCode={noop} onGoto={noop}/>
     <div style={{position:'absolute',right:0,top:0}}>
-      <FileSidebar width={250} projects={projects} projectsLoaded tabs={[...fileTabs,toolTab]} activeId="Test1" mixed={false}
+      <FileSidebar width={250} projects={projects} order={['open-editors',...projects.map(project=>project.root)]} onMove={noop} tabs={[...fileTabs,toolTab]} activeId="Test1" mixed={false}
         picking={false} collapsedProjects={new Set(projects.map(project=>project.root))} expandedDirectories={new Set()}
         onSelectTab={()=>console.error('Cite selected an editor')} onKeep={()=>console.error('Cite kept a preview')}
         onResize={noop} onAddFolder={noop} onOpenFile={noop} onCloseProject={noop} onExpandAllSubfolders={noop}
