@@ -186,8 +186,8 @@ export default function App(){
   },[focusWindow]);
   const cite=useCallback((request:CiteRequest)=>{setCiteRequest(request);showChat();},[showChat]);
   const notifyWarning=useCallback((message:string)=>notify('warning',message),[notify]);
-  const dismissToast=useCallback((id:string,markRead:boolean)=>setNotifications(current=>current.map(item=>
-    item.id===id?{...item,toast:false,read:item.read||markRead}:item)),[]);
+  const dismissToast=useCallback((id:string)=>setNotifications(current=>current.map(item=>
+    item.id===id?{...item,toast:false,read:true}:item)),[]);
   const deleteNotification=useCallback((id:string)=>setNotifications(current=>current.filter(item=>item.id!==id)),[]);
   const activateNotification=useCallback((id:string)=>{
     const notification=notifications.find(item=>item.id===id);

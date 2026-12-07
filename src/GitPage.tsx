@@ -17,7 +17,7 @@ import GitRepositorySettings from './GitRepositorySettings';
 import GitStatus from './GitStatus';
 import GitHistory from './GitHistory';
 import {signalGitIndexChange,useGitRefresh} from './useGitRefresh';
-import {useGitPreferences} from './gitPreferences';
+import {setGitPreference,useGitPreferences,type GitView} from './gitPreferences';
 import Icon from './Icon';
 import {PanelPortal} from './PanelPortal';
 import ProjectDropdown from './ProjectDropdown';
@@ -26,7 +26,6 @@ import ScrollbarScope from './ScrollbarScope';
 import './GitPage.css';
 
 type Notice=(level:'info'|'warning'|'error',message:string)=>void;
-type GitView='Status'|'History';
 interface GitPageProps {
   projects:Project[];
   projectId:string|null;
@@ -91,7 +90,7 @@ function useFetch(projectId:string|null,root:string|null,enabled:boolean,notify:
 }
 
 function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidths,onDetailResize,detachedWindow,onToggleWindow,notify,onWorkingFile,onStagedPreview,onSnapshotPreview,hasUnsavedFile,onOpenWorktree,onManageWorktrees}:GitPageProps & {onManageWorktrees:(id:string)=>void}) {
-  const {autoFetch,commandHistoryLimit}=useGitPreferences();
+  const {autoFetch,commandHistoryLimit,detail}=useGitPreferences();
   const [location,setLocation]=useState<{root:string|null}>();
   const [attempt,setAttempt]=useState(0);
   const [error,setError]=useState('');
@@ -103,9 +102,8 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
   const [branches,setBranches]=useState<BranchSnapshot>();
   const [worktreeSource,setWorktreeSource]=useState<GitWorktreeSource|null>(null);
   const [branchError,setBranchError]=useState('');
-  const [detail,setDetail]=useState<{view:GitView;visible:boolean}>({view:'Status',visible:true});
   const tab=detail.visible?detail.view:null;
-  function openTab(view:GitView) { setDetail({view,visible:true}); }
+  function openTab(view:GitView) { setGitPreference('detail',{view,visible:true}); }
   const root=location?.root??null;
   const [committedSha,setCommittedSha]=useState<string|null>(null);
   const {revision,refresh}=useGitRefresh(root?projectId:null,detachedWindow??window);
@@ -210,7 +208,7 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
       hidden={!tab} style={detachedWindow?undefined:{width:detailWidth}}>
       {tab && <header className="explorer-header"><span>{tab}</span><div className="review-header-actions">
         <span ref={setHeaderActions} className="review-header-actions"/>
-        <button type="button" className="icon-button" title="Hide" aria-label={'Hide '+tab} onClick={()=>setDetail({view:tab,visible:false})}>
+        <button type="button" className="icon-button" title="Hide" aria-label={'Hide '+tab} onClick={()=>setGitPreference('detail',{view:tab,visible:false})}>
           <Icon name="gitHide" size={14}/>
         </button>
       </div></header>}

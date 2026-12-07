@@ -11,10 +11,10 @@ export interface AppNotification {
 
 function visibleLevel(level:NotificationLevel){return level==='persistent-info'?'info':level;}
 
-function Toast({notification,onClose,onActivate}:{notification:AppNotification;onClose:(id:string,markRead:boolean)=>void;onActivate:(id:string)=>void}){
+function Toast({notification,onClose,onActivate}:{notification:AppNotification;onClose:(id:string)=>void;onActivate:(id:string)=>void}){
   useEffect(()=>{
     if(notification.level!=='info'&&notification.level!=='success')return;
-    const timer=setTimeout(()=>onClose(notification.id,false),5000);
+    const timer=setTimeout(()=>onClose(notification.id),5000);
     return()=>clearTimeout(timer);
   },[notification.id,notification.createdAt,notification.level,onClose]);
   return <article className={'notification-toast '+visibleLevel(notification.level)}
@@ -24,12 +24,12 @@ function Toast({notification,onClose,onActivate}:{notification:AppNotification;o
       <p>{notification.message}</p>
     </button>
     <button className="icon-button" title="Dismiss" aria-label="Dismiss notification"
-      onClick={()=>onClose(notification.id,true)}><Icon name="close" size={13}/></button>
+      onClick={()=>onClose(notification.id)}><Icon name="close" size={13}/></button>
   </article>;
 }
 
 export default function NotificationCenter({notifications,open,onClose,onDismissToast,onDelete,onActivate,onReadAll,onClear}:{
-  notifications:AppNotification[];open:boolean;onClose:()=>void;onDismissToast:(id:string,markRead:boolean)=>void;
+  notifications:AppNotification[];open:boolean;onClose:()=>void;onDismissToast:(id:string)=>void;
   onDelete:(id:string)=>void;onActivate:(id:string)=>void;onReadAll:()=>void;onClear:()=>void;
 }){
   const toasts=notifications.filter(notification=>notification.toast);

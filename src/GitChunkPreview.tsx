@@ -1,4 +1,5 @@
 import {Fragment,useEffect,useMemo,useRef,useState} from 'react';
+import {flushSync} from 'react-dom';
 import type {Chunk} from '../shared/types';
 import {inlineDiff,type InlineSegment} from '../shared/inlineDiff';
 import type {GitFileSnapshot} from '../shared/gitCommitPreview';
@@ -15,6 +16,7 @@ type Snapshot=Pick<GitFileSnapshot,'text'|'chunks'|'deleted'>;
 type Span={start:number;end:number};
 type Token={offset:number;type:string};
 const lines=(text:string)=>text.match(/[^\n]*\n|[^\n]+$/g)??[];
+const contextStep=3;
 
 // Convert changed character runs to columns, retaining Git's original line endings.
 function lineHighlights(segments:InlineSegment[]){
@@ -45,6 +47,33 @@ function CodeLine({number,raw,kind,tokens,marks=[]}:{number:number;raw:string;ki
       return <span key={pos} data-token={tokens?.[tokenIndex]?.type.split('.')[0]}
         className={marks[markIndex]?.start<=pos?'git-code-mark':undefined}>{text.slice(pos,points[i+1])}</span>;
     })}</code></div>;
+}
+
+function ContextLines({source,tokens,start,end,previous,next}:{
+  source:string[];tokens?:Token[][];start:number;end:number;previous:boolean;next:boolean;
+}){
+  const [count,setCount]=useState(contextStep);
+  const prefixEnd=previous?Math.min(start+count,end):start;
+  const suffixStart=next?Math.max(end-count,prefixEnd):end;
+  const hidden=suffixStart-prefixEnd;
+  const reveal=Math.min(hidden,previous&&next?2*contextStep:contextStep);
+  const label=`Show ${reveal} more context ${reveal===1?'line':'lines'} (${hidden} hidden)`;
+  function expand(button:HTMLButtonElement){
+    const list=button.parentElement!;
+    // At the start, pin the first existing code line as earlier lines appear above
+    // it. Inside the file, keep the button in place while it can still expand.
+    const anchor=!previous?button.nextElementSibling:reveal<hidden?button:button.previousElementSibling;
+    const relativeTop=()=>anchor?anchor.getBoundingClientRect().top-list.getBoundingClientRect().top:0;
+    const top=relativeTop();
+    flushSync(()=>setCount(current=>current+contextStep));
+    if(anchor&&list.contains(anchor))list.scrollTop+=relativeTop()-top;
+  }
+  const rows=(from:number,to:number)=>source.slice(from,to).map((raw,i)=>
+    <CodeLine key={from+i} number={from+i+1} raw={raw} kind="context" tokens={tokens?.[from+i]}/>);
+  return <>{rows(start,prefixEnd)}
+    {hidden>0&&<button type="button" className="git-code-gap" title={label} aria-label={label}
+      onClick={event=>expand(event.currentTarget)}>⋯</button>}
+    {rows(suffixStart,end)}</>;
 }
 
 function previewLines({text,chunks,deleted}:Snapshot){
@@ -87,16 +116,11 @@ export default function GitChunkPreview({preview,path,busy,onUnstage}:{preview:S
     const target=rows[(index+direction+rows.length)%rows.length];
     target.focus({preventScroll:true});target.scrollIntoView({block:'start',inline:'nearest'});
   }
-  const context=(from:number,to:number)=>data.source.slice(from,to).map((raw,i)=>
-    <CodeLine key={from+i} number={from+i+1} raw={raw} kind="context" tokens={tokens?.after[from+i]}/>);
-  let shown=0;
   return <div className="staged-chunk-list git-code-preview" ref={list} data-panel-scroll>{data.blocks.map((block,i)=>{
-    const {chunk,start,oldStart,end}=block;
-    const from=Math.max(shown,start-3);
-    const gap=from>shown;
-    shown=Math.min(data.source.length,end+3,data.blocks[i+1]?.start??Infinity);
-    return <Fragment key={chunk.id}>{gap&&<div className="git-code-gap" aria-hidden="true">⋯</div>}
-      {context(from,start)}
+    const {chunk,start,oldStart}=block;
+    return <Fragment key={chunk.id}>
+      <ContextLines source={data.source} tokens={tokens?.after} start={data.blocks[i-1]?.end??0}
+        end={start} previous={i>0} next/>
       <section className="inline-review" tabIndex={-1} data-staged-chunk={onUnstage?chunk.id:undefined} data-commit-chunk={onUnstage?undefined:chunk.id}>
         <StagedChunkActions chunk={chunk} busy={busy} onUnstage={onUnstage} canNavigate={data.blocks.length>1}
           onNavigate={direction=>navigate(i,direction)}/>
@@ -104,7 +128,8 @@ export default function GitChunkPreview({preview,path,busy,onUnstage}:{preview:S
           tokens={tokens?.before[oldStart+j]} marks={block.beforeMarks[j]}/>)}
         {block.afterLines.map((raw,j)=><CodeLine key={j} raw={raw} kind="after" number={start+j+1}
           tokens={tokens?.after[start+j]} marks={block.afterMarks[j]}/>)}
-      </section>{context(end,shown)}
+      </section>
     </Fragment>;
-  })}</div>;
+  })}{data.blocks.length>0&&<ContextLines source={data.source} tokens={tokens?.after}
+    start={data.blocks[data.blocks.length-1].end} end={data.source.length} previous next={false}/>}</div>;
 }

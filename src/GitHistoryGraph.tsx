@@ -10,6 +10,7 @@ import './GitHistoryGraph.css';
 const columns = ['Graph', 'Branch', 'Commit message', 'Date', 'Author', 'SHA'];
 const widthsKey = 'revu-git-history-columns';
 const initialWidths = [58, 160, 120, 123, 96, 75];
+const fittedBranchTagMax = 160; // Includes the badge's horizontal padding.
 const colors = ['#4988c6', '#c68140', '#48947b', '#a778b2', '#b26478', '#6a8f47', '#5f87a1'];
 const x = (lane: number) => 9 + lane * 14;
 const rowHeight = 28;
@@ -24,12 +25,14 @@ function BranchTag({branch}:{branch:GitGraphBranch}) {
 }
 
 function preferredBranchWidth(branches:GitGraphBranch[], ctx:CanvasRenderingContext2D) {
-  const labels = branches.slice(0,2).map(branch => branch.name);
-  if (branches.length > 2) labels.push('+' + (branches.length - 2));
-  // Match the cell padding, the two sides of each badge, and the gaps between badges.
-  return 16 + labels.reduce((width,label,i) => width + Math.ceil(ctx.measureText(label).width) + 10 + (i ? 4 : 0), 0);
+  const badgeWidth = (text:string) => Math.ceil(ctx.measureText(text).width) + 10;
+  const nameWidth = (branch:GitGraphBranch) => Math.min(badgeWidth(branch.name), fittedBranchTagMax);
+  const first = 16 + nameWidth(branches[0]);
+  if (branches.length === 1) return first;
+  const second = branches.length === 2 ? nameWidth(branches[1]) : badgeWidth('+' + (branches.length - 1));
+  return first + 4 + second;
 }
-interface Layout {widths: number[]; fixedMessage: boolean}
+interface Layout {widths: number[]; fixedMessage: boolean; capBranchTags?: boolean}
 function readLayout(): Layout {
   try {
     const saved = JSON.parse(localStorage.getItem(widthsKey) ?? 'null') as Layout | null;
@@ -224,7 +227,7 @@ export default function GitHistoryGraph({projectId, refreshKey, selectedSha, onS
   }
   function resize(column:number, value:number) {
     setLayout(old => ({widths:old.widths.map((width,i) => i === column ? Math.round(Math.max(column === 1 ? 64 : 32,value)) : width),
-      fixedMessage:column === 2 || old.fixedMessage}));
+      fixedMessage:column === 2 || old.fixedMessage, capBranchTags:column !== 1 && old.capBranchTags}));
   }
   function autoFit() {
     const node = table.current;
@@ -247,7 +250,7 @@ export default function GitHistoryGraph({projectId, refreshKey, selectedSha, onS
         widths[column] = Math.max(widths[column], Math.ceil(ctx.measureText(value).width) + extra);
       }
     });
-    setLayout({widths,fixedMessage:false});
+    setLayout({widths,fixedMessage:false,capBranchTags:true});
   }
   const template = layout.widths.map((n,i) => i === 2 && !layout.fixedMessage ? `minmax(${n}px,1fr)` : n + 'px').join(' ');
   function switcher(label:string, names:string[], active:string, change:(value:string)=>void) {
@@ -267,13 +270,15 @@ export default function GitHistoryGraph({projectId, refreshKey, selectedSha, onS
     {error && <p className="git-error" role="alert">{error} <button onClick={() => setRetry(value => value+1)}>Retry</button></p>}
     <div className="git-history-scroll" data-panel-scroll>
       <div role="grid" aria-label="Commit history" ref={table} className="git-history-grid"
-        style={{minWidth:layout.widths.reduce((sum,n)=>sum+n,0), '--git-history-columns':template} as React.CSSProperties}>
+        style={{minWidth:layout.widths.reduce((sum,n)=>sum+n,0), '--git-history-columns':template,
+          '--git-history-tag-max':layout.capBranchTags ? fittedBranchTagMax + 'px' : '100%'} as React.CSSProperties}>
         <div role="row" className="git-history-head">{columns.map((name,i) => <div role="columnheader" key={name}>
           {name}<ColumnDivider column={i} onResize={resize}/>
         </div>)}</div>
         {page?.items.map((commit,i) => {
-          const visible = (branchWidths.get(commit.sha) ?? 0) <= layout.widths[1] ? 2 : 1;
-          const hidden = commit.branches.length - visible;
+          const showPair = commit.branches.length === 2 && (branchWidths.get(commit.sha) ?? 0) <= layout.widths[1];
+          const visible = showPair ? commit.branches : commit.branches.slice(0,1);
+          const hidden = commit.branches.length - visible.length;
           return <div key={commit.sha} className="git-commit-row" role="row" tabIndex={0}
           aria-selected={selected?.sha === commit.sha} aria-pressed={selected?.sha === commit.sha}
           data-sha={commit.sha} data-panel-anchor onClick={() => select(commit)}
@@ -281,7 +286,7 @@ export default function GitHistoryGraph({projectId, refreshKey, selectedSha, onS
           onContextMenu={e => {e.preventDefault(); select(commit); onContextMenu(e,commit);}}>
           <div role="gridcell"><Lanes row={rows[i]} head={commit.sha === page.head}/></div>
           <div role="gridcell" className="git-history-branches">
-            {commit.branches.slice(0,visible).map((branch,index) => <BranchTag key={index} branch={branch}/>)}
+            {visible.map((branch,index) => <BranchTag key={index} branch={branch}/>)}
             {hidden > 0 && <button className="git-history-tag git-history-overflow" aria-expanded={popup?.sha === commit.sha}
               aria-label={'Show all ' + commit.branches.length + ' branches'} onClick={e => {
                 e.stopPropagation();

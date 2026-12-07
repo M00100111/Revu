@@ -20,7 +20,7 @@ export default function GitStatusPreview({projectId,path,anchor,refreshKey,onClo
     {readError ? <p className="git-error" role="alert">{readError}</p>
       : !preview ? <p className="git-empty">Loading diff…</p>
       : preview.reason ? <p className="git-empty">{preview.reason}</p>
-      : preview.chunks.length ? <GitChunkPreview path={path} preview={preview} busy={busy} onUnstage={unstage}/>
+      : preview.chunks.length ? <GitChunkPreview key={preview.version} path={path} preview={preview} busy={busy} onUnstage={unstage}/>
       : <p className="git-empty">{preview.patch?'No text changes':'No staged changes'}</p>}
   </GitDiffBubble>;
 }

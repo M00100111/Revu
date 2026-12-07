@@ -26,7 +26,11 @@ module.exports = async function checkHistory({win,repository,remote,git,click,ha
   const main = [...base];
   main[0] = 'main beginning';
   write(main);
-  commit('Change the beginning');
+  const mainTip = commit('Change the beginning');
+  const longName = 'very-long-feature-name-for-checking-history-column-width';
+  run('branch',longName,mainTip);
+  run('branch',longName+'-a',root);
+  run('branch',longName+'-b',root);
   run('merge','--no-ff','-qm','Combine both changes','history-side');
   const merge = run('rev-parse','HEAD');
   const short = run('rev-parse','--short',merge);
@@ -63,6 +67,10 @@ module.exports = async function checkHistory({win,repository,remote,git,click,ha
   assert.deepEqual(await evaluate(win,()=>[...document.querySelectorAll('.git-history-head [role=columnheader]')].map(node=>node.textContent)),
     ['Graph','Branch','Commit message','Date','Author','SHA']);
   assert.ok(await has(win,row(merge)+' svg[aria-label="Current HEAD"]'));
+  const tags = sha => evaluate(win,css=>[...document.querySelector(css+' .git-history-branches').children].map(tag=>({
+    text:tag.textContent,title:tag.title,width:tag.getBoundingClientRect().width,clipped:tag.scrollWidth>tag.clientWidth
+  })),row(sha));
+  assert.deepEqual((await tags(merge)).map(tag=>tag.text),['history-main','+2']);
   await tap(row(merge)+' button.git-history-overflow');
   const badge = '[aria-label="Branches at this commit"]';
   await until(async()=>(await contents(win,badge)).includes('history-alias'),'all branch names at the merge');
@@ -81,18 +89,53 @@ module.exports = async function checkHistory({win,repository,remote,git,click,ha
   await tap('.git-commit-history button[aria-label="Auto Fit"]');
   const fitted = await evaluate(win,()=>JSON.parse(localStorage.getItem('revu-git-history-columns')));
   assert.equal(fitted.widths.length,6);
+  assert.equal(fitted.widths[1],340,'two 160px badges, a 4px gap and 16px cell padding');
+  const pair = await tags(root);
+  assert.deepEqual(pair.map(tag=>tag.title),[longName+'-a',longName+'-b']);
+  assert.ok(pair.every(tag=>tag.width===160 && tag.clipped));
+  assert.equal((await tags(mainTip))[0].width,160,'a lone long badge also observes the Auto Fit cap');
+  const dragBranchWidth = async width => {
+    const {x,y,delta} = await evaluate(win,width=>{
+      const handle=document.querySelector('[aria-label="Resize Branch"]');
+      handle.scrollIntoView({block:'nearest',inline:'nearest'});
+      const bounds=handle.getBoundingClientRect();
+      return {x:Math.round(bounds.left+bounds.width/2),y:Math.round(bounds.top+bounds.height/2),
+        delta:width-handle.parentElement.getBoundingClientRect().width};
+    },width);
+    win.webContents.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,x,y});
+    win.webContents.sendInputEvent({type:'mouseMove',modifiers:['leftButtonDown'],x:x+delta,y});
+    win.webContents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,x:x+delta,y});
+    await until(()=>evaluate(win,width=>JSON.parse(localStorage.getItem('revu-git-history-columns')).widths[1]===width,width),'manually sized branch column');
+  };
+  await dragBranchWidth(120);
+  const narrow = await tags(root);
+  assert.deepEqual(narrow.map(tag=>tag.text),[longName+'-a','+1']);
+  assert.ok(narrow[0].clipped && !narrow[1].clipped);
+  await dragBranchWidth(250);
+  assert.ok((await tags(mainTip))[0].width>160,'manual widening reveals more of a long name');
   await historyButton('Off');
   await until(async()=>!await has(win,row(remoteHead)),'hiding remotes');
   await historyButton('Current');
+  await view('Status');
+  await view('History');
+  await until(()=>has(win,row(mainTip)),'History restored');
+  assert.ok((await tags(mainTip))[0].width>160,'manual branch width survives reopening History');
   await tap(row(merge));
   await historyButton('Parent 1');
   await until(async()=>(await contents(win,'.git-commit-file-diff')).includes('side ending'),'changes against the first parent');
+  const gap = '.git-commit-file-diff button.git-code-gap';
+  const context = () => evaluate(win, () => [...document.querySelectorAll('.git-commit-file-diff .context code')].map(line=>line.textContent));
+  await tap(gap);
+  assert.deepEqual(await context(),base.slice(13,19),'show three earlier lines against the first parent');
   await tap('.git-commit-file-diff button[aria-label="View File"]');
   const title = parent => 'history sample.txt · '+short+' · P'+parent;
   const activeTab = () => contents(win,'.tab.active');
   await until(async()=>(await activeTab()).includes(title(1)),'fixed first-parent preview');
   await historyButton('Parent 2');
   await until(async()=>(await contents(win,'.git-commit-file-diff')).includes('main beginning'),'changes against the second parent');
+  assert.deepEqual(await context(),base.slice(1,4),'new comparison starts with three context lines');
+  await tap(gap);
+  assert.deepEqual(await context(),base.slice(1,7),'show three later lines against the second parent');
   assert.ok((await activeTab()).includes(title(1)));
   await tap('.git-commit-file-diff button[aria-label="View File"]');
   await until(async()=>(await activeTab()).includes(title(2)),'second-parent preview');

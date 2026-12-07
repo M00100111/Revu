@@ -173,8 +173,10 @@ async function checkGitPage(win) {
   assert.equal((await contents(win, '.git-last-command')).includes('git fetch'), false);
   await close(win);
   await checkDetailPanes(win);
+  const previousUnread = await contents(win, '.notification-badge');
   await click(win, 'button[aria-label="Fetch"]');
   await until(async () => /git fetch --all[\s\S]*Succeeded/.test(await contents(win, '.git-last-command')), 'last manual Fetch');
+  await until(async () => (await contents(win, '.notification-toast.info')).includes('Fetch completed.'), 'manual Fetch notification');
   assert.equal(await has(win, '.git-detail:not([hidden])'), false);
   const footerLayout = await evaluate(win, () => {
     const footer = document.querySelector('.git-command-footer');
@@ -196,6 +198,12 @@ async function checkGitPage(win) {
   assert.equal(await evaluate(win, () => document.querySelectorAll('.git-command-summary').length), 3);
   assert.equal(await evaluate(win, () => document.querySelectorAll('.git-command-source').length), 2);
   await close(win);
+
+  await click(win, '.activity-button[title="Notifications"]');
+  await until(async () => !(await has(win, '.notification-toast.info')) &&
+    (await contents(win, '.notification-item.info.read')).includes('Fetch completed.'), 'expired Fetch notification marked read');
+  assert.equal(await contents(win, '.notification-badge'), previousUnread);
+  await click(win, '[aria-label="Close notifications"]');
 
   await chooseProject(win, 'plain');
   await until(() => has(win, sidebar + ' .git-initialize'), 'initialization in the Git sidebar');
@@ -259,17 +267,31 @@ async function checkGitPage(win) {
   await click(win, '.activity-button[aria-label="File"]');
   await click(win, '.activity-button[aria-label="Git"]');
   await until(async () => (await contents(win, sidebar + ' .project-dropdown-trigger')) === 'plain', 're-entering Git retains its project');
+  const hiddenView = () => contents(win, '.git-view-switch .active[aria-expanded="false"]');
+  await until(async () => (await hiddenView()) === 'Status', 'detached Status stays hidden after docking and returning');
+  await click(win, '.git-view-switch button', 'History');
+  await click(win, '[aria-label="Hide History"]');
   await chooseProject(win, 'nested');
+  await until(async () => (await hiddenView()) === 'History' && await has(win, '.git-detail[hidden]'), 'new project inherits hidden History');
+  await click(win, '.activity-button[aria-label="Review"]');
+  await click(win, '.activity-button[aria-label="Git"]');
+  await until(async () => (await hiddenView()) === 'History' && await has(win, '.git-detail[hidden]'), 'History stays hidden after visiting Review');
   await click(win, '[aria-label="Git Command History"]');
   await until(async () => (await contents(win, dialog)).split('git fetch --all').length === 2, 'history limit applied to other repository');
   assert.equal((await contents(win, dialog)).includes('Auto'), false);
   await close(win);
+  await click(win, '.git-view-switch button', 'History');
   await chooseProject(win, 'plain');
   await click(win, '.activity-button[aria-label="Settings"]');
   await click(win, '.settings-categories button', 'Git');
   assert.equal(await has(win,'[aria-label="Follow Active Project"]'),false);
   await click(win, '.activity-button[aria-label="Git"]');
   await until(async () => (await contents(win, sidebar + ' .project-dropdown-trigger')) === 'plain', 'manual project retained after Settings');
+  await until(() => has(win, '.git-detail[aria-label="History"]:not([hidden])'), 'open History persists across project and page changes');
+  await click(win, '[aria-label="Hide History"]');
+  await win.loadURL(win.webContents.getURL());
+  await click(win, '.activity-button[aria-label="Git"]');
+  await until(async () => (await hiddenView()) === 'History' && await has(win, '.git-detail[hidden]'), 'hidden History restored after reloading the app');
 }
 
 async function checkStatus(win) {
@@ -420,7 +442,7 @@ async function checkChunks(win) {
   const file = 'chunk-sample.txt';
   const fixture = (first, last) => [
     'header', first + '_A', first + '_B',
-    'context1', 'context2', 'context3', 'context4', 'context5', 'context6',
+    'context1', 'context2', 'context3', 'context4', 'context5', 'context6', 'context7', 'context8',
     last + '_A', last + '_B', 'footer', '',
   ].join('\n');
   const base = fixture('oldFirst', 'oldLast');
@@ -529,6 +551,12 @@ async function checkChunks(win) {
 
   await click(win, stagedFile);
   await until(() => count(bubbleChunks, 2), 'two distinct staged chunks in bubble');
+  const stagedGap = '[aria-label="Staged diff"] button.git-code-gap';
+  assert.ok(!(await contents(win, '[aria-label="Staged diff"]')).includes('context4'));
+  await click(win, stagedGap);
+  await until(async () => !await has(win, stagedGap), 'short gap between staged chunks fully expanded');
+  assert.deepEqual(await evaluate(win, () => [...document.querySelectorAll('[aria-label="Staged diff"] .context code')]
+    .map(line => line.textContent)), ['header', 'context1', 'context2', 'context3', 'context4', 'context5', 'context6', 'context7', 'context8', 'footer']);
   await click(win, '[aria-label="Staged diff"] button[aria-label="View File"]');
   await until(() => count(previewZones, 2), 'two staged chunks in the full file');
   assert.deepEqual(await evaluate(win, css => [...document.querySelector(css).querySelectorAll('button')].map(b => b.textContent.trim()), previewZones),

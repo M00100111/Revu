@@ -12,10 +12,11 @@ module.exports = async function checkStash({win,plain,git,click,has,contents,eva
   }
   const tracked='stash-controls.txt',untracked='stash-draft [1].txt';
   const trackedPath=join(plain,tracked),untrackedPath=join(plain,untracked);
-  writeFileSync(trackedPath,'base\n');
+  const tail=Array.from({length:9},(_,i)=>'unchanged '+i+'\n').join('');
+  writeFileSync(trackedPath,'base\n'+tail);
   git(plain,'add','--',tracked);
   git(plain,'commit','-qm','Stash UI fixture','--',tracked);
-  writeFileSync(trackedPath,'saved edit\n');
+  writeFileSync(trackedPath,'saved edit\n'+tail);
   const longNote=Array.from({length:200},(_,i)=>'Draft line '+i).join('\n')+'\n';
   writeFileSync(untrackedPath,longNote);
 
@@ -49,7 +50,7 @@ module.exports = async function checkStash({win,plain,git,click,has,contents,eva
   assert.ok(!(await preview()).includes('-u'));
   assert.ok(await has(win,'dialog input[placeholder="Message"]'));
   await submit('Stash');
-  assert.equal(readFileSync(trackedPath,'utf8'),'base\n');
+  assert.equal(readFileSync(trackedPath,'utf8'),'base\n'+tail);
   assert.equal(existsSync(untrackedPath),true);
   await click(win,group+create);
   await input(win,'Message','Saved draft');
@@ -58,6 +59,11 @@ module.exports = async function checkStash({win,plain,git,click,has,contents,eva
   assert.equal(existsSync(untrackedPath),false);
   await click(win,group+' [aria-label="Stash records"] button','1');
   await until(()=>has(win,group+' button[aria-label="'+tracked+'"]'),'older stash file list');
+  await click(win,group+' button[aria-label="'+tracked+'"]');
+  await click(win,diff+' button.git-code-gap');
+  assert.deepEqual(await evaluate(win,css=>[...document.querySelectorAll(css+' .context code')].map(line=>line.textContent),diff),
+    ['unchanged 0','unchanged 1','unchanged 2','unchanged 3','unchanged 4','unchanged 5']);
+  await evaluate(win,()=>window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'})));
   await click(win,group+' [aria-label="Stash records"] button','0');
   await click(win,fileRow);
   await until(async()=>(await contents(win,diff)).includes('Draft line 199'),'untracked file diff');

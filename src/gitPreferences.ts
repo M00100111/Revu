@@ -1,13 +1,16 @@
 import {useMemo, useSyncExternalStore} from 'react';
 
+export type GitView = 'Status' | 'History';
+
 interface GitPreferences {
   autoFetch: boolean;
   commandHistoryLimit: number;
+  detail: {view: GitView; visible: boolean};
 }
 
 const storageKey = 'revu-git-preferences';
 const changeEvent = 'revu-git-preferences-changed';
-const defaults: GitPreferences = {autoFetch: true, commandHistoryLimit: 200};
+const defaults: GitPreferences = {autoFetch: true, commandHistoryLimit: 200, detail: {view: 'Status', visible: true}};
 
 function storedPreferences() {
   return localStorage.getItem(storageKey);
@@ -21,6 +24,8 @@ function parsePreferences(stored: string | null): GitPreferences {
       autoFetch: typeof value.autoFetch === 'boolean' ? value.autoFetch : defaults.autoFetch,
       commandHistoryLimit: Number.isSafeInteger(value.commandHistoryLimit) && value.commandHistoryLimit > 0
         ? value.commandHistoryLimit : defaults.commandHistoryLimit,
+      detail: (value.detail?.view === 'Status' || value.detail?.view === 'History') && typeof value.detail.visible === 'boolean'
+        ? {view: value.detail.view, visible: value.detail.visible} : defaults.detail,
     };
   } catch {
     return defaults;

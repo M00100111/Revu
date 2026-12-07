@@ -89,6 +89,7 @@
 .git-history-tag[data-kind="origin"] { --tag-light:#e8edf3; --tag-dark:#343d49; }
 .git-history-tag[data-kind="detached"] { --tag-light:#fbe8c2; --tag-dark:#594527; }
 :root[data-theme="dark"] .git-history-tag { background:var(--tag-dark,var(--hover)); }
+.git-history-branches span.git-history-tag { min-width:0; max-width:var(--git-history-tag-max); }
 .git-history-overflow { flex:none; }
 .git-history-tag:is(button):hover { text-decoration: underline; }
 .git-history-branch-popup {
