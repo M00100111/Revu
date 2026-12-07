@@ -16,6 +16,13 @@ const recent=new Promise(resolve=>{recentReady=resolve;});
 const draft=new Promise(resolve=>{draftReady=resolve;});
 const handle=ipcMain.handle.bind(ipcMain);
 ipcMain.handle=(name,handler)=>handle(name,(event,...args)=>{
+  if(name==='revu:agent'&&args[0]?.action==='prepareSession'){
+    if(scenario==='cold'&&args[0].background)return {ok:true,value:'needs-input'};
+    return Promise.resolve(handler(event,...args)).then(response=>{
+      if(response.ok&&response.value!=='needs-input')recentReady();
+      return response;
+    });
+  }
   if(name==='revu:agent'&&args[0]?.action==='prepareNew'){
     if(scenario==='cold')return {ok:true};
     return Promise.resolve(handler(event,...args)).then(response=>{if(response.ok)draftReady();return response;});
@@ -91,9 +98,3 @@ PiManager.prototype.module=async function(){
   return sdk;
 };
 if(scenario==='cold')PiStandby.prototype.enable=()=>{};
-const latest=PiManager.prototype.latestSession;
-PiManager.prototype.latestSession=async function(project){
-  const result=await latest.call(this,project,scenario!=='cold');
-  recentReady();
-  return result;
-};

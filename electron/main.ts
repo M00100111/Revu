@@ -354,16 +354,26 @@ async function invokeAgent(body:PiAgentRequest,sourceWindow?:BrowserWindow|null)
     case 'listSessions':return piManager.listSessions(body.projectId,body.scope);
     case 'searchSessions':return piManager.searchSessions(body.projectId,body.query,body.sort,body.scope);
     case 'openSession':return piManager.openSession(body.projectId,body.sessionId);
+    case 'prepareSession':return piManager.prepareSession(body.projectId,body.sessionId,body.background);
     case 'getSessionSnapshot':return piManager.getSessionSnapshot(body.projectId,body.sessionId);
     case 'leaveSession':return piManager.leaveSession(body.sessionId);
     case 'retainSessionTabs':return piManager.retainSessionTabs(body.sessionIds);
+    case 'readSessionHistory':
     case 'openDiscoveredSession':{
+      if(body.action==='readSessionHistory'&&body.scope!=='all'){
+        const history=await piManager.readSessionHistory(body.projectId,body.sessionId);
+        return history&&{project:workspace.public(workspace.get(body.projectId)),...history};
+      }
       const session=await piManager.discoveredSession(body.projectId,body.sessionId);
       const project=await workspace.add(session.cwd);await rememberFolder(project.root);await persistOpenFolders();
+      if(body.action==='readSessionHistory'){
+        const history=await piManager.readSessionHistory(project.id,session.id,{path:session.path,cwd:session.savedCwd});
+        return history&&{project,...history};
+      }
       return {project,snapshot:await piManager.openSessionFile(project.id,session.id,session.path)};
     }
     case 'newSession':return piManager.newSession(body.projectId);
-    case 'latestSession':return piManager.latestSession(body.projectId);
+    case 'latestSession':return piManager.latestSession(body.projectId,body.prepare);
     case 'prepareNew':await piManager.prepareNew(body.projectId);return;
     case 'abandonNew':return piManager.abandonNew(body.projectId);
     case 'getSessionInfo':return piManager.getSessionInfo(body.projectId,body.sessionId);

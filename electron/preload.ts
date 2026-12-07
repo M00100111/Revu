@@ -3,7 +3,7 @@ import type { GitCommandRecord, GitPageApi } from '../shared/gitPage';
 import type { Project } from '../shared/types';
 import type {PanelWindow,PanelWindowApi} from '../shared/panelWindows';
 import type {PiExtensionPending,PiExtensionReply} from '../shared/piTypes';
-import type { PiRuntimeConfig,PiRuntimeInfo,PiRuntimeChange, PiTrustSaveResponse, PiProjectTrust, PiSlashCommand, PiTrustChoice, PiAgentRequest, PiCompactionConfiguration, PiCompactionResponse, PiContextProjection, PiDirectBashState, PiDiscoveredSessionResponse, PiEntriesResponse, PiForkResponse, PiModelDefaults, PiModelSummary, PiProviderStatus, PiQueueState, PiSessionCatalog, PiSessionFolderResult, PiSessionInfo, PiSessionScope, PiSessionSearchResult, PiSessionSnapshot, PiSessionSort, PiSessionTreeResponse, PiThinkingLevel, PiTreeNavigationResponse, RevuPiEvent } from '../shared/piTypes';
+import type { PiRuntimeConfig,PiRuntimeInfo,PiRuntimeChange, PiTrustSaveResponse, PiProjectTrust, PiSlashCommand, PiTrustChoice, PiAgentRequest, PiCompactionConfiguration, PiCompactionResponse, PiContextProjection, PiDirectBashState, PiDiscoveredSessionResponse, PiEntriesResponse, PiForkResponse, PiModelDefaults, PiModelSummary, PiProviderStatus, PiQueueState, PiSessionCatalog, PiSessionFolderResult, PiSessionHistoryResponse, PiSessionInfo, PiSessionScope, PiSessionSearchResult, PiSessionSnapshot, PiSessionSort, PiSessionTreeResponse, PiThinkingLevel, PiTreeNavigationResponse, RevuPiEvent } from '../shared/piTypes';
 
 const agentInvoke=<T>(body:PiAgentRequest)=>ipcRenderer.invoke('revu:agent',body) as Promise<{ok:boolean;value?:T;error?:string}>;
 
@@ -120,12 +120,14 @@ contextBridge.exposeInMainWorld('revu',{
     listSessions:(projectId:string,scope:PiSessionScope='current')=>agentInvoke<PiSessionCatalog>({action:'listSessions',projectId,scope}),
     searchSessions:(projectId:string,query:string,sort:PiSessionSort,scope:PiSessionScope='current')=>agentInvoke<PiSessionSearchResult[]>({action:'searchSessions',projectId,query,sort,scope}),
     openSession:(projectId:string,sessionId:string)=>agentInvoke<PiSessionSnapshot>({action:'openSession',projectId,sessionId}),
+    readSessionHistory:(projectId:string,sessionId:string,scope:PiSessionScope='current')=>agentInvoke<PiSessionHistoryResponse|null>({action:'readSessionHistory',projectId,sessionId,scope}),
+    prepareSession:(projectId:string,sessionId:string,background=true)=>agentInvoke<void|'needs-input'>({action:'prepareSession',projectId,sessionId,background}),
     getSessionSnapshot:(projectId:string,sessionId:string)=>agentInvoke<PiSessionSnapshot>({action:'getSessionSnapshot',projectId,sessionId}),
     leaveSession:(sessionId:string)=>agentInvoke<void>({action:'leaveSession',sessionId}),
     retainSessionTabs:(sessionIds:string[])=>agentInvoke<void>({action:'retainSessionTabs',sessionIds}),
     openDiscoveredSession:(projectId:string,sessionId:string)=>agentInvoke<PiDiscoveredSessionResponse>({action:'openDiscoveredSession',projectId,sessionId}),
     newSession:(projectId:string)=>agentInvoke<PiSessionSnapshot>({action:'newSession',projectId}),
-    latestSession:(projectId:string)=>agentInvoke<{id:string;ready:boolean}|null>({action:'latestSession',projectId}),
+    latestSession:(projectId:string,prepare=true)=>agentInvoke<{id:string;ready:boolean}|null>({action:'latestSession',projectId,prepare}),
     prepareNew:(projectId:string)=>agentInvoke<void>({action:'prepareNew',projectId}),
     abandonNew:(projectId:string)=>agentInvoke<void>({action:'abandonNew',projectId}),
     getSessionInfo:(projectId:string,sessionId:string)=>agentInvoke<PiSessionInfo>({action:'getSessionInfo',projectId,sessionId}),

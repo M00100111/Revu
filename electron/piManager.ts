@@ -1,7 +1,8 @@
 import { app, safeStorage, shell } from 'electron';
 import { IdleRuntimeTimers } from './idleRuntimeTimers';
 import {PiStandby,spawnStandby} from './piStandby';
-import { existsSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
 import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -90,6 +91,32 @@ interface RuntimeHandle {
 }
 
 interface TreeOperation {cancelled:boolean;abort?:()=>Promise<void>}
+interface HistoryFile {path:string;cwd:string}
+
+function parseStoredSession(pi:PiModule,text:string){
+  const records=pi.parseSessionEntries(text);
+  const header=records[0];if(header?.type!=='session')return;
+  const stableEntryIds=(header.version??1)>=2;
+  // A persisted SessionManager can write migrations to disk even when opened only for reading.
+  const session=pi.SessionManager.inMemory(piSessionHostPath(header.cwd||''),undefined,records);
+  return {header,stableEntryIds,session};
+}
+
+async function matchesHistoryFile(file:HistoryFile,sessionId:string){
+  const input=createReadStream(file.path,{encoding:'utf8'});
+  const lines=createInterface({input,crlfDelay:Infinity});
+  try{
+    for await(const line of lines){
+      if(!line.trim())continue;
+      const header=JSON.parse(line);
+      return header?.type==='session'&&header.id===sessionId&&(header.cwd??'')===file.cwd;
+    }
+    return false;
+  }catch(error){
+    if(error instanceof SyntaxError||(error as NodeJS.ErrnoException).code==='ENOENT')return false;
+    throw error;
+  }finally{lines.close();input.destroy();}
+}
 
 interface PiManagerOptions {
   resolveProject:(projectId:string)=>{id:string;root:string};
@@ -158,6 +185,7 @@ export class PiManager {
   private readonly clients=new Set<RpcClient>();
   private readonly resourceLoads=new Set<Promise<unknown>>();
   private readonly sessionStarts=new Map<string,Promise<RuntimeHandle>>();
+  private readonly historyFiles=new Map<string,HistoryFile>();
   private readonly latestLookups=new Map<string,Promise<Awaited<ReturnType<PiManager['listedSessions']>>[number]|undefined>>();
   private draft?:{projectId:string;id:string;ready:Promise<RuntimeHandle>};
   private readonly hiddenDrafts=new Set<string>();
@@ -291,12 +319,12 @@ export class PiManager {
     await handle.ui.reply(requestId,reply);
   }
   async respondSessionCwd(requestId:string,accept:boolean){if(typeof accept!=='boolean')throw new Error('Invalid directory recovery choice.');this.cwdRequests.get(requestId)?.resolve(accept);}
-  private async checkSessionCwd(projectId:string,path:string,config:PiRuntimeConfig,current:string,background=false){
+  private async checkSessionCwd(projectId:string,sessionId:string,path:string,config:PiRuntimeConfig,current:string,background=false){
     const saved=await sessionCwd(path);if(!saved||await directoryExists(config,saved))return;
     if(background)throw new PreparationNeedsInput();
     if(!await directoryExists(config,current))throw new Error('The current project directory is unavailable in the selected runtime.');
     const id=crypto.randomUUID();const accepted=new Promise<boolean>(resolve=>this.cwdRequests.set(id,{projectId,resolve}));
-    this.options.emit({projectId,sessionId:'',type:'cwd-request',payload:{id,saved,current}});
+    this.options.emit({projectId,sessionId,type:'cwd-request',payload:{id,saved,current}});
     try{if(!await accepted)throw new Error('Session recovery cancelled.');return {path,saved,current};}finally{this.cwdRequests.delete(id);}
   }
   async setRuntime(config:PiRuntimeConfig):Promise<PiRuntimeChange>{
@@ -313,7 +341,7 @@ export class PiManager {
         const state=await handle.client.getState();if(state.isStreaming||state.isCompacting||!['idle','error'].includes(handle.status)||handle.bash)throw new Error('Wait for all sessions and tools to finish before switching runtime.');states.set(handle,state);}
       const info=await runtimeInfo(config,this.runtimePaths());if(!info.ready)throw new Error(info.error||'Runtime is unavailable.');config=info.config;
       for(const handle of handles)if(handle.sessionPath&&existsSync(handle.sessionPath)){const current=config.kind==='wsl'?await wslPath(config.distribution!,handle.cwd):handle.cwd;
-        const change=await this.checkSessionCwd(handle.projectId,handle.sessionPath,config,current);if(change)changes.push(change);}
+        const change=await this.checkSessionCwd(handle.projectId,handle.sessionId,handle.sessionPath,config,current);if(change)changes.push(change);}
       for(const handle of handles)if(handle.ui.size||!['idle','error'].includes(handle.status)||handle.isCompacting||handle.bash)throw new Error('Wait for all sessions and tools to finish before switching runtime.');
       for(const handle of handles)await this.disposeRuntime(handle.sessionId);stopped=true;
       for(const change of changes)await replaceSessionCwd(change.path,change.saved,change.current);
@@ -348,7 +376,7 @@ export class PiManager {
     const config=this.runtimeConfig;const {dir}=await this.sessionLocation(cwd);const paths=this.runtimePaths();
     const {SettingsManager}=await this.module();const nativeShell=config.kind==='native'?SettingsManager.create(cwd,this.agentDir,{projectTrusted:trusted}).getShellPath():undefined;
     const launch=await runtimeLaunch(config,{...paths,nativeShell},cwd,dir);
-    if(sessionPath){const change=await this.checkSessionCwd(projectId,sessionPath,config,launch.cwd,background);if(change)await replaceSessionCwd(change.path,change.saved,change.current);}
+    if(sessionPath){const change=await this.checkSessionCwd(projectId,expectedId??'',sessionPath,config,launch.cwd,background);if(change)await replaceSessionCwd(change.path,change.saved,change.current);}
     if(projectId)this.project(projectId);if((this.changingTrust||this.changingRuntime)&&!trustRestart)throw new Error('Runtime changed. Try again.');
     const targetPath=launch.targetPath;
     const extensions=await Promise.all(['ask-user.ts','pin-code.ts','subagent/index.ts'].map(name=>targetPath(join(paths.root,'app','revu-extensions',name))));
@@ -410,11 +438,11 @@ export class PiManager {
   }
 
   async listSessions(projectId:string,scope:PiSessionScope='current'):Promise<PiSessionCatalog>{
-    const project=this.project(projectId);const {SessionManager}=await this.module();
+    const project=this.project(projectId);const pi=await this.module();
     const listed=(await this.listedSessions(projectId,scope)).filter(session=>!this.hiddenDrafts.has(session.id));
     const result:PiSessionSummary[]=this.summaries(projectId,scope,listed).map((summary,index)=>{
       const file=listed[index];
-      const activity=this.sessionActivity(SessionManager,file.path,summary.modifiedAt);
+      const activity=this.sessionActivity(pi,file.path,summary.modifiedAt);
       const runtime=this.runtimes.get(summary.id);
       const inputAt=Math.max(activity.lastInputAt,runtime?.lastInputAt??0);
       const historyAt=inputAt?Math.max(summary.createdAt,inputAt):file.messageCount?summary.modifiedAt:null;
@@ -438,16 +466,19 @@ export class PiManager {
   }
 
   async searchSessions(projectId:string,query:string,sort:PiSessionSort,scope:PiSessionScope='current'):Promise<PiSessionSearchResult[]>{
-    const {SessionManager}=await this.module();const listed=await this.listedSessions(projectId,scope);
+    const pi=await this.module();const listed=await this.listedSessions(projectId,scope);
     const summaries=this.summaries(projectId,scope,listed);
     return searchPiSessions(listed.map((session,index)=>({summary:{...summaries[index],
-      runCount:this.sessionActivity(SessionManager,session.path,session.modified.getTime()).runCount},allMessagesText:session.allMessagesText})),query,sort);
+      runCount:this.sessionActivity(pi,session.path,session.modified.getTime()).runCount},allMessagesText:session.allMessagesText})),query,sort);
   }
 
-  private sessionActivity(SessionManager:PiModule['SessionManager'],path:string,modifiedAt:number){
+  private sessionActivity(pi:PiModule,path:string,modifiedAt:number){
     const cached=this.activityCache.get(path);if(cached?.modifiedAt===modifiedAt)return cached;
     let activity={runCount:0,lastInputAt:0};
-    try{activity=piSessionActivity(SessionManager.open(path).getBranch());}catch{/* Session files can disappear during a catalog refresh. */}
+    try{
+      const history=parseStoredSession(pi,readFileSync(path,'utf8'));
+      if(history)activity=piSessionActivity(history.session.getBranch());
+    }catch{/* Session files can disappear during a catalog refresh. */}
     this.activityCache.set(path,{modifiedAt,...activity});return activity;
   }
 
@@ -493,7 +524,11 @@ export class PiManager {
     }
     const existing=this.runtimes.get(sessionId);
     if(existing){if(existing.projectId!==projectId)throw new Error('Session does not belong to this project.');return existing;}
-    const task=(async()=>this.startRuntime(projectId,sessionId,path??(await this.findSession(projectId,sessionId)).path,false,background))();
+    const task=(async()=>{
+      const preview=this.historyFiles.get(key);
+      const sessionPath=path??(preview&&await matchesHistoryFile(preview,sessionId)?preview.path:(await this.findSession(projectId,sessionId)).path);
+      return this.startRuntime(projectId,sessionId,sessionPath,false,background);
+    })();
     this.sessionStarts.set(key,task);
     try{return await task;}finally{this.sessionStarts.delete(key);}
   }
@@ -508,6 +543,7 @@ export class PiManager {
     const generation=this.runtimeGeneration;
     try{
       const latest=await lookup;if(!latest)return null;
+      if(!prepare)this.historyFiles.set(this.queueKey(projectId,latest.id),{path:latest.path,cwd:latest.cwd});
       if(prepare&&this.hasProjects&&generation===this.runtimeGeneration){
         try{await this.ensureRuntime(projectId,latest.id,latest.path,true);}
         catch(error){if(!(error instanceof PreparationNeedsInput))throw error;}
@@ -564,6 +600,52 @@ export class PiManager {
     return this.getSessionSnapshot(projectId,sessionId);
   }
 
+  async readSessionHistory(projectId:string,sessionId:string,discovered?:HistoryFile){
+    this.project(projectId);
+    const handle=this.runtimes.get(sessionId);
+    if(handle&&handle.projectId!==projectId)throw new Error('Session does not belong to this project.');
+    const key=this.queueKey(projectId,sessionId);
+    let file=discovered??this.historyFiles.get(key);
+    if(!file||!existsSync(file.path)){
+      const sessions=await this.listedSessions(projectId,'current');
+      file=sessions.find(item=>item.id===sessionId);
+      if(!file)return null;
+    }
+    const pi=await this.module();
+    let text:string;
+    try{text=await readFile(file.path,'utf8');}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return null;throw error;}
+    const history=parseStoredSession(pi,text);
+    if(!history||history.header.id!==sessionId||(history.header.cwd??'')!==file.cwd){
+      this.historyFiles.delete(key);
+      throw new Error('The session file no longer matches this chat.');
+    }
+    const {header,stableEntryIds,session}=history;
+    const context=session.buildSessionContext();
+    const current=this.runtimes.get(sessionId);
+    if(current&&current.projectId!==projectId)throw new Error('Session does not belong to this project.');
+    const snapshot:PiSessionSnapshot={
+      projectId,sessionId,cwd:current?.runtimeCwd??header.cwd,status:current?.status??'idle',
+      name:session.getSessionName()||'New Chat',messages:context.messages,thinkingLevel:context.thinkingLevel as PiThinkingLevel,
+      availableThinkingLevels:[],autoCompactionEnabled:true,isCompacting:!!current?.isCompacting,
+      queue:current?.queue,retainedQueue:this.retainedQueue(projectId,sessionId),bash:current?.bash,error:current?.error,
+      extensionRequests:current?.ui.requests,
+    };
+    this.project(projectId);
+    this.historyFiles.set(key,{path:file.path,cwd:file.cwd});
+    // Pi assigns random entry IDs when migrating v1. Only the eventual persisted IDs can be used for navigation.
+    const entries=stableEntryIds?{entries:session.getEntries(),leafId:session.getLeafId()} as PiEntriesResponse:{entries:[],leafId:null};
+    return {snapshot,entries};
+  }
+
+  async prepareSession(projectId:string,sessionId:string,background=true):Promise<void|'needs-input'>{
+    this.selectRuntime(sessionId);
+    try{
+      const handle=await this.ensureRuntime(projectId,sessionId,undefined,background);
+      if(this.runtimes.get(sessionId)!==handle)throw new Error(handle.error??'Session closed during preparation.');
+    }
+    catch(error){if(background&&error instanceof PreparationNeedsInput)return 'needs-input';throw error;}
+  }
+
   async getSessionSnapshot(projectId:string,sessionId:string){
     return this.snapshot(await this.ensureRuntime(projectId,sessionId));
   }
@@ -580,14 +662,14 @@ export class PiManager {
   }
 
   async discoveredSession(projectId:string,sessionId:string){
-    this.selectRuntime(sessionId);
     const session=await this.findSession(projectId,sessionId,'all');
     const cwd=piSessionHostPath(session.cwd);
     if(!piSessionProjectAvailable(cwd))throw new Error('The session project folder no longer exists.');
-    return {id:session.id,path:session.path,cwd};
+    return {id:session.id,path:session.path,cwd,savedCwd:session.cwd};
   }
 
   async openSessionFile(projectId:string,sessionId:string,path:string){
+    this.selectRuntime(sessionId);
     const handle=await this.ensureRuntime(projectId,sessionId,path);
     if(handle.projectId!==projectId)throw new Error('Session is already open in another project.');
     return this.snapshot(handle);
@@ -853,7 +935,15 @@ export class PiManager {
 
   private onEvent(handle:RuntimeHandle,event:JsonEvent){
     const raw=event as unknown as Record<string,unknown>;
-    if(raw.type==='revu_process_exit'){this.fail(handle,raw.message??'Pi process exited.');return;}
+    if(raw.type==='revu_process_exit'){
+      if(this.runtimes.get(handle.sessionId)!==handle)return;
+      const draft=this.draft?.id===handle.sessionId;
+      if(draft){this.draft=undefined;this.hiddenDrafts.delete(handle.sessionId);}
+      this.fail(handle,raw.message??'Pi process exited.');
+      void this.disposeRuntime(handle.sessionId);
+      this.emit({projectId:handle.projectId,sessionId:draft?'':handle.sessionId},'rpc-disconnected',handle.error);
+      return;
+    }
     if(raw.type==='extension_ui_closed'){if(typeof raw.id==='string')handle.ui.remove(raw.id);return;}
     if(raw.type==='extension_ui_request'){
       if(raw.method==='notify'){this.emit(handle,'extension-notify',{message:String(raw.message??''),level:raw.notifyType==='error'?'error':raw.notifyType==='warning'?'warning':'info'});return;}
@@ -897,6 +987,7 @@ export class PiManager {
   }
 
   private fail(handle:RuntimeHandle,error:unknown){
+    if(this.runtimes.get(handle.sessionId)!==handle)return;
     handle.ui.clear();
     this.captureLiveQueue(handle);
     handle.status='error';handle.error=errorMessage(error);this.emit(handle,'error',handle.error);
@@ -918,7 +1009,7 @@ export class PiManager {
     if(runtime)await runtime.client.setSessionName(normalized);
     else{
       const session=await this.findSession(projectId,sessionId,scope);
-      const client=await this.createClient(session.cwd||this.project(projectId).root,session.path,false,projectId);
+      const client=await this.createClient(session.cwd||this.project(projectId).root,session.path,false,projectId,false,sessionId);
       try{await client.start();await client.setSessionName(normalized);}
       finally{await client.stop().catch(()=>{});}
     }
@@ -936,6 +1027,7 @@ export class PiManager {
     if(copyExisting)await this.disposeIdleRuntimes();
     const result=copyExisting?await copyPiSessions(sessions.map(session=>({path:session.path,parentSessionPath:session.parentSessionPath})),target):{copied:0,skipped:0};
     await writeFile(this.sessionFolderSettingsPath,JSON.stringify({sessionDir:target},null,2),'utf8');this.sessionFolder=target;
+    this.historyFiles.clear();
     for(const runtime of this.runtimes.values())this.emit(runtime,'sessions-changed');
     return {path:target,...result};
   }
@@ -944,6 +1036,7 @@ export class PiManager {
     const runtime=this.runtimes.get(sessionId);let path=runtime?.sessionPath;
     if(!path){try{path=(await this.findSession(projectId,sessionId,scope)).path;}catch{path=undefined;}}
     await this.disposeRuntime(sessionId);const queueKey=this.queueKey(projectId,sessionId);this.retainedQueues.delete(queueKey);this.retainedQueueRevisions.delete(queueKey);
+    this.historyFiles.delete(queueKey);
     if(path){this.activityCache.delete(path);await shell.trashItem(path);}
     if(this.selectedSessionId===sessionId)this.selectedSessionId=null;
     this.options.emit({sessionId,projectId,type:'sessions-changed'});
@@ -954,6 +1047,7 @@ export class PiManager {
     for(const request of this.trustRequests.values())if(request.projectId===projectId)request.resolve(null);
     for(const request of this.cwdRequests.values())if(request.projectId===projectId)request.resolve(false);
     await Promise.all([...this.runtimes.values()].filter(item=>item.projectId===projectId).map(item=>this.disposeRuntime(item.sessionId)));
+    for(const key of this.historyFiles.keys())if(key.startsWith(`${projectId}\u0000`))this.historyFiles.delete(key);
     for(const key of this.retainedQueues.keys())if(key.startsWith(`${projectId}\u0000`)){this.retainedQueues.delete(key);this.retainedQueueRevisions.delete(key);}
     for(const key of this.retainedQueueRevisions.keys())if(key.startsWith(`${projectId}\u0000`))this.retainedQueueRevisions.delete(key);
     this.activityCache.clear();

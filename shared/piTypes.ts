@@ -70,6 +70,10 @@ export interface PiDiscoveredSessionResponse {
   snapshot:PiSessionSnapshot;
 }
 
+export interface PiSessionHistoryResponse extends PiDiscoveredSessionResponse {
+  entries:PiEntriesResponse;
+}
+
 export interface PiSessionSearchResult extends PiSessionSummary {
   matchSnippet?:string;
 }
@@ -231,7 +235,7 @@ export interface PiModelDefaults {
 export interface RevuPiEvent {
   sessionId:string;
   projectId:string;
-  type:'event'|'status'|'usage'|'error'|'sessions-changed'|'bash'|'retained-queue'|'trust-request'|'warning'|'resources-changed'|'cwd-request'|'runtime-changed'|'extension-ui'|'extension-notify';
+  type:'event'|'status'|'usage'|'error'|'rpc-disconnected'|'sessions-changed'|'bash'|'retained-queue'|'trust-request'|'warning'|'resources-changed'|'cwd-request'|'runtime-changed'|'extension-ui'|'extension-notify';
   payload?:unknown;
 }
 
@@ -251,12 +255,15 @@ export type PiAgentRequest=
   |{action:'listSessions';projectId:string;scope?:PiSessionScope}
   |{action:'searchSessions';projectId:string;query:string;sort:PiSessionSort;scope?:PiSessionScope}
   |{action:'openSession';projectId:string;sessionId:string}
+  |{action:'prepareSession';projectId:string;sessionId:string;background?:boolean}
+  |{action:'readSessionHistory';projectId:string;sessionId:string;scope?:PiSessionScope}
   |{action:'getSessionSnapshot';projectId:string;sessionId:string}
   |{action:'leaveSession';sessionId:string}
   |{action:'retainSessionTabs';sessionIds:string[]}
   |{action:'openDiscoveredSession';projectId:string;sessionId:string}
   |{action:'newSession';projectId:string}
-  |{action:'latestSession'|'prepareNew'|'abandonNew';projectId:string}
+  |{action:'latestSession';projectId:string;prepare?:boolean}
+  |{action:'prepareNew'|'abandonNew';projectId:string}
   |{action:'getSessionInfo';projectId:string;sessionId:string}
   |{action:'chooseSessionFolder';projectId:string}
   |{action:'getEntries';projectId:string;sessionId:string;sinceEntryId?:string}

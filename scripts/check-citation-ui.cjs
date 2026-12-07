@@ -75,7 +75,7 @@ app.whenReady().then(async()=>{
     assert.equal(await evaluate(`document.querySelector('.citation-composer [aria-label="Delete reference"]').click();await wait();return document.querySelector('output').textContent;`),'Review  and  later');
     assert.equal(await evaluate(`const edit=document.querySelector('.citation-composer'),data=new DataTransfer();edit.focus();data.setData('text/plain','@“some dir/a.py”#L3-L4');edit.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));await wait();return edit.querySelector('[data-raw]').dataset.raw;`),'@“some dir/a.py”#L3-L4');
     const chatBundle=buildSync({entryPoints:['tests/fixtures/citationChatUi.tsx'],bundle:true,write:false,jsx:'automatic',define:{'process.env.NODE_ENV':'"production"','import.meta.url':JSON.stringify(pathToFileURL(resolve('src/Icon.tsx')).href)}});
-    const loadChat=async(resetToolbar=false, messages=[])=>{
+    const loadChat=async(resetToolbar=false, messages=[], configureAgent)=>{
       await window.loadURL(pathToFileURL(resolve('tests/fixtures/citationUi.html')).href);await web.insertCSS(readFileSync('src/styles.css','utf8'));
       await web.executeJavaScript("localStorage.removeItem('revu-recent-chat-projects')");
       await web.insertCSS('main .agent-chat { height: calc(100vh - 32px); }');
@@ -95,9 +95,148 @@ app.whenReady().then(async()=>{
       },
       chooseChatFiles:async(...args)=>{calls.push(['choose',...args]);return window.picked??[];},
       agent:new Proxy({onEvent:()=>()=>{}},{get:(target,method)=>target[method]??(async(projectId,sessionId,...args)=>{
-        calls.push([method,projectId,sessionId,...args]);const value=method==='latestSession'?{id:'first',ready:true}:['openSession','getSessionSnapshot'].includes(method)?{projectId,sessionId,name:sessionId,messages:projectId==='Test1'?window.fixtureMessages:[],status:'idle',availableThinkingLevels:[],thinkingLevel:'medium'}:method==='getEntries'?{entries:[],leafId:null}:method==='listSessions'?{sessions:[]}:[];return {ok:true,value};})})};void 0;`);
+        calls.push([method,projectId,sessionId,...args]);const value=method==='latestSession'?{id:'first',ready:true}:method==='readSessionHistory'?null:['openSession','getSessionSnapshot'].includes(method)?{projectId,sessionId,name:sessionId,messages:projectId==='Test1'?window.fixtureMessages:[],status:'idle',availableThinkingLevels:[],thinkingLevel:'medium'}:method==='getEntries'?{entries:[],leafId:null}:method==='listSessions'?{sessions:[]}:[];return {ok:true,value};})})};void 0;`);
+      if(configureAgent)await web.executeJavaScript('('+configureAgent.toString()+')(window.revu.agent);void 0;');
       await web.executeJavaScript(chatBundle.outputFiles[0].text);
     };
+    await loadChat(true,[],agent=>{
+      document.querySelector('main').dataset.chatOpen='false';
+      const owner=id=>{const projectId=id==='external'?'Test2':'Test1';return {id:projectId,name:projectId,root:'D:/work/'+projectId,git:false,base:null};};
+      const ok=value=>({ok:true,value});
+      const snapshot=(id,source)=>({projectId:owner(id).id,sessionId:id,name:id,status:'idle',thinkingLevel:'medium',
+        availableThinkingLevels:[],autoCompactionEnabled:true,isCompacting:false,
+        messages:[{role:'user',content:source+' history for '+id,timestamp:1}]});
+      const entries={entries:[],leafId:null};
+      const ids=['first','archived','external'];
+      window.finishRpc={};window.submitted=[];
+      const pending=Object.fromEntries(ids.map(id=>[id,new Promise(resolve=>{window.finishRpc[id]=resolve;})]));
+      agent.onEvent=listener=>{window.emitPiEvent=listener;return ()=>{delete window.emitPiEvent;};};
+      agent.getRuntimeCwd=async projectId=>ok('D:/work/'+projectId);
+      agent.latestSession=async(_project,prepare)=>{
+        if(prepare!==false)await pending.first;
+        return ok({id:'first',ready:false});
+      };
+      agent.listSessions=async(projectId,scope='current')=>ok({groups:[],sessions:ids.filter(id=>scope==='all'||owner(id).id===projectId).map(id=>({id,projectId,cwd:owner(id).root,
+        name:id,scope,modifiedAt:1,createdAt:1,hasName:true,firstMessage:id,runCount:1,status:'idle',hasSessionFile:true}))});
+      agent.readSessionHistory=async(_project,id)=>ok({project:owner(id),snapshot:snapshot(id,'Disk'),entries});
+      for(const method of ['prepareSession','openSession','getSessionSnapshot','getEntries']){
+        agent[method]=async(projectId,id,background)=>{
+          window.calls.push([method,projectId,id,background]);
+          if(method==='prepareSession'&&background)return ok('needs-input');
+          await pending[id];
+          if(id==='external')return {ok:false,error:'Fixture RPC unavailable'};
+          return ok(method==='prepareSession'?undefined:method==='getEntries'?entries:snapshot(id,'RPC'));
+        };
+      }
+      agent.prompt=async(projectId,id,text)=>{window.submitted.push([projectId,id,text]);return ok();};
+      agent.prepareNew=()=>new Promise(resolve=>{window.finishNew=()=>resolve(ok());});
+    });
+    const visibleHistory=()=>evaluate("return [...document.querySelectorAll('.agent-user-bubble')].map(node=>node.innerText.trim());");
+    const connectionStatus=()=>evaluate("return document.querySelector('.agent-session-meta .agent-connection-status')?.innerText.trim();");
+    const enterDraft=text=>evaluate(`
+      const editor=document.querySelector('.citation-composer');editor.focus();
+      document.execCommand('insertText',false,${JSON.stringify(text)});return editor.innerText.trim();
+    `);
+    const startupPrepares=()=>evaluate("return calls.filter(([method,,id])=>method==='prepareSession'&&id==='first').map(call=>call[3]);");
+    assert.deepEqual(await startupPrepares(),[true]);
+    await evaluate("document.querySelector('#open-chat').click();");
+    assert.deepEqual(await visibleHistory(),['Disk history for first']);
+    assert.deepEqual(await startupPrepares(),[true,false]);
+    assert.equal(await connectionStatus(),'Connecting');
+    assert.equal(await evaluate(`
+      const footer=document.querySelector('.agent-session-meta');
+      const cwd=footer.querySelector('.agent-project-path'),label=footer.querySelector('.agent-connection-status');
+      const between=document.createRange();between.setStartAfter(cwd);between.setEndBefore(label);
+      const path=cwd.getBoundingClientRect(),status=label.getBoundingClientRect();
+      return cwd.textContent==='D:/work/Test1'&&cwd.nextElementSibling===label&&between.toString().trim()===''
+        &&path.width>0&&status.width>0&&status.left>path.right&&status.top<path.bottom&&status.bottom>path.top;
+    `),true);
+    await evaluate(`window.emitPiEvent({type:'cwd-request',projectId:'Test1',sessionId:'first',payload:{
+      id:'confirm-cwd',saved:'D:/previous/Test1',current:'D:/work/Test1'}});`);
+    assert.equal(await connectionStatus(),'Waiting');
+    await evaluate("document.querySelector('.cwd-recovery-dialog .agent-primary').click();");
+    assert.equal(await connectionStatus(),'Connecting');
+    assert.equal(await enterDraft('send during restore'),'send during restore');
+    assert.deepEqual(await evaluate(`
+      const editor=document.querySelector('.citation-composer');
+      for(let i=0;i<2;i++)editor.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+      await wait();return window.submitted;
+    `),[]);
+    await evaluate(`
+      document.querySelector('.agent-project-trigger').click();await wait();
+      [...document.querySelectorAll('.session-select')].find(button=>button.querySelector('b').textContent==='archived').click();
+    `);
+    assert.deepEqual(await visibleHistory(),['Disk history for archived']);
+    assert.equal(await connectionStatus(),'Connecting');
+    assert.equal(await enterDraft('draft during load'),'draft during load');
+    assert.deepEqual(await evaluate('window.finishRpc.first();await wait();return window.submitted;'),[['Test1','first','send during restore']]);
+    assert.deepEqual(await visibleHistory(),['Disk history for archived']);
+    assert.equal(await connectionStatus(),'Connecting');
+    await evaluate('window.finishRpc.archived();');
+    assert.deepEqual(await visibleHistory(),['RPC history for archived']);
+    assert.equal(await connectionStatus(),'Ready');
+    await evaluate("window.emitPiEvent({type:'rpc-disconnected',projectId:'Test1',sessionId:'first'});");
+    assert.equal(await connectionStatus(),'Ready');
+    await evaluate("window.emitPiEvent({type:'rpc-disconnected',projectId:'Test1',sessionId:'archived'});");
+    assert.equal(await connectionStatus(),'Failed');
+    assert.equal(await evaluate("return document.querySelector('.citation-composer').innerText.trim();"),'draft during load');
+    await evaluate(`
+      document.querySelector('.agent-project-trigger').click();await wait();
+      [...document.querySelectorAll('.session-scope-switch button')].find(button=>button.textContent==='All').click();await wait();
+      document.querySelector('.session-project-tabs [title="D:/work/Test2"]').click();await wait();
+      document.querySelector('.session-select').click();
+    `);
+    assert.deepEqual(await visibleHistory(),['Disk history for external']);
+    assert.equal(await connectionStatus(),'Connecting');
+    assert.equal(await evaluate("return document.querySelector('.agent-project-trigger').textContent;"),'Test2');
+    assert.equal(await enterDraft('draft survives failure'),'draft survives failure');
+    const errorCount=errors.length;
+    assert.equal(await evaluate(`
+      const send=document.querySelector('.agent-send');const enabled=!send.disabled;send.click();return enabled;
+    `),true);
+    assert.equal(await enterDraft('typed after submit'),'typed after submit');
+    await evaluate('window.finishRpc.external();');
+    assert.deepEqual(await visibleHistory(),['Disk history for external']);
+    assert.equal(await connectionStatus(),'Failed');
+    assert.deepEqual(await evaluate(`
+      const text=document.querySelector('.citation-composer').innerText;
+      return [text.includes('typed after submit'),text.includes('draft survives failure'),window.submitted.length];
+    `),[true,true,1]);
+    const reports=errors.splice(errorCount);
+    assert.ok(reports.length>0&&reports.every(report=>report==='Fixture RPC unavailable'));
+    await evaluate("document.querySelector('.agent-new-chat').click();");
+    assert.deepEqual(await visibleHistory(),[]);
+    assert.equal(await connectionStatus(),'Connecting');
+    assert.equal(await enterDraft('new chat before RPC'),'new chat before RPC');
+    assert.equal(await evaluate("window.finishNew();return calls.some(([method])=>method==='newSession');"),false);
+    assert.equal(await connectionStatus(),'Ready');
+    await loadChat(true,[{role:'user',content:'cached history',timestamp:1}]);
+    await evaluate(`
+      const agent=window.revu.agent;
+      const editor=document.querySelector('.citation-composer');
+      editor.focus();document.execCommand('insertText',false,'saved draft');
+      document.querySelector('#other-chat').click();await wait();
+      const ready=new Promise(resolve=>window.finishPreparation=resolve);
+      agent.prepareSession=async()=>{await ready;return {ok:true};};
+      window.submitted=[];
+      agent.prompt=async(project,id,text)=>{await ready;window.submitted.push([project,id,text]);return {ok:true};};
+      document.querySelector('.agent-session-more').click();await wait();
+      document.querySelector('[role=group][aria-label=Test1] [role=option]').click();
+    `);
+    assert.deepEqual(await evaluate(`
+      const editor=document.querySelector('.citation-composer');
+      return [editor.innerText.trim(),document.activeElement===editor,document.body.innerText.includes('cached history'),calls.filter(([method])=>method==='openSession').length];
+    `),['saved draft',true,true,2]);
+    assert.equal(await evaluate(`
+      document.execCommand('insertText',false,' updated');
+      return document.querySelector('.citation-composer').innerText.trim();
+    `),'saved draft updated');
+    assert.equal(await evaluate(`
+      const editor=document.querySelector('.citation-composer');
+      for(let i=0;i<2;i++)editor.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+      await wait();return submitted.length;
+    `),0);
+    assert.deepEqual(await evaluate('finishPreparation();await wait();return submitted;'),[['Test1','first','saved draft updated']]);
     await loadChat(true);
     const clickSidebarItem=async(selector,button)=>{
       const point=await evaluate(`const rect=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();

@@ -1,4 +1,4 @@
-import type { PiRuntimeConfig,PiRuntimeInfo,PiRuntimeChange, PiTrustSaveResponse, PiProjectTrust, PiSlashCommand, PiTrustChoice, PiCompactionConfiguration, PiCompactionResponse, PiContextProjection, PiDirectBashState, PiDiscoveredSessionResponse, PiEntriesResponse, PiForkResponse, PiModelDefaults, PiModelSummary, PiProviderStatus, PiQueueState, PiSessionCatalog, PiSessionFolderResult, PiSessionInfo, PiSessionScope, PiSessionSearchResult, PiSessionSnapshot, PiSessionSort, PiSessionTreeResponse, PiThinkingLevel, PiTreeNavigationResponse, RevuPiEvent } from '../shared/piTypes';
+import type { PiRuntimeConfig,PiRuntimeInfo,PiRuntimeChange, PiTrustSaveResponse, PiProjectTrust, PiSlashCommand, PiTrustChoice, PiCompactionConfiguration, PiCompactionResponse, PiContextProjection, PiDirectBashState, PiDiscoveredSessionResponse, PiEntriesResponse, PiForkResponse, PiModelDefaults, PiModelSummary, PiProviderStatus, PiQueueState, PiSessionCatalog, PiSessionFolderResult, PiSessionHistoryResponse, PiSessionInfo, PiSessionScope, PiSessionSearchResult, PiSessionSnapshot, PiSessionSort, PiSessionTreeResponse, PiThinkingLevel, PiTreeNavigationResponse, RevuPiEvent } from '../shared/piTypes';
 interface RevuResponse<T>{ok:boolean;value?:T;status?:number;error?:string}
 interface RevuAgentApi {
   getRuntimeCwd(projectId:string):Promise<RevuResponse<string>>;
@@ -16,12 +16,14 @@ interface RevuAgentApi {
   listSessions(projectId:string,scope?:PiSessionScope):Promise<RevuResponse<PiSessionCatalog>>;
   searchSessions(projectId:string,query:string,sort:PiSessionSort,scope?:PiSessionScope):Promise<RevuResponse<PiSessionSearchResult[]>>;
   openSession(projectId:string,sessionId:string):Promise<RevuResponse<PiSessionSnapshot>>;
+  readSessionHistory(projectId:string,sessionId:string,scope?:PiSessionScope):Promise<RevuResponse<PiSessionHistoryResponse|null>>;
+  prepareSession(projectId:string,sessionId:string,background?:boolean):Promise<RevuResponse<void|'needs-input'>>;
   getSessionSnapshot(projectId:string,sessionId:string):Promise<RevuResponse<PiSessionSnapshot>>;
   leaveSession(sessionId:string):Promise<RevuResponse<void>>;
   retainSessionTabs(sessionIds:string[]):Promise<RevuResponse<void>>;
   openDiscoveredSession(projectId:string,sessionId:string):Promise<RevuResponse<PiDiscoveredSessionResponse>>;
   newSession(projectId:string):Promise<RevuResponse<PiSessionSnapshot>>;
-  latestSession(projectId:string):Promise<RevuResponse<{id:string;ready:boolean}|null>>;
+  latestSession(projectId:string,prepare?:boolean):Promise<RevuResponse<{id:string;ready:boolean}|null>>;
   prepareNew(projectId:string):Promise<RevuResponse<void>>;
   abandonNew(projectId:string):Promise<RevuResponse<void>>;
   getSessionInfo(projectId:string,sessionId:string):Promise<RevuResponse<PiSessionInfo>>;
