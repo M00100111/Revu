@@ -392,7 +392,7 @@ async function invokeAgent(body:PiAgentRequest,sourceWindow?:BrowserWindow|null)
     }
     case 'getEntries':return piManager.getEntries(body.projectId,body.sessionId,body.sinceEntryId);
     case 'getSessionTree':return piManager.getSessionTree(body.projectId,body.sessionId);
-    case 'navigateSessionTree':return piManager.navigateSessionTree(body.projectId,body.sessionId,body.entryId,body.summarize,body.customInstructions);
+    case 'navigateSessionTree':return piManager.navigateSessionTree(body.projectId,body.sessionId,body.entryId,body.summarize,body.customInstructions,body.requireIdle);
     case 'abortSessionTreeNavigation':return piManager.abortSessionTreeNavigation(body.projectId,body.sessionId);
     case 'setSessionEntryLabel':return piManager.setSessionEntryLabel(body.projectId,body.sessionId,body.entryId,body.label);
     case 'forkSession':return piManager.forkSession(body.projectId,body.sessionId,body.entryId);

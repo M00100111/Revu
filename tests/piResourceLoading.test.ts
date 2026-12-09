@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import {setImmediate} from 'node:timers/promises';
 import {mkdtemp,readFile,rmdir,unlink,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {tmpdir} from 'node:os';
 import {build} from 'esbuild';
 import type {PiManager} from '../electron/piManager';
-import type {PiRuntimeConfig,RevuPiEvent} from '../shared/piTypes';
+import type {PiEntriesResponse,PiRuntimeConfig,PiSessionTreeResponse,RevuPiEvent} from '../shared/piTypes';
 
 // Keep lifecycle tests independent of Electron, installed shells, and user data.
 const bundle=await build({entryPoints:['electron/piManager.ts'],bundle:true,platform:'node',format:'esm',write:false,plugins:[{
@@ -89,6 +90,119 @@ test('directory recovery reports the affected project and session',async()=>{
   assert.deepEqual([event.type,event.projectId,event.sessionId],['cwd-request','project','saved']);
   await manager.respondSessionCwd((event.payload as {id:string}).id,true);
   assert.deepEqual(await recovery,{path:'moved-session',saved:'missing',current:'present'});
+});
+
+function treeFixture(){
+  const events:RevuPiEvent[]=[];
+  const manager=new Manager({resolveProject:id=>({id,root:process.cwd()}),emit:event=>events.push(event)});
+  const calls:string[]=[];
+  const state={sessionFile:fileURLToPath(import.meta.url),isStreaming:false,isCompacting:false,pendingMessageCount:0};
+  const handle={sessionId:'session',projectId:'project',status:'idle',ui:{size:0},isCompacting:false,bash:undefined as {status:string}|undefined,
+    client:{
+      getState:async()=>state,
+      clearQueue:async()=>{calls.push('clearQueue');return {steering:['queued'],followUp:[]};},
+      abort:async()=>{calls.push('abort');state.isStreaming=false;},
+      navigateTree:async(entryId:string)=>{calls.push(entryId);return {cancelled:false};},
+      getTree:async():Promise<PiSessionTreeResponse>=>({tree:[],leafId:'target'}),
+      getEntries:async(_since?:string):Promise<PiEntriesResponse>=>({entries:[],leafId:'target'}),
+    }};
+  Object.assign(manager,{ensureRuntime:async()=>handle,snapshot:async()=>({sessionId:handle.sessionId})});
+  return {manager,handle,state,calls,events,quick:()=>manager.navigateSessionTree('project','session','target',false,undefined,true)};
+}
+
+test('quick tree navigation refuses busy sessions without aborting, clearing input or changing the leaf',async()=>{
+  const {quick,handle,state,calls}=treeFixture();
+  for(const status of ['starting','running','stopping']){
+    handle.status=status;await assert.rejects(quick(),/finish/);
+  }
+  handle.status='idle';handle.ui.size=1;await assert.rejects(quick(),/pending question/);handle.ui.size=0;
+  handle.bash={status:'running'};await assert.rejects(quick(),/finish/);handle.bash=undefined;
+  handle.isCompacting=true;await assert.rejects(quick(),/finish/);handle.isCompacting=false;
+  state.isCompacting=true;await assert.rejects(quick(),/compaction/);state.isCompacting=false;
+  state.isStreaming=true;await assert.rejects(quick(),/finish/);state.isStreaming=false;
+  state.pendingMessageCount=1;await assert.rejects(quick(),/finish/);state.pendingMessageCount=0;
+  handle.client.getState=async()=>{await setImmediate();handle.status='running';return state;};
+  await assert.rejects(quick(),/finish/);
+  assert.deepEqual(calls,[]);
+});
+
+test('an idle-only branch switch rejects concurrent writes and releases the guard on success or failure',async()=>{
+  const {manager,quick,handle,calls}=treeFixture();
+  let release!:()=>void,entered!:()=>void;
+  const waiting=new Promise<void>(resolve=>{release=resolve;});
+  const navigating=new Promise<void>(resolve=>{entered=resolve;});
+  handle.client.navigateTree=async entryId=>{calls.push(entryId);entered();await waiting;return {cancelled:false};};
+  const first=quick();await navigating;
+  await assert.rejects(quick(),/already in progress/);
+  await assert.rejects(manager.prompt('project','session','hello'),/branch switch/);
+  await assert.rejects(manager.bash('project','session','pwd',false),/branch switch/);
+  await assert.rejects(manager.compact('project','session'),/branch switch/);
+  await assert.rejects(manager.setModel('project','session','provider','model'),/branch switch/);
+  release();assert.equal((await first).leafId,'target');
+  handle.client.navigateTree=async()=>{throw new Error('Navigation rejected');};
+  await assert.rejects(quick(),/Navigation rejected/);
+  handle.client.navigateTree=async id=>{calls.push(id);return {cancelled:true};};
+  assert.equal((await quick()).cancelled,true);
+  assert.deepEqual(calls,['target','target']);
+});
+
+test('an incoming quick switch leaves an already submitted compaction untouched before Pi announces it',async()=>{
+  const {manager,quick,handle,calls}=treeFixture();
+  let started!:()=>void,finish!:()=>void;
+  const compacting=new Promise<void>(resolve=>{started=resolve;});
+  const allowed=new Promise<void>(resolve=>{finish=resolve;});
+  Object.assign(handle.client,{compact:async()=>{started();await allowed;return {tokensBefore:10};}});
+  const compaction=manager.compact('project','session');await compacting;
+  await assert.rejects(quick(),/finish/);assert.deepEqual(calls,[]);
+  finish();await compaction;assert.equal((await quick()).cancelled,false);
+});
+
+test('quick switching follows appended first children without crossing to newer sibling branches',async()=>{
+  const {quick,handle,calls,state}=treeFixture();
+  const appended:PiEntriesResponse={leafId:'other-reply',entries:[
+    ['continuation','target','model_change'],['sibling','target','message'],['tip','continuation','label'],
+    ['other-reply','sibling','message'],['other-child','continuation','message'],
+  ].map(([id,parentId,type])=>({id,parentId,type,timestamp:'2026-01-01T00:00:00Z'}))};
+  const reads:(string|undefined)[]=[];
+  handle.client.getEntries=async since=>{reads.push(since);return appended;};
+  await quick();assert.deepEqual(calls,['tip']);assert.deepEqual(reads,['target',undefined]);
+  handle.client.getEntries=async()=>{state.isStreaming=true;return appended;};
+  await assert.rejects(quick(),/finish/);assert.deepEqual(calls,['tip']);
+});
+
+test('normal session-tree navigation still stops an active response and retains its queued input',async()=>{
+  const {manager,handle,state,calls,events}=treeFixture();
+  handle.status='running';state.isStreaming=true;
+  handle.client.getEntries=async()=>assert.fail('normal navigation must not fetch entries');
+  const result=await manager.navigateSessionTree('project','session','target',false);
+  assert.equal('entries' in result,false);
+  assert.deepEqual(calls,['clearQueue','abort','target']);
+  assert.deepEqual(events.find(event=>event.type==='retained-queue')?.payload,{steering:['queued'],followUp:[]});
+});
+
+test('quick tree navigation returns the complete log even with no active leaf and keeps its lock until the read finishes',async()=>{
+  const {quick,handle,manager}=treeFixture();
+  const entries:PiEntriesResponse={entries:[
+    {type:'message',id:'original',parentId:null,timestamp:'2026-01-01T00:00:00Z'},
+    {type:'message',id:'alternative',parentId:null,timestamp:'2026-01-01T00:01:00Z'},
+  ],leafId:null};
+  let entered!:()=>void,finish!:()=>void;
+  const reading=new Promise<void>(resolve=>{entered=resolve;});
+  const read=new Promise<void>(resolve=>{finish=resolve;});
+  handle.client.getTree=async()=>({tree:entries.entries.map(entry=>({entry,children:[]})),leafId:null});
+  handle.client.getEntries=async(...args)=>{
+    if(args.length){assert.deepEqual(args,['target']);return {entries:[],leafId:'target'};}
+    entered();await read;return entries;
+  };
+  const switching=quick();await reading;
+  await assert.rejects(quick(),/already in progress/);
+  await assert.rejects(manager.prompt('project','session','new input'),/branch switch/);
+  finish();const response=await switching;
+  assert.equal(response.leafId,null);
+  assert.deepEqual(response.entries,entries);
+  handle.client.navigateTree=async()=>({cancelled:true});
+  handle.client.getEntries=async since=>{assert.equal(since,'target','cancelled navigation must not fetch the full log');return {entries:[],leafId:'target'};};
+  assert.equal('entries' in await quick(),false);
 });
 
 test('disk history renders the selected branch and compaction without starting Pi or altering legacy files',async t=>{

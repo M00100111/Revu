@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PiSessionEntry,PiSessionTreeNode,PiSessionTreeResponse,PiTreeNavigationResponse } from '../shared/piTypes';
 import Icon from './Icon';
 import SummaryCard from './SummaryCard';
@@ -112,11 +112,17 @@ const activePath=(tree:PiSessionTreeNode[],leafId:string|null)=>{const byId=new 
   const collect=(node:PiSessionTreeNode)=>{byId.set(node.entry.id,node.entry);node.children.forEach(collect);};tree.forEach(collect);
   const result=new Set<string>();let current=leafId;while(current){const entry=byId.get(current);if(!entry)break;result.add(current);current=entry.parentId;}return result;};
 
-export default function SessionTreeDialog({projectId,sessionId,onClose,onNavigated,notify,summaryOperation,summaryNow,onOpenSummaryJson}:{
+export default function SessionTreeDialog({projectId,sessionId,onClose,onNavigated,notify,summaryOperation,summaryNow,onOpenSummaryJson,branches,currentBranch,branchSwitchDisabled,onSwitchBranch,onEntriesChanged,editingBranchTip,liveLeafId}:{
   projectId:string;sessionId:string;onClose:()=>void;onNavigated:(response:PiTreeNavigationResponse,entryId:string)=>void;notify:Notify;
   summaryOperation?:SummaryOperation;summaryNow:number;onOpenSummaryJson:(operation:SummaryOperation)=>void;
+  branches:ReadonlyArray<{number:number;tipId:string}>;currentBranch:number|null;branchSwitchDisabled:boolean;
+  onSwitchBranch:(branchNumber:number)=>Promise<PiTreeNavigationResponse|undefined>;
+  onEntriesChanged?:()=>void;editingBranchTip?:boolean;liveLeafId?:string|null;
 }){
   const [tree,setTree]=useState<PiSessionTreeResponse>({tree:[],leafId:null});const [loading,setLoading]=useState(true);
+  const [switching,setSwitching]=useState(false);
+  const treeBody=useRef<HTMLDivElement>(null),currentNumber=useRef<HTMLButtonElement>(null),revealSelection=useRef(false);
+  const treeRead=useRef(0),displayedTree=useRef(tree);displayedTree.current=tree;
   const [query,setQuery]=useState('');const [view,setView]=useState<ViewMode>('tree');const [filter,setFilter]=useState<FilterMode>('default');const [labelTime,setLabelTime]=useState(false);
   const [selected,setSelected]=useState('');const [folded,setFolded]=useState<Set<string>>(new Set());
   const [navigationTarget,setNavigationTarget]=useState<PiSessionTreeNode|null>(null);const [customPrompt,setCustomPrompt]=useState(false);
@@ -124,26 +130,50 @@ export default function SessionTreeDialog({projectId,sessionId,onClose,onNavigat
   const [previousSummaryId,setPreviousSummaryId]=useState<string>();const [summaryRequested,setSummaryRequested]=useState(false);
   const [labelTarget,setLabelTarget]=useState<PiSessionTreeNode|null>(null);const [label,setLabel]=useState('');
   const [detailTarget,setDetailTarget]=useState<PiSessionEntry|null>(null);
-  useEffect(()=>{let cancelled=false;setLoading(true);void window.revu.agent.getSessionTree(projectId,sessionId).then(result=>{
-    if(!result.ok)throw new Error(result.error||'Could not load the session tree.');if(!cancelled){setTree(result.value!);setSelected(result.value!.leafId??'');}
-  }).catch(error=>{if(!cancelled)notify('error',error instanceof Error?error.message:String(error));}).finally(()=>{if(!cancelled)setLoading(false);});return()=>{cancelled=true;};},[projectId,sessionId]);
+  const tipIds=useMemo(()=>JSON.stringify(branches.map(branch=>branch.tipId)),[branches]);
+  useEffect(()=>{
+    const request=++treeRead.current;
+    void window.revu.agent.getSessionTree(projectId,sessionId).then(result=>{
+      if(request!==treeRead.current)return;
+      if(!result.ok)throw new Error(result.error||'Could not load the session tree.');
+      const previousLeaf=displayedTree.current.leafId??'',next=result.value!;
+      setTree(next);setSelected(id=>id===previousLeaf?(next.leafId??''):id);
+    }).catch(error=>{if(request===treeRead.current)notify('error',error instanceof Error?error.message:String(error));})
+      .finally(()=>{if(request===treeRead.current)setLoading(false);});
+    return ()=>{treeRead.current++;};
+  },[projectId,sessionId,tipIds,liveLeafId]);
   const path=useMemo(()=>activePath(tree.tree,tree.leafId),[tree]);
   const toolCalls=useMemo(()=>toolCallsFromTree(tree.tree),[tree.tree]);
   const visible=useMemo(()=>filterTree(tree.tree,tree.leafId,filter,view,query,toolCalls,path),[tree,filter,view,query,toolCalls,path]);const rows=useMemo(()=>flatten(visible,folded),[visible,folded]);
+  const selectedRow=selected===tree.leafId?rows.reduce((id,row)=>path.has(row.node.entry.id)?row.node.entry.id:id,selected):selected;
+  useEffect(()=>{currentNumber.current?.scrollIntoView({block:'nearest',inline:'nearest'});},[currentBranch,branches.length]);
+  useEffect(()=>{if(revealSelection.current){revealSelection.current=false;treeBody.current?.querySelector('.session-tree-row.selected')?.scrollIntoView({block:'nearest'});}},[tree]);
+  const numbersDisabled=branchSwitchDisabled||switching||navigating||loading||!!navigationTarget||!!labelTarget||!!detailTarget;
+  const switchBranch=async(number:number)=>{
+    if(numbersDisabled)return;
+    setSwitching(true);
+    try{
+      const result=await onSwitchBranch(number);if(!result||result.cancelled||result.aborted)return;
+      const ancestors=activePath(result.tree,result.leafId);
+      setFolded(current=>new Set([...current].filter(id=>!ancestors.has(id))));
+      treeRead.current++;revealSelection.current=true;setTree({tree:result.tree,leafId:result.leafId});setSelected(result.leafId??'');
+    }catch(error){notify('error',error instanceof Error?error.message:String(error));}
+    finally{setSwitching(false);}
+  };
   const toggleFold=(id:string)=>setFolded(current=>{const next=new Set(current);if(next.has(id))next.delete(id);else next.add(id);return next;});
-  const openNavigation=(node:PiSessionTreeNode)=>{setSelected(node.entry.id);if(node.entry.id===tree.leafId){notify('info','Already at this point.');return;}
+  const openNavigation=(node:PiSessionTreeNode)=>{if(switching)return;setSelected(node.entry.id);if(node.entry.id===tree.leafId&&!editingBranchTip){notify('info','Already at this point.');return;}
     setNavigationTarget(node);setCustomPrompt(false);setInstructions('');setSummaryRequested(false);};
   const navigate=async(summarize:boolean,customInstructions?:string)=>{if(!navigationTarget)return;setNavigating(true);setCancelling(false);try{
     setPreviousSummaryId(summaryOperation?.id);setSummaryRequested(summarize);
     const result=await window.revu.agent.navigateSessionTree(projectId,sessionId,navigationTarget.entry.id,summarize,customInstructions).then(value=>{
       if(!value.ok)throw new Error(value.error||'Session tree navigation failed.');return value.value!;});
-    setTree({tree:result.tree,leafId:result.leafId});if(result.cancelled||result.aborted){setNavigationTarget(null);notify('info','Branch navigation cancelled.');return;}
+    treeRead.current++;setTree({tree:result.tree,leafId:result.leafId});if(result.cancelled||result.aborted){setNavigationTarget(null);notify('info','Branch navigation cancelled.');return;}
     onNavigated(result,navigationTarget.entry.id);
   }catch(error){notify('error',error instanceof Error?error.message:String(error));}finally{setNavigating(false);setCancelling(false);}};
   const abortNavigation=async()=>{setCancelling(true);try{await window.revu.agent.abortSessionTreeNavigation(projectId,sessionId).then(result=>{
     if(!result.ok)throw new Error(result.error||'Could not cancel branch summarization.');});}catch(error){setCancelling(false);notify('error',error instanceof Error?error.message:String(error));}};
   const applyLabel=async(node:PiSessionTreeNode,value?:string)=>{try{const result=await window.revu.agent.setSessionEntryLabel(projectId,sessionId,node.entry.id,value).then(response=>{
-    if(!response.ok)throw new Error(response.error||'Could not update the label.');return response.value!;});setTree(result);setLabelTarget(null);
+    if(!response.ok)throw new Error(response.error||'Could not update the label.');return response.value!;});treeRead.current++;setTree(result);setLabelTarget(null);onEntriesChanged?.();
   }catch(error){notify('error',error instanceof Error?error.message:String(error));}};
   const contextMenu=async(event:React.MouseEvent,node:PiSessionTreeNode)=>{setSelected(node.entry.id);
     const action=await showContextMenu(event,[{id:'detail',label:'Detail'},{id:'copy',label:'Copy'},{id:'label',label:node.label?'Edit Label':'Set Label'},
@@ -155,15 +185,19 @@ export default function SessionTreeDialog({projectId,sessionId,onClose,onNavigat
     <section className="agent-modal session-tree-dialog" role="dialog" aria-modal="true" aria-label="Session Tree">
       <header><strong>Session Tree</strong><button className="agent-icon-button" disabled={navigating} onClick={onClose} aria-label="Close"><Icon name="close" size={15}/></button></header>
       <div className="session-tree-toolbar"><input value={query} onChange={event=>{setQuery(event.target.value);setFolded(new Set());}} placeholder="Search entries..." aria-label="Search session tree"/>
-        <div className="setting-options session-tree-view" role="group" aria-label="Session tree view">{([['tree','Tree'],['active','Active']] as const).map(([value,title])=><button
+        <div className={'session-tree-navigation'+(branches.length>1?' has-branches':'')}><div className="setting-options session-tree-view" role="group" aria-label="Session tree view">{([['tree','Tree'],['active','Active']] as const).map(([value,title])=><button
           className={view===value?'active':''} aria-pressed={view===value} key={value} onClick={()=>{setView(value);setFolded(new Set());}}>{title}</button>)}</div>
+          {branches.length>1&&<div className="setting-options session-tree-branches" role="group" aria-label="Session branches" aria-busy={switching}>{branches.map(branch=><button
+            key={branch.number} type="button" ref={branch.number===currentBranch?currentNumber:undefined} aria-label={`Branch ${branch.number}`} aria-pressed={branch.number===currentBranch}
+            disabled={numbersDisabled} onClick={()=>void switchBranch(branch.number)}>{branch.number}</button>)}</div>}
+        </div>
         <div className="setting-options session-tree-filters" role="group" aria-label="Session tree filter">{([
           ['default','Default'],['no-tools','No Tools'],['user-only','User'],['labeled-only','Labeled'],['all','All'],
         ] as const).map(([value,title])=><button className={filter===value?'active':''} aria-pressed={filter===value} key={value} onClick={()=>{setFilter(value);setFolded(new Set());}}>{title}</button>)}</div>
         <label className="session-tree-label-time"><input type="checkbox" checked={labelTime} onChange={event=>setLabelTime(event.target.checked)}/><span>Label Time</span></label>
       </div>
-      <div className="session-tree-body">{loading?<p className="agent-empty">Loading session tree…</p>:rows.length===0?<p className="agent-empty">No entries found.</p>:rows.map(row=>{
-        const id=row.node.entry.id;const display=displayText(row.node,toolCalls);return <div className={`session-tree-row ${selected===id?'selected':''}`} key={id}
+      <div className="session-tree-body" ref={treeBody}>{loading?<p className="agent-empty">Loading session tree…</p>:rows.length===0?<p className="agent-empty">No entries found.</p>:rows.map(row=>{
+        const id=row.node.entry.id;const display=displayText(row.node,toolCalls);return <div className={`session-tree-row ${selectedRow===id?'selected':''}`} key={id}
           onClick={()=>setSelected(id)} onContextMenu={event=>void contextMenu(event,row.node)}>
           <span className={`session-tree-fold-slot ${path.has(id)?'active':''}`}>{row.foldable&&<button className={`session-tree-fold ${folded.has(id)?'folded':''}`}
               aria-label={folded.has(id)?'Expand branch':'Collapse branch'} onClick={event=>{event.stopPropagation();toggleFold(id);}}

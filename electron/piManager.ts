@@ -90,7 +90,7 @@ interface RuntimeHandle {
   usageRefreshPending?:boolean;
 }
 
-interface TreeOperation {cancelled:boolean;abort?:()=>Promise<void>}
+interface TreeOperation {cancelled:boolean;requireIdle?:boolean;abort?:()=>Promise<void>}
 interface HistoryFile {path:string;cwd:string}
 
 function parseStoredSession(pi:PiModule,text:string){
@@ -174,6 +174,7 @@ export class PiManager {
   private readonly retainedQueueRevisions=new Map<string,number>();
   private readonly activityCache=new Map<string,{modifiedAt:number;runCount:number;lastInputAt:number}>();
   private readonly treeOperations=new Map<string,TreeOperation>();
+  private readonly branchWrites=new Map<string,number>();
   private readonly trustDecisions=new Map<string,boolean>();
   private readonly trustPrompts=new Map<string,Promise<boolean>>();
   private readonly trustRequests=new Map<string,{cwd:string;projectId:string;resolve:(choice:PiTrustChoice|null)=>void}>();
@@ -717,10 +718,34 @@ export class PiManager {
     const handle=await this.ensureRuntime(projectId,sessionId);return handle.client.getTree() as Promise<PiSessionTreeResponse>;
   }
 
-  private async stopForTreeOperation(handle:RuntimeHandle){
+  private assertTreeIdle(handle:RuntimeHandle){
     if(handle.ui.size)throw new Error('Answer the pending question first.');
+    if(!['idle','error'].includes(handle.status)||handle.isCompacting||this.branchWrites.has(handle.sessionId)||handle.bash?.status==='running')
+      throw new Error('Wait for the session to finish before switching branches.');
+  }
+
+  private assertNotSwitchingBranch(sessionId:string){
+    if(this.treeOperations.get(sessionId)?.requireIdle)throw new Error('Wait for the branch switch to finish.');
+  }
+
+  private async writeBranchEntry<T>(sessionId:string,write:()=>Promise<T>){
+    this.assertNotSwitchingBranch(sessionId);
+    this.branchWrites.set(sessionId,(this.branchWrites.get(sessionId)??0)+1);
+    try{return await write();}
+    finally{
+      const pending=this.branchWrites.get(sessionId)!-1;
+      if(pending)this.branchWrites.set(sessionId,pending);else this.branchWrites.delete(sessionId);
+    }
+  }
+
+  private async prepareTreeNavigation(handle:RuntimeHandle,requireIdle:boolean){
+    if(handle.ui.size)throw new Error('Answer the pending question first.');
+    if(requireIdle)this.assertTreeIdle(handle);
     let state=await handle.client.getState();
-    if(handle.status==='running'||handle.status==='stopping'||state.isStreaming){
+    if(requireIdle){
+      this.assertTreeIdle(handle);
+      if(state.isStreaming||state.pendingMessageCount>0)throw new Error('Wait for the session to finish before switching branches.');
+    }else if(handle.status==='running'||handle.status==='stopping'||state.isStreaming){
       const cleared=await handle.client.clearQueue();this.retainQueue(handle,cleared);await handle.client.abort();handle.status='idle';this.emit(handle,'status','idle');
       state=await handle.client.getState();
     }
@@ -729,12 +754,21 @@ export class PiManager {
     handle.sessionPath=state.sessionFile;return state.sessionFile;
   }
 
-  async navigateSessionTree(projectId:string,sessionId:string,entryId:string,summarize:boolean,customInstructions?:string):Promise<PiTreeNavigationResponse>{
+  async navigateSessionTree(projectId:string,sessionId:string,entryId:string,summarize:boolean,customInstructions?:string,requireIdle=false):Promise<PiTreeNavigationResponse>{
     if(this.treeOperations.has(sessionId))throw new Error('Session tree navigation is already in progress.');
     const operation:TreeOperation={cancelled:false};this.treeOperations.set(sessionId,operation);
     this.updateIdleTimer(sessionId);
     try{
-      const handle=await this.ensureRuntime(projectId,sessionId);await this.stopForTreeOperation(handle);
+      const handle=await this.ensureRuntime(projectId,sessionId);
+      operation.requireIdle=requireIdle;
+      let targetId=entryId;
+      if(requireIdle){
+        this.assertTreeIdle(handle);
+        const appended=await handle.client.getEntries(entryId) as PiEntriesResponse;
+        // The first appended child continues its parent's number. Siblings start other branches.
+        for(const entry of appended.entries)if(entry.parentId===targetId)targetId=entry.id;
+      }
+      await this.prepareTreeNavigation(handle,requireIdle);
       if(operation.cancelled){const tree=await handle.client.getTree() as PiSessionTreeResponse;
         return {...tree,snapshot:await this.snapshot(handle),cancelled:true,aborted:true};}
       operation.abort=()=>handle.client.abortBranchSummary();
@@ -742,7 +776,8 @@ export class PiManager {
       if(summarize)this.emit(handle,'event',{type:'summary_operation_start',id:summaryId,kind:'branchSummary'});
       let result:Awaited<ReturnType<RpcClient['navigateTree']>>;
       try{
-        result=await handle.client.navigateTree(entryId,{summarize,customInstructions});
+        if(requireIdle)this.assertTreeIdle(handle);
+        result=await handle.client.navigateTree(targetId,{summarize,customInstructions});
         if(summarize)this.emit(handle,'event',{type:'summary_operation_end',id:summaryId,kind:'branchSummary',
           result:result.summaryEntry,cancelled:result.cancelled,aborted:result.aborted,skipped:!result.summaryEntry});
       }catch(error){
@@ -750,7 +785,10 @@ export class PiManager {
         throw error;
       }
       const tree=await handle.client.getTree() as PiSessionTreeResponse;
-      this.emit(handle,'sessions-changed');return {...tree,snapshot:await this.snapshot(handle),editorText:result.editorText,
+      this.emit(handle,'sessions-changed');
+      const [snapshot,entries]=await Promise.all([this.snapshot(handle),
+        requireIdle&&!result.cancelled&&!result.aborted?handle.client.getEntries() as Promise<PiEntriesResponse>:undefined]);
+      return {...tree,snapshot,...(entries&&{entries}),editorText:result.editorText,
         cancelled:result.cancelled,aborted:result.aborted};
     }finally{this.treeOperations.delete(sessionId);this.updateIdleTimer(sessionId);}
   }
@@ -761,7 +799,7 @@ export class PiManager {
 
   async setSessionEntryLabel(projectId:string,sessionId:string,entryId:string,label?:string):Promise<PiSessionTreeResponse>{
     if(this.treeOperations.has(sessionId))throw new Error('Wait for session tree navigation to finish.');
-    const handle=await this.stableRuntime(projectId,sessionId);await handle.client.setEntryLabel(entryId,label?.trim()||undefined);
+    const handle=await this.stableRuntime(projectId,sessionId);await this.writeBranchEntry(sessionId,()=>handle.client.setEntryLabel(entryId,label?.trim()||undefined));
     this.emit(handle,'sessions-changed');return handle.client.getTree() as Promise<PiSessionTreeResponse>;
   }
 
@@ -831,6 +869,7 @@ export class PiManager {
     const command=parsePiCommand(inputText(message));
     if(command&&PI_BUILTIN_COMMANDS.some(item=>item.name===command.name))throw new Error('Built-in commands must be handled by Revu.');
     const handle=await this.ensureRuntime(projectId,sessionId);
+    this.assertNotSwitchingBranch(sessionId);
     if(handle.status==='running'||handle.status==='stopping')throw new Error('This session is already running.');
     handle.status='running';handle.error=undefined;this.emit(handle,'status','running');
     try{
@@ -891,6 +930,7 @@ export class PiManager {
 
   async bash(projectId:string,sessionId:string,command:string,excludeFromContext:boolean):Promise<PiDirectBashState>{
     const value=command.trim();if(!value)throw new Error('Command is required.');const handle=await this.ensureRuntime(projectId,sessionId);
+    this.assertNotSwitchingBranch(sessionId);
     if(handle.bash?.status==='running')throw new Error('Wait for the current Bash command to finish.');
     const started:PiDirectBashState={command:value,output:'',status:'running',excludeFromContext,startedAt:Date.now()};handle.bash=started;this.emit(handle,'bash',started);
     this.noteUserInput(handle,value,started.startedAt);
@@ -906,13 +946,14 @@ export class PiManager {
 
   async compact(projectId:string,sessionId:string,customInstructions?:string):Promise<PiCompactionResponse>{
     const handle=await this.ensureRuntime(projectId,sessionId);
+    this.assertNotSwitchingBranch(sessionId);
     if(handle.ui.size)throw new Error('Answer the pending question first.');
     if(handle.status==='running'||handle.status==='stopping')throw new Error('Stop the session before compacting context.');
     const summaryId=crypto.randomUUID();
     this.emit(handle,'event',{type:'summary_operation_start',id:summaryId,kind:'compaction',reason:'manual'});
     let result:Awaited<ReturnType<RpcClient['compact']>>;
     try{
-      result=await handle.client.compact(customInstructions?.trim()||undefined);
+      result=await this.writeBranchEntry(sessionId,()=>handle.client.compact(customInstructions?.trim()||undefined));
       this.emit(handle,'event',{type:'summary_operation_end',id:summaryId,kind:'compaction',result});
     }catch(error){
       this.emit(handle,'event',{type:'summary_operation_end',id:summaryId,kind:'compaction',errorMessage:errorMessage(error)});
@@ -1006,13 +1047,13 @@ export class PiManager {
     const normalized=name.trim();if(!normalized)throw new Error('Session name is required.');
     if(isReservedPiSessionName(normalized))throw new Error('Names ending in (Fork), (Clone), or a numbered variant are reserved.');
     const runtime=this.runtimes.get(sessionId);
-    if(runtime)await runtime.client.setSessionName(normalized);
-    else{
+    await this.writeBranchEntry(sessionId,async()=>{
+      if(runtime){await runtime.client.setSessionName(normalized);return;}
       const session=await this.findSession(projectId,sessionId,scope);
       const client=await this.createClient(session.cwd||this.project(projectId).root,session.path,false,projectId,false,sessionId);
       try{await client.start();await client.setSessionName(normalized);}
       finally{await client.stop().catch(()=>{});}
-    }
+    });
     this.options.emit({sessionId,projectId,type:'sessions-changed'});
   }
 
@@ -1063,7 +1104,7 @@ export class PiManager {
     const handle=await this.ensureRuntime(projectId,sessionId);
     if(handle.ui.size)throw new Error('Answer the pending question first.');
     if(handle.status==='running'||handle.status==='stopping')throw new Error('Stop the session before changing models.');
-    await handle.client.setModel(provider,modelId);
+    await this.writeBranchEntry(sessionId,()=>handle.client.setModel(provider,modelId));
     return this.snapshot(handle);
   }
 
@@ -1071,7 +1112,7 @@ export class PiManager {
     const handle=await this.ensureRuntime(projectId,sessionId);
     if(handle.ui.size)throw new Error('Answer the pending question first.');
     if(handle.status==='running'||handle.status==='stopping')throw new Error('Stop the session before changing thinking level.');
-    await handle.client.setThinkingLevel(level);
+    await this.writeBranchEntry(sessionId,()=>handle.client.setThinkingLevel(level));
     return this.snapshot(handle);
   }
 

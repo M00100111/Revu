@@ -10,6 +10,7 @@ const {setTimeout:delay}=require('node:timers/promises');
 const checkStartup=process.argv.includes('--startup');
 const checkChatPath=process.argv.includes('--workspace-path');
 const checkChatNavigation=process.argv.includes('--chat-navigation');
+const checkBranchNavigation=process.argv.includes('--branch-navigation');
 const profile=mkdtempSync(join(tmpdir(),'revu-panels-'));
 const project=join(profile,'project');
 mkdirSync(project);
@@ -30,12 +31,17 @@ let projectId;
 let lastSearch;
 const now=Date.now();
 const fixtures=[
-  {id:'panel-session',name:'Window test',status:'running',historyAt:now,modifiedAt:now},
+  {id:'panel-session',name:'Window test',status:checkBranchNavigation?'idle':'running',historyAt:now,modifiedAt:now},
   {id:'older-session',name:'Earlier discussion',status:'idle',historyAt:now-3*86400000,modifiedAt:now+1000},
   {id:'unused-draft',name:'Unsent draft',status:'idle',historyAt:null,modifiedAt:now+2000},
 ];
 const summaries=id=>fixtures.map(session=>({...session,projectId:id,cwd:project,scope:'current',
   hasName:true,createdAt:now-5*86400000,firstMessage:session.historyAt?session.name:'',runCount:session.historyAt?1:0}));
+const branchEntries=['question','first','second'].map((id,i)=>({id,parentId:i?'question':null,type:'message',
+  timestamp:new Date(now+i).toISOString(),message:{role:i?'assistant':'user',content:id,timestamp:now+i}}));
+let branchLeaf='first',branchRequests=0;
+const branchSnapshot=id=>({projectId:id,sessionId:'panel-session',name:'Window test',status:'idle',cwd:project,
+  thinkingLevel:'medium',availableThinkingLevels:[],messages:branchEntries.filter(e=>!e.parentId||e.id===branchLeaf).map(e=>e.message)});
 const registerHandler=ipcMain.handle.bind(ipcMain);
 ipcMain.handle=(channel,handler)=>registerHandler(channel,(event,...args)=>{
   if(channel!=='revu:agent')return handler(event,...args);
@@ -50,12 +56,20 @@ ipcMain.handle=(channel,handler)=>registerHandler(channel,(event,...args)=>{
       if(request.action==='openSession')sessionOpens++;
       projectId=request.projectId;
       const session=fixtures.find(item=>item.id===request.sessionId);
+      if(checkBranchNavigation){value=branchSnapshot(projectId);break;}
       value={projectId,sessionId:session.id,name:session.name,status:session.status,cwd:project,
         thinkingLevel:'medium',availableThinkingLevels:[],messages:checkChatNavigation?require('./check-chat-navigation.cjs').messages():
           Array.from({length:30},(_,i)=>({role:'user',content:'Sample prompt '+i,timestamp:i+1}))};
       break;
     }
-    case 'getEntries': value={entries:[],leafId:null}; break;
+    case 'getEntries': value=checkBranchNavigation?{entries:branchEntries,leafId:branchLeaf}:{entries:[],leafId:null}; break;
+    case 'navigateSessionTree':{
+      if(!checkBranchNavigation)break;
+      assert.equal(request.requireIdle,true);
+      assert.ok(branchEntries.slice(1).some(entry=>entry.id===request.entryId));branchLeaf=request.entryId;branchRequests++;
+      value={snapshot:branchSnapshot(request.projectId),cancelled:false,entries:{entries:branchEntries,leafId:branchLeaf},leafId:branchLeaf,
+        tree:[{entry:branchEntries[0],children:branchEntries.slice(1).map(entry=>({entry,children:[]}))}]};break;
+    }
     case 'listSessions': value={groups:[],sessions:summaries(request.projectId)}; break;
     case 'searchSessions':{
       lastSearch=request;
@@ -299,6 +313,39 @@ async function run(main){
   await until(()=>has(main,'.project-tab'),'test project');
   await click(main,label('Chat'));
   await until(()=>textOf(main,'.agent-session-tab.active').then(text=>text?.includes('Window test')),'session');
+  if(checkBranchNavigation){
+    const rail='.agent-run-branch-number';
+    const branch=(win,n)=>textOf(win,rail).then(s=>s===String(n));
+    const key=async(win,keyCode)=>{
+      win.webContents.sendInputEvent({type:'keyDown',keyCode,modifiers:['control']});
+      win.webContents.sendInputEvent({type:'keyUp',keyCode,modifiers:['control']});
+      await evaluate(win,'return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));');
+    };
+    await until(()=>branch(main,1),'initial branch number');
+    await click(main,'[title="Separate Chat window"]');
+    await until(()=>panelWindow('Chat')?.isVisible(),'separate Chat window');
+    const chat=panelWindow('Chat');chat.focus();
+    await until(()=>branch(chat,1),'detached branch number');
+    await evaluate(chat,"document.querySelector('.citation-composer').focus();");
+    await key(chat,'Right');await until(()=>branch(chat,2),'next branch from detached Chat');
+    assert.equal(await has(main,rail),false);
+
+    main.focus();
+    if(!await has(main,'.tree-row[title="sample.txt"]'))await click(main,'[aria-label="File"]');
+    await until(()=>has(main,'.tree-row[title="sample.txt"]'),'file visible in main window');
+    await click(main,'.tree-row[title="sample.txt"]');
+    const editor='.monaco-editor .native-edit-context,.monaco-editor textarea.inputarea';
+    await until(()=>has(main,editor),'Monaco editor');
+    await evaluate(main,'document.querySelector('+JSON.stringify(editor)+').focus()');
+    await until(()=>evaluate(main,"return !!document.activeElement.closest('.monaco-editor');"),'focused main editor');
+    await key(main,'Left');
+    assert.equal(await branch(chat,2),true);
+    assert.equal(branchRequests,1,'Main editor never requested a branch switch');
+    chat.focus();await evaluate(chat,"document.querySelector('.citation-composer').focus();");
+    await key(chat,'Left');await until(()=>branch(chat,1),'previous branch from detached Chat');
+    assert.equal(branchRequests,2);
+    return;
+  }
   if(checkChatNavigation){
     const stream=delta=>main.webContents.send('revu:agent-event',{type:'event',projectId,sessionId:'panel-session',
       payload:{type:'message_update',assistantMessageEvent:{type:'text_delta',delta}}});
@@ -454,7 +501,7 @@ app.on('web-contents-created',(_event,web)=>{
 app.once('browser-window-created',(_event,main)=>{
   main.once('show',()=>run(main).then(()=>{
     console.log('Panel window integration checks passed.');
-    if(checkStartup||checkChatPath||checkChatNavigation)app.exit(0);else main.close();
+    if(checkStartup||checkChatPath||checkChatNavigation||checkBranchNavigation)app.exit(0);else main.close();
   }).catch(error=>{console.error(error);app.exit(1);}));
 });
 require('../dist-electron/main.cjs');

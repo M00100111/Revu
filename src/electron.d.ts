@@ -30,7 +30,7 @@ interface RevuAgentApi {
   chooseSessionFolder(projectId:string):Promise<RevuResponse<PiSessionFolderResult|null>>;
   getEntries(projectId:string,sessionId:string,sinceEntryId?:string):Promise<RevuResponse<PiEntriesResponse>>;
   getSessionTree(projectId:string,sessionId:string):Promise<RevuResponse<PiSessionTreeResponse>>;
-  navigateSessionTree(projectId:string,sessionId:string,entryId:string,summarize:boolean,customInstructions?:string):Promise<RevuResponse<PiTreeNavigationResponse>>;
+  navigateSessionTree(projectId:string,sessionId:string,entryId:string,summarize:boolean,customInstructions?:string,requireIdle?:boolean):Promise<RevuResponse<PiTreeNavigationResponse>>;
   abortSessionTreeNavigation(projectId:string,sessionId:string):Promise<RevuResponse<void>>;
   setSessionEntryLabel(projectId:string,sessionId:string,entryId:string,label?:string):Promise<RevuResponse<PiSessionTreeResponse>>;
   forkSession(projectId:string,sessionId:string,entryId:string):Promise<RevuResponse<PiForkResponse>>;

@@ -134,8 +134,8 @@ contextBridge.exposeInMainWorld('revu',{
     chooseSessionFolder:(projectId:string)=>agentInvoke<PiSessionFolderResult|null>({action:'chooseSessionFolder',projectId}),
     getEntries:(projectId:string,sessionId:string,sinceEntryId?:string)=>agentInvoke<PiEntriesResponse>({action:'getEntries',projectId,sessionId,sinceEntryId}),
     getSessionTree:(projectId:string,sessionId:string)=>agentInvoke<PiSessionTreeResponse>({action:'getSessionTree',projectId,sessionId}),
-    navigateSessionTree:(projectId:string,sessionId:string,entryId:string,summarize:boolean,customInstructions?:string)=>
-      agentInvoke<PiTreeNavigationResponse>({action:'navigateSessionTree',projectId,sessionId,entryId,summarize,customInstructions}),
+    navigateSessionTree:(projectId:string,sessionId:string,entryId:string,summarize:boolean,customInstructions?:string,requireIdle?:boolean)=>
+      agentInvoke<PiTreeNavigationResponse>({action:'navigateSessionTree',projectId,sessionId,entryId,summarize,customInstructions,requireIdle}),
     abortSessionTreeNavigation:(projectId:string,sessionId:string)=>agentInvoke<void>({action:'abortSessionTreeNavigation',projectId,sessionId}),
     setSessionEntryLabel:(projectId:string,sessionId:string,entryId:string,label?:string)=>
       agentInvoke<PiSessionTreeResponse>({action:'setSessionEntryLabel',projectId,sessionId,entryId,label}),
