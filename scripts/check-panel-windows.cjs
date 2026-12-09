@@ -9,11 +9,13 @@ const {setTimeout:delay}=require('node:timers/promises');
 
 const checkStartup=process.argv.includes('--startup');
 const checkChatPath=process.argv.includes('--workspace-path');
+const checkChatNavigation=process.argv.includes('--chat-navigation');
 const profile=mkdtempSync(join(tmpdir(),'revu-panels-'));
 const project=join(profile,'project');
 mkdirSync(project);
 execFileSync('git',['init','-q'],{cwd:project,windowsHide:true});
 writeFileSync(join(project,'sample.txt'),'First line\nSecond line\n');
+if(checkChatNavigation)writeFileSync(join(project,'another.txt'),'Navigation fixture\n');
 const otherProject=join(profile,'project-c'),closedProject=join(profile,'project-a');
 if(checkStartup){
   mkdirSync(otherProject);mkdirSync(closedProject);
@@ -49,7 +51,8 @@ ipcMain.handle=(channel,handler)=>registerHandler(channel,(event,...args)=>{
       projectId=request.projectId;
       const session=fixtures.find(item=>item.id===request.sessionId);
       value={projectId,sessionId:session.id,name:session.name,status:session.status,cwd:project,
-        thinkingLevel:'medium',availableThinkingLevels:[],messages:Array.from({length:30},(_,i)=>({role:'user',content:'Sample prompt '+i,timestamp:i+1}))};
+        thinkingLevel:'medium',availableThinkingLevels:[],messages:checkChatNavigation?require('./check-chat-navigation.cjs').messages():
+          Array.from({length:30},(_,i)=>({role:'user',content:'Sample prompt '+i,timestamp:i+1}))};
       break;
     }
     case 'getEntries': value={entries:[],leafId:null}; break;
@@ -296,6 +299,12 @@ async function run(main){
   await until(()=>has(main,'.project-tab'),'test project');
   await click(main,label('Chat'));
   await until(()=>textOf(main,'.agent-session-tab.active').then(text=>text?.includes('Window test')),'session');
+  if(checkChatNavigation){
+    const stream=delta=>main.webContents.send('revu:agent-event',{type:'event',projectId,sessionId:'panel-session',
+      payload:{type:'message_update',assistantMessageEvent:{type:'text_delta',delta}}});
+    await require('./check-chat-navigation.cjs').check({main,evaluate,until,has,click,panelWindow,stream});
+    return;
+  }
   if(checkChatPath){
     await checkWorkspacePath(main);
     await click(main,byTitle('Separate Chat window'));
@@ -445,7 +454,7 @@ app.on('web-contents-created',(_event,web)=>{
 app.once('browser-window-created',(_event,main)=>{
   main.once('show',()=>run(main).then(()=>{
     console.log('Panel window integration checks passed.');
-    if(checkStartup||checkChatPath)app.exit(0);else main.close();
+    if(checkStartup||checkChatPath||checkChatNavigation)app.exit(0);else main.close();
   }).catch(error=>{console.error(error);app.exit(1);}));
 });
 require('../dist-electron/main.cjs');

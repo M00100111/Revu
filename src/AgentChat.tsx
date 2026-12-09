@@ -3,6 +3,7 @@ import {PanelPortal,usePanelWindow} from './PanelPortal';
 import ScrollbarScope from './ScrollbarScope';
 import {useChatSessionSidebar} from './useChatSessionSidebar';
 import { SessionTabRetention } from './sessionTabRetention';
+import { ChatBubbleNavigation } from './chatBubbleNavigation';
 import { AskUserQuestions, askUserPresentation } from './AskUserCard';
 import { createPortal, flushSync } from 'react-dom';
 import type { Project } from './editor';
@@ -437,7 +438,7 @@ const finalAnswer=(run:ChatRun)=>[...run.items].reverse().find(item=>item.type==
 const usageMeta=(usage:MessageUsage)=>`${formatAgentTokens(usage.totalTokens)} tokens · $${usage.cost.toFixed(4)}`;
 const runStatsSummary=(run:ChatRun)=>{const usage=combinedUsage(run.stats);return [run.stats.elapsedMs===undefined?undefined:formatToolDuration(run.stats.elapsedMs),
   `${formatAgentTokens(usage.totalTokens)} tokens`,`$${usage.cost.toFixed(4)}`].filter(Boolean).join(' · ');};
-const stopReasonLabel=(reason:AssistantStopReason)=>reason==='toolUse'?'Tool Use':reason[0].toUpperCase()+reason.slice(1);
+const stopReasonLabel=(reason:AssistantStopReason)=>reason==='stop'?'Done':reason==='toolUse'?'Tool Use':reason[0].toUpperCase()+reason.slice(1);
 function TimelineSummaryCard({item,onToggle}:{item:RunItem;onToggle:()=>void}){
   return <details className={`agent-special-message ${item.type}`} onToggle={onToggle}>
     <summary><strong>{item.label}</strong>{item.meta&&<span>{item.meta}</span>}<small>{item.text||'No text content.'}</small></summary>
@@ -820,6 +821,8 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
   const composerRef=useRef<HTMLDivElement|null>(null);const textareaRef=useRef<ComposerHandle|null>(null);const draftRef=useRef(draft);const historyIndex=useRef<number|null>(null);
   const composerExpansionSource=useRef<'auto'|'manual'|null>(null);const composerManuallyCollapsed=useRef(false);
   const runRefs=useRef(new Map<string,HTMLElement>());const pendingRunKey=useRef<string|undefined>(undefined);const skipAutoScroll=useRef(false);
+  const [bubbleNavigation]=useState(()=>new ChatBubbleNavigation());
+  useLayoutEffect(()=>bubbleNavigation.reset(),[bubbleNavigation,selectedProjectId,selectedSessionId]);
   const pinMessageRefs=useRef(new Map<string,HTMLElement>());const pendingMessageId=useRef<string|undefined>(undefined);
   const archivedSourceRef=useRef<HTMLElement|null>(null);
   const chatsRef=useRef(chats);const viewRef=useRef({open,selectedSessionId,projects,sessions,openSessionIds});const erroredRuns=useRef(new Set<string>());const notifiedRuns=useRef(new Set<string>());
@@ -1233,12 +1236,31 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
     return()=>{panelDocument.removeEventListener('pointerdown',outside);panelDocument.removeEventListener('focusin',outside);panelDocument.removeEventListener('keydown',escape);};
   },[contextOpen,panelDocument]);
   const updateRunRail=useCallback(()=>{
-    const body=bodyRef.current;if(!body)return;const entries=[...runRefs.current.entries()].filter((entry):entry is [string,HTMLElement]=>!!entry[1]);
+    const body=bodyRef.current;if(!body)return;
+    const selected=bubbleNavigation.activeKey(body);
+    if(selected!==undefined&&runRefs.current.has(selected)){setActiveRunKey(selected);return;}
+    const entries=[...runRefs.current.entries()].filter((entry):entry is [string,HTMLElement]=>!!entry[1]);
     if(!entries.length){setActiveRunKey('');return;}
     let active=entries[0][0];const threshold=body.scrollTop+body.clientHeight*.28;
     for(const [key,element] of entries)if(element.offsetTop<=threshold)active=key;
     setActiveRunKey(current=>current===active?current:active);
-  },[]);
+  },[bubbleNavigation]);
+  function handleBubbleShortcut(event:React.KeyboardEvent<HTMLElement>){
+    if(!open||!event.ctrlKey||event.altKey||event.shiftKey||event.metaKey||event.nativeEvent.isComposing||
+      (event.key!=='ArrowUp'&&event.key!=='ArrowDown'))return;
+    const target=event.target as HTMLElement;
+    if(!event.currentTarget.contains(target)||target.closest('dialog,[role="dialog"],input,textarea,select'))return;
+    // Consume the chord before the composer handles plain arrows for candidates or input history.
+    event.preventDefault();event.stopPropagation();
+    if(commandMatch||mention)return;
+    const body=bodyRef.current;if(!body)return;
+    const bubbles=runs.flatMap(run=>{
+      const element=run.user&&runRefs.current.get(run.key);
+      return element?[{key:run.key,element}]:[];
+    });
+    const key=bubbleNavigation.move(body,bubbles,event.key==='ArrowUp'?-1:1);
+    if(key!==undefined)setActiveRunKey(key);
+  }
   useEffect(()=>window.revu.agent.onEvent((event:RevuPiEvent)=>{
     if(event.type==='extension-ui'){receiveQuestions({projectId:event.projectId,sessionId:event.sessionId,requests:event.payload as PiExtensionRequest[]});return;}
     if(event.type==='extension-notify'){
@@ -1369,7 +1391,7 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
     if(archivedSource?.sessionId!==selectedSessionId)return;
     archivedSourceRef.current?.scrollIntoView({block:'start'});archivedSourceRef.current?.focus({preventScroll:true});
   },[archivedSource,selectedSessionId]);
-  useEffect(()=>{if(skipAutoScroll.current){skipAutoScroll.current=false;return;}bodyRef.current?.scrollTo({top:bodyRef.current.scrollHeight});},[current?.messages,current?.streamText,current?.streamThinking,current?.tools,current?.summaryOperations]);
+  useEffect(()=>{if(skipAutoScroll.current){skipAutoScroll.current=false;return;}if(!bubbleNavigation.paused)bodyRef.current?.scrollTo({top:bodyRef.current.scrollHeight});},[bubbleNavigation,current?.messages,current?.streamText,current?.streamThinking,current?.tools,current?.summaryOperations]);
   const startNewChat=()=>{if(!selectedProjectId)return;chatNavigation.current++;setLoading(false);setDeferredSession(null);
     savedDrafts.current.delete(JSON.stringify([selectedProjectId,null]));if(!selectedSessionId)setDraft('');setSelectedSessionId(null);setSessionDialog(false);
     composerExpansionSource.current=null;composerManuallyCollapsed.current=false;setComposerExpanded(false);};
@@ -1797,6 +1819,7 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
   };
   return <PanelPortal targetWindow={detachedWindow}><ScrollbarScope><CitationPreviews epoch={citationEpoch} tokenize={tokenizeSnapshot} checkTarget={open?checkCitationTarget:undefined}>
     <aside className={`agent-chat ${detachedWindow?'detached':''} ${open?'open':''} ${fileDragActive?'file-drag-active':''}`} style={{width:detachedWindow?'100%':open?width:0}} aria-hidden={!open}
+      onKeyDownCapture={handleBubbleShortcut}
       onDragEnter={event=>{if(event.dataTransfer.types.includes('Files'))setFileDragActive(true);}}
       onDragOver={event=>{if(!event.dataTransfer.types.includes('Files'))return;event.preventDefault();event.dataTransfer.dropEffect='copy';setFileDragActive(true);}}
       onDragLeave={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node|null))setFileDragActive(false);}}
@@ -1838,7 +1861,9 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
           onFocus={event=>showRunPreview(event,run.key)} onBlur={()=>setPreviewRunKey('')} onClick={()=>{const element=runRefs.current.get(run.key);if(element&&bodyRef.current)bodyRef.current.scrollTo({top:Math.max(0,element.offsetTop-12),behavior:'smooth'});}}/>)}
           <button className="agent-run-tree" disabled={!current} title="Session Tree" aria-label="Open session tree" onClick={()=>setTreeDialog(true)}><Icon name="tree" size={13}/></button></div></div></nav>
         {previewRun&&<aside className="agent-run-preview" style={{top:previewTop}}><strong>{previewRun.user||'Run'}</strong><p>{finalAnswer(previewRun)||'Pi is still working…'}</p></aside>}
-        <div className="agent-chat-body" data-panel-scroll ref={bodyRef}>{!projects.length?<div className="agent-welcome"><strong>Open a folder to start</strong></div>
+        <div className="agent-chat-body" data-panel-scroll ref={bodyRef} tabIndex={0} aria-keyshortcuts="Control+ArrowUp Control+ArrowDown"
+          onScroll={event=>bubbleNavigation.onScroll(event.currentTarget)}
+          onWheel={event=>{if(event.deltaY>0)bubbleNavigation.resumeAtBottom(event.currentTarget);}}>{!projects.length?<div className="agent-welcome"><strong>Open a folder to start</strong></div>
         :!current?null
         :<>{archivedSource?.sessionId===current.sessionId&&<section className="agent-archived-source" tabIndex={-1} ref={archivedSourceRef}>
           <header><strong>Source from another branch</strong><button className="agent-icon-button" title="Close Source" aria-label="Close Source" onClick={()=>setArchivedSource(null)}><Icon name="close" size={12}/></button></header>
@@ -1900,10 +1925,10 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
             {autoRetry&&<div className="agent-auto-retry" role="status"><div><strong>Auto Retry</strong><span>{retrying?`Retrying ${autoRetry.attempt}/${autoRetry.maxAttempts}…`:`Retry ${autoRetry.attempt}/${autoRetry.maxAttempts} in ${Math.max(0,Math.ceil((autoRetry.deadline-retryClock)/1000))}s`}</span></div>
               <div><span title={autoRetry.errorMessage}>{autoRetry.errorMessage}</span><button type="button" disabled={!!autoRetry.cancelling} onClick={()=>void cancelRetry()}>{autoRetry.cancelling?'Cancelling…':retrying?'Stop':'Cancel'}</button></div></div>}
             {((showActions&&answerIndex>=0)||!!run.stopReason)&&<div className="agent-response-footer">{showActions&&<div className="agent-message-actions" aria-label="Assistant message actions">
-                <button type="button" disabled={!answerText} title={copiedMessageKey===messageKey+'-assistant'?'Copied':'Copy'} aria-label="Copy assistant message"
+                {answerText&&<><button type="button" title={copiedMessageKey===messageKey+'-assistant'?'Copied':'Copy'} aria-label="Copy assistant message"
                   onClick={()=>void copyMessage(messageKey+'-assistant',answerText)}><Icon name={copiedMessageKey===messageKey+'-assistant'?'check':'copy'} size={14}/></button>
-                <button type="button" disabled={!answerText} title={showSource?'Show Preview':'Show Source'} aria-label={showSource?'Show Markdown preview':'Show Markdown source'}
-                  aria-pressed={showSource} onClick={()=>toggleMessageSource(messageKey)}><Icon name="format" size={14}/></button>
+                <button type="button" title={showSource?'Show Preview':'Show Source'} aria-label={showSource?'Show Markdown preview':'Show Markdown source'}
+                  aria-pressed={showSource} onClick={()=>toggleMessageSource(messageKey)}><Icon name="format" size={14}/></button></>}
                 {pinButton(footerSource)}
                 <button type="button" disabled={!canRetryRun(run)} title="Retry" aria-label="Retry" onClick={()=>void retryRun(run)}><Icon name="retry" size={14}/></button>
               </div>}<div className="agent-response-meta">{run.stopReason&&<span className={`agent-stop-reason ${run.stopReason}`}>{stopReasonLabel(run.stopReason)}</span>}

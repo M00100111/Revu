@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import Icon from './Icon';
 import ScrollbarScope from './ScrollbarScope';
 
@@ -10,6 +10,23 @@ export interface AppNotification {
 }
 
 function visibleLevel(level:NotificationLevel){return level==='persistent-info'?'info':level;}
+
+function CopyNotification({message}:{message:string}){
+  const [feedback,setFeedback]=useState<{copied:boolean}|null>(null);
+  useEffect(()=>{
+    if(!feedback)return;
+    const timer=setTimeout(()=>setFeedback(null),1500);
+    return()=>clearTimeout(timer);
+  },[feedback]);
+  async function copy(){
+    try{setFeedback({copied:await window.revu.copyText(message)});}
+    catch{setFeedback({copied:false});}
+  }
+  const label=feedback?(feedback.copied?'Copied':'Copy failed. Try again.'):'Copy notification';
+  return <button type="button" className="icon-button" title={label} aria-label={label} onClick={()=>void copy()}>
+    <Icon name={feedback?.copied?'check':'notificationCopy'} size={14}/>
+  </button>;
+}
 
 function Toast({notification,onClose,onActivate}:{notification:AppNotification;onClose:(id:string)=>void;onActivate:(id:string)=>void}){
   useEffect(()=>{
@@ -50,8 +67,11 @@ export default function NotificationCenter({notifications,open,onClose,onDismiss
               <time>{new Date(notification.createdAt).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</time></span>
             <p>{notification.message}</p>
           </button>
-          <button className="icon-button notification-delete" title="Delete" aria-label="Delete notification"
-            onClick={()=>onDelete(notification.id)}><Icon name="close" size={12}/></button>
+          <div className="notification-item-actions">
+            <CopyNotification message={notification.message}/>
+            <button className="icon-button" title="Delete" aria-label="Delete notification"
+              onClick={()=>onDelete(notification.id)}><Icon name="close" size={12}/></button>
+          </div>
         </article>)}
       </ScrollbarScope>
     </section>}

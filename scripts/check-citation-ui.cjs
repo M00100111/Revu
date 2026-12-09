@@ -377,6 +377,21 @@ app.whenReady().then(async()=>{
       assert.deepEqual(await toolbarButtons(),labels.slice(0,index+1));
     }
     await require('./check-citation-snapshots.cjs')({loadChat,web,evaluate,clearDraft});
+    const responses=[['stop','**Ready**','Done'],['aborted','','Aborted'],['error','','Error'],
+      ['length','Partial answer','Length'],['toolUse','','Tool Use'],['deferred','','Deferred']];
+    await loadChat(false,responses.flatMap(([stopReason,text])=>[
+      {role:'user',content:'Question for '+stopReason},
+      {role:'assistant',stopReason,content:text?[{type:'text',text}]:[]}
+    ]),()=>{window.revu.copyText=async text=>{window.copiedAnswer=text;return true;};});
+    assert.deepEqual(await evaluate(`return Array.from(document.querySelectorAll('.agent-response-footer'),footer=>[
+      footer.querySelector('.agent-stop-reason').textContent,
+      !!footer.querySelector('[aria-label="Copy assistant message"]'),
+      !!footer.querySelector('[aria-label="Show Markdown source"]'),
+      !!footer.querySelector('[aria-label="Retry"]')])`),responses.map(([,text,label])=>[label,!!text,!!text,true]));
+    assert.equal(await evaluate(`const footer=document.querySelector('.agent-response-footer');
+      footer.querySelector('[aria-label="Show Markdown source"]').click();
+      footer.querySelector('[aria-label="Copy assistant message"]').click();await wait();
+      return footer.querySelector('[aria-label="Show Markdown preview"]')?.ariaPressed==='true'&&window.copiedAnswer==='**Ready**';`),true);
     assert.deepEqual(errors,[]);console.log('Citation UI checks passed, including mixed snapshots and cross-chat paste.');
   }finally{window.destroy();}
 }).then(()=>app.exit(0)).catch(error=>{console.error(error);app.exit(1);});

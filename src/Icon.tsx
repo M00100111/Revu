@@ -4,6 +4,7 @@ const assets={
   goTo:new URL('../assets/icons/chat/goTo.svg',import.meta.url).href,
   editReference:new URL('../assets/icons/chat/editor.svg',import.meta.url).href,
   readAll:new URL('../assets/icons/notification/readAll.svg',import.meta.url).href,
+  notificationCopy:new URL('../assets/icons/notification/copy.svg',import.meta.url).href,
   review:new URL('../assets/icons/activity-bar/review.svg',import.meta.url).href,
   git:new URL('../assets/icons/activity-bar/git.svg',import.meta.url).href,
   gitWorktree:new URL('../assets/icons/git/worktree.svg',import.meta.url).href,
