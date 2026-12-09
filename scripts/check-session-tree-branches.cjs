@@ -90,6 +90,7 @@ app.whenReady().then(async()=>{
     const openLeaf=()=>run("document.querySelector("+JSON.stringify(leaf)+").dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))");
     await openLeaf();assert.ok((await run('branchTest.notices')).includes('Already at this point.'));
     await run('branchTest.edit(true)');await openLeaf();assert.equal(await count(summaryPrompt),1,'explicit tip can navigate to its actual parent');
+    await require('./check-session-tree-graph.cjs')({win,run,until,count});
     console.log('Session Tree branch selector checks passed.');win.destroy();app.quit();
   }catch(error){console.error(error);app.exit(1);}
 }).catch(error=>{console.error(error);app.exit(1);});

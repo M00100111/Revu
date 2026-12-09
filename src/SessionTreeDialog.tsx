@@ -4,13 +4,11 @@ import Icon from './Icon';
 import SummaryCard from './SummaryCard';
 import type { SummaryOperation } from '../shared/piSummary';
 import { showContextMenu } from './ContextMenu';
+import {layoutSessionTree,type SessionGraphRow,type VisibleSessionNode} from './sessionTreeGraph';
 
 type FilterMode='default'|'no-tools'|'user-only'|'labeled-only'|'all';
 type ViewMode='tree'|'active';
 type Notify=(level:'info'|'warning'|'error',message:string)=>void;
-interface VisibleNode {node:PiSessionTreeNode;children:VisibleNode[]}
-type TreeSegment='empty'|'gutter'|'branch'|'last';
-interface VisibleRow {node:PiSessionTreeNode;segments:TreeSegment[];foldable:boolean}
 interface ToolCall {name:string;arguments:Record<string,unknown>}
 
 const record=(value:unknown):Record<string,unknown>=>value&&typeof value==='object'?value as Record<string,unknown>:{};
@@ -77,9 +75,9 @@ const visibleByMode=(node:PiSessionTreeNode,leafId:string|null,mode:FilterMode)=
   return !settings;
 };
 
-const filterTree=(tree:PiSessionTreeNode[],leafId:string|null,mode:FilterMode,view:ViewMode,query:string,toolCalls:ReadonlyMap<string,ToolCall>,path:ReadonlySet<string>):VisibleNode[]=>{
+const filterTree=(tree:PiSessionTreeNode[],leafId:string|null,mode:FilterMode,view:ViewMode,query:string,toolCalls:ReadonlyMap<string,ToolCall>,path:ReadonlySet<string>):VisibleSessionNode[]=>{
   const tokens=query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  const walk=(node:PiSessionTreeNode):VisibleNode[]=>{
+  const walk=(node:PiSessionTreeNode):VisibleSessionNode[]=>{
     const children=node.children.flatMap(walk).sort((a,b)=>Number(path.has(b.node.entry.id))-Number(path.has(a.node.entry.id)));
     if(view==='active'&&!path.has(node.entry.id))return children;
     const searchable=`${node.label??''} ${displayText(node,toolCalls).text} ${JSON.stringify(node.entry)}`.toLocaleLowerCase();
@@ -89,24 +87,19 @@ const filterTree=(tree:PiSessionTreeNode[],leafId:string|null,mode:FilterMode,vi
   return tree.flatMap(walk).sort((a,b)=>Number(path.has(b.node.entry.id))-Number(path.has(a.node.entry.id)));
 };
 
-const flatten=(tree:VisibleNode[],folded:ReadonlySet<string>)=>{
-  const rows:VisibleRow[]=[];const multipleRoots=tree.length>1;
-  type Frame={node:VisibleNode;indent:number;justBranched:boolean;showConnector:boolean;isLast:boolean;gutters:{position:number;show:boolean}[];virtualRootChild:boolean;parent:VisibleNode|null};
-  const stack:Frame[]=[];for(let index=tree.length-1;index>=0;index--)stack.push({node:tree[index],indent:multipleRoots?1:0,justBranched:multipleRoots,
-    showConnector:multipleRoots,isLast:index===tree.length-1,gutters:[],virtualRootChild:multipleRoots,parent:null});
-  while(stack.length){const frame=stack.pop()!;const {node}=frame;const displayIndent=multipleRoots?Math.max(0,frame.indent-1):frame.indent;
-    const connectorDisplayed=frame.showConnector&&!frame.virtualRootChild;const connectorPosition=displayIndent-1;const segments:TreeSegment[]=[];
-    for(let level=0;level<displayIndent;level++){const gutter=frame.gutters.find(item=>item.position===level);
-      if(gutter)segments.push(gutter.show?'gutter':'empty');else if(connectorDisplayed&&level===connectorPosition)segments.push(frame.isLast?'last':'branch');else segments.push('empty');}
-    const foldable=node.children.length>0&&(frame.parent===null||frame.parent.children.length>1);
-    rows.push({node:node.node,segments,foldable});if(folded.has(node.node.entry.id))continue;
-    const multipleChildren=node.children.length>1;const childIndent=multipleChildren?frame.indent+1:frame.justBranched&&frame.indent>0?frame.indent+1:frame.indent;
-    const childGutters=connectorDisplayed?[...frame.gutters,{position:connectorPosition,show:!frame.isLast}]:frame.gutters;
-    for(let index=node.children.length-1;index>=0;index--)stack.push({node:node.children[index],indent:childIndent,justBranched:multipleChildren,
-      showConnector:multipleChildren,isLast:index===node.children.length-1,gutters:childGutters,virtualRootChild:false,parent:node});
-  }
-  return rows;
-};
+const graphRowHeight=29;
+const laneX=(lane:number)=>7+lane*15;
+function SessionTreeGraph({row,width}:{row:SessionGraphRow;width:number}){
+  const mid=graphRowHeight/2;
+  return <svg className="session-tree-graph" aria-hidden="true" width={width} height={graphRowHeight}>
+    {row.edges.map(({part,from,to,active})=>{
+      const x=laneX(from),endX=laneX(to),top=part==='out'?mid:0,bottom=part==='in'?mid:graphRowHeight;
+      const d=from===to?`M${x} ${top}V${bottom}`:`M${x} ${top}C${x} ${top+8} ${endX} ${bottom-8} ${endX} ${bottom}`;
+      return <path key={`${part}-${from}-${to}`} className={'session-tree-edge'+(active?' active':'')} d={d}/>;
+    })}
+    <circle className={'session-tree-path'+(row.active?' active':'')} cx={laneX(row.lane)} cy={mid} r={3.25}/>
+  </svg>;
+}
 
 const activePath=(tree:PiSessionTreeNode[],leafId:string|null)=>{const byId=new Map<string,PiSessionEntry>();
   const collect=(node:PiSessionTreeNode)=>{byId.set(node.entry.id,node.entry);node.children.forEach(collect);};tree.forEach(collect);
@@ -144,7 +137,9 @@ export default function SessionTreeDialog({projectId,sessionId,onClose,onNavigat
   },[projectId,sessionId,tipIds,liveLeafId]);
   const path=useMemo(()=>activePath(tree.tree,tree.leafId),[tree]);
   const toolCalls=useMemo(()=>toolCallsFromTree(tree.tree),[tree.tree]);
-  const visible=useMemo(()=>filterTree(tree.tree,tree.leafId,filter,view,query,toolCalls,path),[tree,filter,view,query,toolCalls,path]);const rows=useMemo(()=>flatten(visible,folded),[visible,folded]);
+  const visible=useMemo(()=>filterTree(tree.tree,tree.leafId,filter,view,query,toolCalls,path),[tree,filter,view,query,toolCalls,path]);
+  const {rows,laneCount}=useMemo(()=>layoutSessionTree(visible,folded,path),[visible,folded,path]);
+  const graphWidth=laneX(Math.max(0,laneCount-1))+9;
   const selectedRow=selected===tree.leafId?rows.reduce((id,row)=>path.has(row.node.entry.id)?row.node.entry.id:id,selected):selected;
   useEffect(()=>{currentNumber.current?.scrollIntoView({block:'nearest',inline:'nearest'});},[currentBranch,branches.length]);
   useEffect(()=>{if(revealSelection.current){revealSelection.current=false;treeBody.current?.querySelector('.session-tree-row.selected')?.scrollIntoView({block:'nearest'});}},[tree]);
@@ -196,17 +191,16 @@ export default function SessionTreeDialog({projectId,sessionId,onClose,onNavigat
         ] as const).map(([value,title])=><button className={filter===value?'active':''} aria-pressed={filter===value} key={value} onClick={()=>{setFilter(value);setFolded(new Set());}}>{title}</button>)}</div>
         <label className="session-tree-label-time"><input type="checkbox" checked={labelTime} onChange={event=>setLabelTime(event.target.checked)}/><span>Label Time</span></label>
       </div>
-      <div className="session-tree-body" ref={treeBody}>{loading?<p className="agent-empty">Loading session tree…</p>:rows.length===0?<p className="agent-empty">No entries found.</p>:rows.map(row=>{
+      <div className="session-tree-body" ref={treeBody} style={{'--tree-graph-width':graphWidth+'px','--tree-row-height':graphRowHeight+'px'} as React.CSSProperties}>{loading?<p className="agent-empty">Loading session tree…</p>:rows.length===0?<p className="agent-empty">No entries found.</p>:rows.map(row=>{
         const id=row.node.entry.id;const display=displayText(row.node,toolCalls);return <div className={`session-tree-row ${selectedRow===id?'selected':''}`} key={id}
           onClick={()=>setSelected(id)} onContextMenu={event=>void contextMenu(event,row.node)}>
-          <span className={`session-tree-fold-slot ${path.has(id)?'active':''}`}>{row.foldable&&<button className={`session-tree-fold ${folded.has(id)?'folded':''}`}
-              aria-label={folded.has(id)?'Expand branch':'Collapse branch'} onClick={event=>{event.stopPropagation();toggleFold(id);}}
-              onDoubleClick={event=>event.stopPropagation()}><Icon name="down" size={11}/></button>}</span><span
-            className={`session-tree-connectors ${path.has(id)?'active':''}`}>{row.segments.map((segment,index)=><i className={`session-tree-segment ${segment}`} key={index}/>)}</span>
-          <span className={`session-tree-path ${path.has(id)?'active':''}`}/><div className="session-tree-entry-content" onDoubleClick={()=>openNavigation(row.node)}>
-            {row.node.label&&<span className="session-tree-label">[{row.node.label}]</span>}
-            {labelTime&&row.node.label&&row.node.labelTimestamp&&<time>{formatLabelTime(row.node.labelTimestamp)}</time>}
+          <span className={`session-tree-fold-slot ${row.active?'active':''}`}>{row.foldable&&<button className={`session-tree-fold ${folded.has(id)?'folded':''}`}
+              aria-label={folded.has(id)?'Expand branch':'Collapse branch'} aria-expanded={!folded.has(id)} onClick={event=>{event.stopPropagation();toggleFold(id);}}
+              onDoubleClick={event=>event.stopPropagation()}><Icon name="down" size={11}/></button>}</span>
+          <SessionTreeGraph row={row} width={graphWidth}/><div className="session-tree-entry-content" onDoubleClick={()=>openNavigation(row.node)}>
             <span className={`session-tree-text ${display.kind}`} title={display.text}>{display.text}</span>
+            {row.node.label&&<span className="session-tree-label" title={row.node.label}>[{row.node.label}]</span>}
+            {labelTime&&row.node.label&&row.node.labelTimestamp&&<time>{formatLabelTime(row.node.labelTimestamp)}</time>}
           </div>
         </div>;})}</div>
     </section>
