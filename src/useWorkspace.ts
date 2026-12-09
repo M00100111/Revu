@@ -11,6 +11,7 @@ import {conflictReview,updateConflictReview} from '../shared/gitConflicts';
 function readBaseline(project: Project, path: string) {
   return api<Snapshot>(project.git ? 'indexBaseline' : 'baseline', { projectId: project.id, path });
 }
+type FileAction='save'|'discard';
 
 export function useWorkspace(onError: (message: string) => void,onNotice:(message:string)=>void,onEdit:(id:string)=>void) {
   const [projects, setProjects] = useState<Project[]>([]);
@@ -18,6 +19,8 @@ export function useWorkspace(onError: (message: string) => void,onNotice:(messag
   projectRef.current = projects;
   const docs = useRef(new Map<string, OpenFile>());
   const loading = useRef(new Map<string, Promise<OpenFile>>());
+  const syncing = useRef(new Map<OpenFile, Promise<void>>());
+  const fileActions=useRef(new Map<OpenFile,{mode:FileAction;task:Promise<void>}>());
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const [documents, setDocuments] = useState<OpenFile[]>([]);
   const [statuses, setStatuses] = useState<Record<string, ProjectStatus>>({});
@@ -127,8 +130,16 @@ export function useWorkspace(onError: (message: string) => void,onNotice:(messag
     try { return await task; } finally { loading.current.delete(id); }
   }
 
-  async function sync(file: OpenFile, listedReason?: string) {
-    if (file.syncing || file.saving) return;
+  function sync(file: OpenFile, listedReason?: string):Promise<void> {
+    const pending=syncing.current.get(file);
+    if(pending)return pending;
+    if(file.saving)return Promise.resolve();
+    const task=syncFromDisk(file,listedReason).finally(()=>syncing.current.delete(file));
+    syncing.current.set(file,task);
+    return task;
+  }
+
+  async function syncFromDisk(file: OpenFile, listedReason?: string) {
     file.syncing = true; file.syncError = ''; emit();
     try {
       const [external, base] = await Promise.all([
@@ -200,10 +211,33 @@ export function useWorkspace(onError: (message: string) => void,onNotice:(messag
     } finally { file.syncing = false; emit(); }
   }
 
-  async function save(file: OpenFile) {
-    if (!file.dirty || file.saving || file.syncing || file.reason) return;
+  function applyFileChange(file:OpenFile,mode:FileAction):Promise<void> {
+    const active=fileActions.current.get(file);
+    if(active)return active.mode===mode?active.task:Promise.reject(new Error('Another file operation is in progress.'));
+    if(docs.current.get(file.id)!==file || !file.dirty)return Promise.resolve();
+    const task=changeDraft(file,mode).finally(()=>fileActions.current.delete(file));
+    fileActions.current.set(file,{mode,task});
+    return task;
+  }
+
+  async function changeDraft(file: OpenFile, mode:FileAction) {
     await sync(file);
-    if (!docs.current.has(file.id) || file.syncError || file.reason || file.syncing) return;
+    if (docs.current.get(file.id)!==file) return;
+    if (file.syncError || file.reason) throw new Error(file.syncError || file.reason);
+    if (!file.dirty) return;
+    if (mode==='discard') {
+      // Restore the working copy, including the existence of a file with a pending creation or deletion.
+      file.draftExists=file.synced.exists;
+      file.records=invalidateFileReview(file.records);
+      if(file.conflict)file.conflict=conflictReview(file.synced.text);
+      internalEdits.current.add(file.id);
+      try{
+        if(file.model.getValue()!==file.synced.text)file.model.setValue(file.synced.text);
+      }finally{internalEdits.current.delete(file.id);}
+      file.dirty=false;
+      schedule(file);
+      return;
+    }
     file.saving = true; emit();
     const text = file.model.getValue();
     try {
@@ -215,12 +249,28 @@ export function useWorkspace(onError: (message: string) => void,onNotice:(messag
       if (error instanceof ApiError && error.status === 409) {
         file.saving = false;
         await sync(file);
-        onError('Save canceled because the disk file changed. The latest disk content was loaded.');
-      } else onError('Save failed: ' + errorMessage(error));
+        throw new Error('Save canceled because the disk file changed.');
+      }
+      throw error;
     } finally {
       file.saving = false; emit();
       void refreshRef.current(file.project);
     }
+  }
+
+  async function save(file:OpenFile) {
+    if(file.saving)return;
+    try{await applyFileChange(file,'save');}
+    catch(error){onError('Save failed: '+errorMessage(error));}
+  }
+
+  async function applyFileChanges(mode:FileAction, files:OpenFile[]) {
+    const failures:string[]=[];
+    for(const file of files){
+      try{await applyFileChange(file,mode);}
+      catch(error){failures.push(`${file.project.name}/${file.path}: ${errorMessage(error)}`);}
+    }
+    if(failures.length)throw new Error(failures.join('\n'));
   }
 
   function act(file: OpenFile, id: string, action: ReviewAction, version: number) {
@@ -410,5 +460,5 @@ export function useWorkspace(onError: (message: string) => void,onNotice:(messag
     return ()=>{live=false;unsubscribe();unwatchIndex();window.removeEventListener('focus',refreshAll);};
   },[onError]);
 
-  return { projects, projectsLoaded, documents, statuses, tick, load, addProject, adoptProject, forgetProject, save, act, bulk, bulkFile, refresh };
+  return { projects, projectsLoaded, documents, statuses, tick, load, addProject, adoptProject, forgetProject, save, applyFileChanges, act, bulk, bulkFile, refresh };
 }

@@ -84,6 +84,7 @@ async function run(win) {
   function roots() {return JSON.parse(readFileSync(openFolders,'utf8')).map(path=>normalize(path));}
   const projectOpen = path => roots().includes(normalize(path));
   const rowAction = (path,label) => click(rowSelector(path)+' button',label);
+  const openDisabled = path => evaluate(row=>[...document.querySelectorAll(row+' button')].find(button=>button.textContent==='Open')?.disabled,rowSelector(path));
   const gitProjectSelector = 'aside[aria-label="Git"] .project-dropdown-trigger';
   const selectedGitProject = () => evaluate(selector=>document.querySelector(selector)?.textContent.trim(),gitProjectSelector);
   const currentPaths = () => evaluate(()=>[...document.querySelectorAll('.git-worktree-row')].filter(item=>
@@ -104,6 +105,11 @@ async function run(win) {
     return true;
   },selector),'double-click '+selector);
   const openConfirmation=dialogSelector('Open Worktree');
+  await open();
+  assert.equal(await openDisabled(root),true,'Current root is already open');
+  assert.equal(await openDisabled(linked),true,'An inactive open project also disables Open');
+  assert.equal(await openDisabled(review),false,'Opening a child folder leaves the worktree root available');
+  await click(dialogSelector('Worktree')+' button[aria-label="Close"]');
   for(const area of ['Local','Pinned']){
     await until(()=>evaluate((row,path)=>document.querySelector(row+' .git-branch-marker')?.title===path,branchRow(area,'review'),review),'leaf marker in '+area);
     assert.equal(await evaluate(row=>document.querySelector(row)?.getAttribute('aria-current'),branchRow(area,'main')),'true');
@@ -136,6 +142,7 @@ async function run(win) {
   await returnFromFile(linked);
   assert.equal(git('symbolic-ref','--short','HEAD'),'main');
   await open();
+  assert.equal(await openDisabled(review),true,'Open is disabled after adding the worktree root');
   const toolbar = await evaluate(()=>{
     const bar=document.querySelector('.git-toolbar');
     const button=bar.querySelector('button[aria-label="Worktree"]');

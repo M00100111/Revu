@@ -23,6 +23,7 @@ import ReadonlyEditor from './ReadonlyEditor';
 import StagedFileEditor,{GitSnapshotEditor} from './StagedFileEditor';
 import SettingsPage, { SettingsSidebar, type SettingsCategory } from './SettingsPage';
 import WindowControls from './WindowControls';
+import SaveAllDialog from './SaveAllDialog';
 import PanelWindowControls, {usePanelMaximized} from './PanelWindowControls';
 import {usePanelWindows} from './usePanelWindows';
 import type {PanelWindow} from '../shared/panelWindows';
@@ -248,6 +249,16 @@ export default function App(){
   const gitNavigation=useRef(0);
   const openFiles=tabs.map(id=>documents.find(file=>file.id===id)).filter((f):f is OpenFile=>!!f);
   const activeFile=openFiles.find(file=>file.id===activeId);
+  const [saveCandidates,setSaveCandidates]=useState<Set<OpenFile>|null>(null);
+  const dirtyFiles=documents.filter(file=>file.dirty);
+  function openSaveAll(){
+    if(!dirtyFiles.length)return;
+    if(dirtyFiles.length===1 && panel!=='settings' && dirtyFiles[0]===activeFile){
+      void workspace.save(activeFile);
+    }else{
+      setSaveCandidates(new Set(dirtyFiles));
+    }
+  }
   const activeToolDocument=toolDocuments.find(document=>document.id===activeId);
   const activeReviewFile=activeFile??activeToolDocument?.snapshotFile;
   const focusReviewChunk=useCallback((file:OpenFile,itemId:string)=>{
@@ -355,7 +366,7 @@ export default function App(){
   useEffect(()=>{
     const onKeyDown=(event:KeyboardEvent)=>{
       if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){
-        event.preventDefault();if(activeFile)void workspace.save(activeFile);
+        event.preventDefault();if(activeFile&&!saveCandidates)void workspace.save(activeFile);
       }
     };
     window.addEventListener('keydown',onKeyDown,true);
@@ -704,9 +715,10 @@ export default function App(){
   };
   const showProjectBar=!mixed&&(!hideSingleProjectTabs||projects.length>1||toolDocuments.length>0);
   return <div className={'app '+(agentOpen&&!windows.chat?'agent-open':'')}>
-    <WindowControls onSave={()=>{if(activeFile)void workspace.save(activeFile);}}
-      saveDisabled={!activeFile||!activeFile.dirty||!!(activeFile.saving||activeFile.syncing||activeFile.reason)}
-      saving={!!activeFile?.saving}/>
+    <WindowControls onSave={openSaveAll} saveDisabled={!dirtyFiles.length||dirtyFiles.every(file=>file.saving)}
+      saving={dirtyFiles.some(file=>file.saving)}/>
+    {saveCandidates&&<SaveAllDialog files={dirtyFiles.filter(file=>saveCandidates.has(file))}
+      onClose={()=>setSaveCandidates(null)} onApply={workspace.applyFileChanges}/>}
     {windows.review&&<PanelWindowControls panel="review" maximized={reviewMaximized} targetWindow={windows.review}/>}
     {windows.git&&<PanelWindowControls panel="git" maximized={gitMaximized} targetWindow={windows.git}/>}
     {windows.chat&&<PanelWindowControls panel="chat" maximized={chatMaximized} targetWindow={windows.chat}/>}

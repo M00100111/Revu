@@ -1,0 +1,13 @@
+.save-all-body { min-height:0; overflow:auto; padding:16px 20px; }
+.save-all-project + .save-all-project { margin-top:16px; }
+.save-all-project h3 { margin:0 0 5px; overflow-wrap:anywhere; font-size:12px; font-weight:600; }
+.save-all-project ul { margin:0; padding:0; list-style:none; }
+.save-all-project li { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:34px; padding:4px 0; }
+.save-all-project li + li { border-top:1px solid var(--border); }
+.save-all-project code { min-width:0; overflow-wrap:anywhere; user-select:text; }
+.save-all-project .git-push-switch { flex:0 0 84px; width:84px; height:24px; grid-template-columns:repeat(2,minmax(0,1fr)); font-size:10px; }
+.save-all-mode { display:flex; align-items:center; gap:8px; font-size:12px; }
+.save-all-mode, .save-all-back { margin-right:auto; }
+.save-all-confirm, .save-all-body .git-error { font-size:12px; line-height:1.5; }
+.save-all-confirm { margin:0 0 12px; }
+.save-all-body .git-error { margin:8px 0 0; white-space:pre-wrap; overflow-wrap:anywhere; }

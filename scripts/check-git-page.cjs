@@ -525,14 +525,14 @@ async function checkChunks(win) {
   }, editorZones), 'unsaved file disables Stage and rejected chunk offers no Stage');
   assert.ok(await count(editorZones+' .chunk-cite-button:disabled',2));
   assertVersions(base);
-  await click(win,'button[aria-label="Save file"]');
+  await click(win,'button[aria-label="Save All"]');
   await until(()=>count(editorZones+' .chunk-cite-button:enabled',2),'saved rejection can be cited');
   await pressChunkButton(editorZones,1,'Cite');
   const rejected=await lastCitation(win,s=>s.reviewState==='rejected');
   assert.deepEqual([rejected.before.text,rejected.after.text],['oldLast_A\noldLast_B\n','newLast_A\nnewLast_B\n']);
   await closeCitationChat(win);
   await pressChunkButton(editorZones, 1, 'Undo');
-  await click(win,'button[aria-label="Save file"]');
+  await click(win,'button[aria-label="Save All"]');
   await hoverLine('newFirst_A');
   await pressChunkButton(editorZones, 0, 'Stage');
   await click(win, confirm + ' button', 'Cancel');
@@ -817,7 +817,7 @@ async function checkIntegrations(win) {
   const count=(state,n)=>until(()=>evaluate(win,(css,n)=>document.querySelectorAll(css).length===n,
     zones+'[data-conflict-state="'+state+'"]',n),n+' '+state+' conflict blocks');
   const choose=(state,label)=>click(win,zones+'[data-conflict-state="'+state+'"] button',label);
-  const save=()=>click(win,'button[aria-label="Save file"]');
+  const save=()=>click(win,'button[aria-label="Save All"]');
   const stageFile=async name=>{
     await click(win,stage(name));await until(async()=>!await has(win,fileRow(name)),name+' marked resolved');
   };

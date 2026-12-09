@@ -44,8 +44,8 @@ function afterPush(row:PushRow,result:GitPushResult):PushRow {
     ...(state?{tip:state.sha,expectedSha:state.sha??row.expectedSha,ahead:state.ahead,behind:state.behind}:{})};
 }
 
-export function RowSwitch({label,on,disabled,onClick,title=label}:{label:string;on:boolean;disabled:boolean;title?:string;onClick:()=>void}){
-  return <button type="button" className="model-setting-switch git-push-switch" role="switch" aria-label={label}
+export function RowSwitch({label,on,disabled,onClick,title=label,ariaLabel=label}:{label:string;on:boolean;disabled:boolean;title?:string;ariaLabel?:string;onClick:()=>void}){
+  return <button type="button" className="model-setting-switch git-push-switch" role="switch" aria-label={ariaLabel}
     aria-checked={on} title={title} disabled={disabled} onClick={onClick}>
     <span className="git-push-off" aria-hidden="true">{label}</span><span>{label}</span>
   </button>;

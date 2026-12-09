@@ -111,7 +111,7 @@ app.whenReady().then(async()=>{
       window.finishRpc={};window.submitted=[];
       const pending=Object.fromEntries(ids.map(id=>[id,new Promise(resolve=>{window.finishRpc[id]=resolve;})]));
       agent.onEvent=listener=>{window.emitPiEvent=listener;return ()=>{delete window.emitPiEvent;};};
-      agent.getRuntimeCwd=async projectId=>ok('D:/work/'+projectId);
+      agent.getRuntimeCwd=async projectId=>ok('/mnt/d/CodeProject/AgentProject/Test/'+projectId+'\\');
       agent.latestSession=async(_project,prepare)=>{
         if(prepare!==false)await pending.first;
         return ok({id:'first',ready:false});
@@ -148,9 +148,25 @@ app.whenReady().then(async()=>{
       const cwd=footer.querySelector('.agent-project-path'),label=footer.querySelector('.agent-connection-status');
       const between=document.createRange();between.setStartAfter(cwd);between.setEndBefore(label);
       const path=cwd.getBoundingClientRect(),status=label.getBoundingClientRect();
-      return cwd.textContent==='D:/work/Test1'&&cwd.nextElementSibling===label&&between.toString().trim()===''
+      return cwd.nextElementSibling===label&&between.toString().trim()===''
         &&path.width>0&&status.width>0&&status.left>path.right&&status.top<path.bottom&&status.bottom>path.top;
     `),true);
+    const workspacePath='/mnt/d/CodeProject/AgentProject/Test/Test1\\';
+    const workspaceLabel=()=>evaluate("const path=document.querySelector('.agent-project-path');return [path.textContent,path.title];");
+    const setWorkspaceWidth=async width=>{
+      await evaluate(`const footer=document.querySelector('.agent-session-meta');
+        const elsewhere=footer.getBoundingClientRect().width-footer.querySelector('.agent-workspace-meta').getBoundingClientRect().width;
+        footer.style.width=(elsewhere+${width})+'px';`);
+      // The hidden test window needs a frame to deliver ResizeObserver notifications.
+      await web.capturePage();
+    };
+    await setWorkspaceWidth(480);
+    assert.deepEqual(await workspaceLabel(),[workspacePath,workspacePath]);
+    await setWorkspaceWidth(100);
+    assert.deepEqual(await workspaceLabel(),['Test1',workspacePath]);
+    await setWorkspaceWidth(480);
+    assert.deepEqual(await workspaceLabel(),[workspacePath,workspacePath]);
+    await evaluate("document.querySelector('.agent-session-meta').style.removeProperty('width');");
     await evaluate(`window.emitPiEvent({type:'cwd-request',projectId:'Test1',sessionId:'first',payload:{
       id:'confirm-cwd',saved:'D:/previous/Test1',current:'D:/work/Test1'}});`);
     assert.equal(await connectionStatus(),'Waiting');

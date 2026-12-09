@@ -8,6 +8,7 @@ const {join,resolve}=require('node:path');
 const {setTimeout:delay}=require('node:timers/promises');
 
 const checkStartup=process.argv.includes('--startup');
+const checkChatPath=process.argv.includes('--workspace-path');
 const profile=mkdtempSync(join(tmpdir(),'revu-panels-'));
 const project=join(profile,'project');
 mkdirSync(project);
@@ -39,13 +40,15 @@ ipcMain.handle=(channel,handler)=>registerHandler(channel,(event,...args)=>{
   const request=args[0];
   let value=[];
   switch(request.action){
+    case 'getRuntimeCwd': value=project; break;
+    case 'readSessionHistory': value=null; break;
     case 'latestSession': value={id:'panel-session',ready:true}; break;
     case 'openSession':
     case 'getSessionSnapshot':{
       if(request.action==='openSession')sessionOpens++;
       projectId=request.projectId;
       const session=fixtures.find(item=>item.id===request.sessionId);
-      value={projectId,sessionId:session.id,name:session.name,status:session.status,
+      value={projectId,sessionId:session.id,name:session.name,status:session.status,cwd:project,
         thinkingLevel:'medium',availableThinkingLevels:[],messages:Array.from({length:30},(_,i)=>({role:'user',content:'Sample prompt '+i,timestamp:i+1}))};
       break;
     }
@@ -79,6 +82,16 @@ const byTitle=title=>'[title="'+title+'"]';
 const panelWindow=name=>BrowserWindow.getAllWindows().find(win=>win.getTitle()===name+' · Revu');
 const textOf=(win,selector)=>evaluate(win,'return document.querySelector('+JSON.stringify(selector)+')?.textContent;');
 const dockAll=label('Merge all windows');
+
+async function checkWorkspacePath(win){
+  const selector='.agent-project-path';
+  assert.equal(await evaluate(win,"return document.querySelector('.agent-project-path').title;"),project);
+  for(const [width,expected] of [[90,'project'],[600,project]]){
+    await evaluate(win,`document.querySelector('.agent-workspace-meta').style.flex='0 0 ${width}px';`);
+    await until(()=>textOf(win,selector).then(text=>text===expected),'workspace path at '+width+'px');
+  }
+  await evaluate(win,"document.querySelector('.agent-workspace-meta').style.removeProperty('flex');");
+}
 
 async function checkComposerLayout(win,detached){
   const measure=()=>evaluate(win,`
@@ -283,6 +296,18 @@ async function run(main){
   await until(()=>has(main,'.project-tab'),'test project');
   await click(main,label('Chat'));
   await until(()=>textOf(main,'.agent-session-tab.active').then(text=>text?.includes('Window test')),'session');
+  if(checkChatPath){
+    await checkWorkspacePath(main);
+    await click(main,byTitle('Separate Chat window'));
+    await until(()=>panelWindow('Chat')?.isVisible(),'detached Chat');
+    const detached=panelWindow('Chat');
+    await until(()=>has(detached,'.agent-project-path'),'path in detached Chat');
+    await checkWorkspacePath(detached);
+    detached.close();
+    await until(()=>detached.isDestroyed(),'merged Chat');
+    await checkWorkspacePath(main);
+    return;
+  }
   assert.equal(await scrollbarThumb(main,'.agent-chat-body'),'rgb(214, 214, 214)');
   const originalOpens=sessionOpens;
   const input='.citation-composer';
@@ -420,7 +445,7 @@ app.on('web-contents-created',(_event,web)=>{
 app.once('browser-window-created',(_event,main)=>{
   main.once('show',()=>run(main).then(()=>{
     console.log('Panel window integration checks passed.');
-    if(checkStartup)app.exit(0);else main.close();
+    if(checkStartup||checkChatPath)app.exit(0);else main.close();
   }).catch(error=>{console.error(error);app.exit(1);}));
 });
 require('../dist-electron/main.cjs');

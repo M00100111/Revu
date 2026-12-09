@@ -12,8 +12,8 @@ export default function WindowControls({onSave,saveDisabled,saving}:{
   },[]);
   const control=(action:'minimize'|'maximize'|'close')=>void window.revu.windowControl(action);
   return createPortal(<div className="window-controls" aria-label="Window controls">
-    <button className="window-save" title={saving?'Saving file':'Save file · Ctrl+S'}
-      aria-label={saving?'Saving file':'Save file'} disabled={saveDisabled} onClick={onSave}>
+    <button className="window-save" title={saving?'Saving…':'Save All'}
+      aria-label="Save All" disabled={saveDisabled} onClick={onSave}>
       <Icon name="save" size={11}/>
     </button>
     <button className="window-minimize" title="Minimize" aria-label="Minimize" onClick={()=>control('minimize')}><Icon name="minimize" size={11}/></button>

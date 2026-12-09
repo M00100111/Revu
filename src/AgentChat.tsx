@@ -46,6 +46,31 @@ export interface ToolState {
 export interface AutoRetryState {attempt:number;maxAttempts:number;errorMessage:string;deadline:number;cancelling?:boolean}
 const connectionLabels={connecting:'Connecting',confirmation:'Waiting',ready:'Ready',failed:'Failed'} as const;
 type ConnectionState=keyof typeof connectionLabels;
+
+function ChatWorkspaceMeta({path,state}:{path:string;state:ConnectionState}){
+  const view=usePanelWindow();
+  const row=useRef<HTMLDivElement>(null),measure=useRef<HTMLSpanElement>(null),status=useRef<HTMLSpanElement>(null);
+  const [compact,setCompact]=useState(false);
+  useLayoutEffect(()=>{
+    const container=row.current,full=measure.current,label=status.current;
+    if(!container||!full||!label)return;
+    const update=()=>{
+      const gap=parseFloat(view.getComputedStyle(container).columnGap)||0;
+      setCompact(full.getBoundingClientRect().width+gap+label.getBoundingClientRect().width>container.getBoundingClientRect().width);
+    };
+    update();
+    const observer=new view.ResizeObserver(update);
+    for(const element of [container,full,label])observer.observe(element);
+    return ()=>observer.disconnect();
+  },[view,path,state]);
+  const folder=compact&&typeof path==='string'&&!/^[a-z]:[\\/]*$/i.test(path)?path.split(/[\\/]+/).filter(Boolean).at(-1):undefined;
+  return <div className="agent-workspace-meta" ref={row}>
+    <span className="agent-project-path" title={path}>{folder||path||'Checking…'}</span>
+    <span className="agent-connection-status" ref={status} data-state={state} role="status" aria-label="RPC connection" title="RPC connection">{connectionLabels[state]}</span>
+    <span className="agent-workspace-measure" ref={measure} aria-hidden="true">{path}</span>
+  </div>;
+}
+
 export interface ChatState extends PiSessionSnapshot {diskPreview?:boolean;tools:ToolState[];streamText:string;streamThinking:string;entries:PiSessionEntry[];leafId:string|null;queue:PiQueueState;bashHistory?:PiDirectBashState[];autoRetry?:AutoRetryState;settledRuns:Record<string,number>;summaryOperations:SummaryOperation[]}
 export interface ToolDetailRequest {
   id:string;projectId:string;sessionId:string;toolCallId:string;fileName:string;content:string;
@@ -1978,9 +2003,7 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
             :<button className="agent-send" disabled={!selectedProjectId||!draft.trim()||(!draftBash&&!draftBuiltin&&((!selectedModel&&!current?.diskPreview&&!draftExtension)||dirty))||!!current?.bash} onClick={submitInput}><Icon name="send" size={14}/>Send</button>}</footer>
       </div>
       </div>
-      {selectedProjectId&&<div className="agent-session-meta"><div className="agent-workspace-meta">
-        <span className="agent-project-path" title={current?.cwd??runtimeCwd}>{current?.cwd??(runtimeCwd||'Checking…')}</span>
-        <span className="agent-connection-status" data-state={connectionState} role="status" aria-label="RPC connection" title="RPC connection">{connectionLabels[connectionState]}</span></div>
+      {selectedProjectId&&<div className="agent-session-meta"><ChatWorkspaceMeta path={current?.cwd??runtimeCwd} state={connectionState}/>
         <div className="agent-context-control" ref={contextRef}><button className="agent-context-summary" aria-haspopup="dialog" aria-expanded={contextOpen} onClick={()=>setContextOpen(value=>!value)}>{formatContextPercent(usage.contextPercent)}</button>
           {contextOpen&&<section className="agent-context-popover" role="dialog" aria-label="Context usage"><header><strong>Context</strong><span>{(current?.isCompacting||contextOperation==='compact')&&'Compacting…'}</span>
             <button className="agent-icon-button" title="Context Detail" aria-label="Open context detail" disabled={!current} onClick={()=>void openContextDetail()}><Icon name="detail" size={13}/></button></header>

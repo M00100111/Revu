@@ -21,8 +21,8 @@ interface Props {
 
 const titles = {prune:'Prune Worktrees', remove:'Remove Worktree', move:'Move Worktree', repair:'Repair Worktree', lock:'Lock Worktree'};
 
-function WorktreeRow({tree, busy, onEdit, onOpen, onUnlock}:{
-  tree:GitWorktree; busy:boolean; onEdit:(action:EditAction)=>void; onOpen:()=>void; onUnlock:()=>void;
+function WorktreeRow({tree, opened, busy, onEdit, onOpen, onUnlock}:{
+  tree:GitWorktree; opened:boolean; busy:boolean; onEdit:(action:EditAction)=>void; onOpen:()=>void; onUnlock:()=>void;
 }) {
   const {path, accessible, main, bare, locked, prunable} = tree;
   const editable = !main && !bare && !locked && accessible && !prunable;
@@ -45,7 +45,7 @@ function WorktreeRow({tree, busy, onEdit, onOpen, onUnlock}:{
         <button disabled={busy} onClick={()=>onEdit({type:'repair',path,destination:''})}>Repair</button>}
       {!main && !bare && (locked || editable) &&
         <button disabled={busy} onClick={locked ? onUnlock : ()=>onEdit({type:'lock',path,reason:''})}>{locked ? 'Unlock' : 'Lock'}</button>}
-      <button disabled={busy || !accessible || bare || prunable} onClick={onOpen}>Open</button>
+      <button disabled={busy || opened || !accessible || bare || prunable} onClick={onOpen}>Open</button>
     </div>
   </li>;
 }
@@ -184,7 +184,7 @@ export default function GitWorktrees({projectId, currentProjectId, projects, onC
       {error && <p className="git-error" role="alert">{error} <button disabled={busy} onClick={()=>setRefresh(value=>value+1)}>Refresh</button></p>}
       {!trees && !error && <p className="git-empty">Loading worktrees…</p>}
       {trees && <ul className="git-worktree-list" aria-label="Worktrees">{trees.map(tree=>
-        <WorktreeRow key={tree.path} tree={tree} busy={busy} onEdit={edit}
+        <WorktreeRow key={tree.path} tree={tree} opened={projects.some(project=>projectRelativePath(tree.path,project.root)==='')} busy={busy} onEdit={edit}
           onUnlock={()=>execute({type:'unlock',path:tree.path})}
           onOpen={()=>void perform(async()=>{await onOpen(tree.path); onClose();})}/>
       )}</ul>}
