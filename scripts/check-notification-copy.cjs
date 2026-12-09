@@ -55,6 +55,27 @@ app.whenReady().then(async()=>{
     await click('.notification-item-body');
     await click('.notification-toast button[aria-label="Dismiss notification"]');
     assert.deepEqual(await actions(),['delete first','activate first','dismiss first']);
-    console.log('Notification copy checks passed.');
+    const messages=['One line','A long notification that wraps over several lines. '.repeat(4)];
+    for(const levels of [['info','warning'],['warning','info']]){
+      const rows=messages.map((message,i)=>({message,level:levels[i],id:String(i),createdAt:42,count:1,read:false,toast:false}));
+      await run('notificationTest.render('+JSON.stringify(rows)+')');
+      const metrics=await run(`[...document.querySelectorAll('.notification-item')].map(item=>{
+        const top=item.getBoundingClientRect().top;
+        const center=el=>{const r=el.getBoundingClientRect();return r.top+r.height/2-top;};
+        const body=item.querySelector('p'),r=body.getBoundingClientRect();
+        return {lines:Math.round(r.height/parseFloat(getComputedStyle(body).lineHeight)),bodyTop:r.top-top,
+          time:center(item.querySelector('time')),icons:[...item.querySelectorAll('.notification-item-actions .app-icon')].map(center)};
+      })`);
+      assert.equal(metrics.length,2);
+      assert.equal(metrics[0].lines,1);
+      assert.ok(metrics[1].lines>1);
+      assert.ok(Math.abs(metrics[0].time-metrics[1].time)<=1,'Timestamp height stays fixed when the body wraps');
+      assert.ok(Math.abs(metrics[0].bodyTop-metrics[1].bodyTop)<=1,'Body starts at the same height');
+      for(const row of metrics){
+        assert.equal(row.icons.length,2);
+        assert.ok(row.icons.every(y=>Math.abs(y-row.time)<=1),'Both action icons align with the timestamp');
+      }
+    }
+    console.log('Notification copy and alignment checks passed.');
   }finally{win.destroy();}
 }).then(()=>app.exit(0)).catch(error=>{console.error(error);app.exit(1);});

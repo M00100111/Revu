@@ -8,9 +8,12 @@ const notifications:AppNotification[]=[
   {id:'second',message:'Other message',level:'error',read:true,toast:true,count:1,createdAt:43},
 ];
 const copies:string[]=[],actions:string[]=[];
-const fixture={copies,actions,copySucceeds:true};
+const fixture={copies,actions,copySucceeds:true,render};
 Object.assign(window,{notificationTest:fixture,revu:{copyText:async(text:string)=>{copies.push(text);return fixture.copySucceeds;}}});
 const root=createRoot(document.body.appendChild(document.createElement('main')));
-flushSync(()=>root.render(<NotificationCenter notifications={notifications} open onClose={()=>actions.push('close')}
-  onDismissToast={id=>actions.push('dismiss '+id)} onActivate={id=>actions.push('activate '+id)} onDelete={id=>actions.push('delete '+id)}
-  onReadAll={()=>actions.push('read all')} onClear={()=>actions.push('clear')}/>));
+function render(items:AppNotification[]=notifications){
+  flushSync(()=>root.render(<NotificationCenter notifications={items} open onClose={()=>actions.push('close')}
+    onDismissToast={id=>actions.push('dismiss '+id)} onActivate={id=>actions.push('activate '+id)} onDelete={id=>actions.push('delete '+id)}
+    onReadAll={()=>actions.push('read all')} onClear={()=>actions.push('clear')}/>));
+}
+render();

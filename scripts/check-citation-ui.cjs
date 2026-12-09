@@ -392,6 +392,7 @@ app.whenReady().then(async()=>{
       footer.querySelector('[aria-label="Show Markdown source"]').click();
       footer.querySelector('[aria-label="Copy assistant message"]').click();await wait();
       return footer.querySelector('[aria-label="Show Markdown preview"]')?.ariaPressed==='true'&&window.copiedAnswer==='**Ready**';`),true);
-    assert.deepEqual(errors,[]);console.log('Citation UI checks passed, including mixed snapshots and cross-chat paste.');
+    await require('./check-chat-footer-order.cjs')({loadChat,evaluate});
+    assert.deepEqual(errors,[]);console.log('Citation UI checks passed, including mixed snapshots, cross-chat paste and assistant footer order.');
   }finally{window.destroy();}
 }).then(()=>app.exit(0)).catch(error=>{console.error(error);app.exit(1);});

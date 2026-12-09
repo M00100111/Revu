@@ -814,7 +814,7 @@ kbd { font: inherit; border: 1px solid var(--border); border-radius: 3px; paddin
 .notification-item.success, .notification-toast.success { border-color: #28814b; }
 .notification-item.warning, .notification-toast.warning { border-color: #b57918; }
 .notification-item.error, .notification-toast.error { border-color: #b6454d; }
-.notification-item-body { flex: 1; min-width: 0; padding: 8px 4px 8px 10px; text-align: left; }
+.notification-item-body { display: flex; flex-direction: column; flex: 1; min-width: 0; padding: 8px 4px 8px 10px; text-align: left; }
 .notification-item-body > span { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 9px; }
 .notification-item-body strong, .notification-toast strong { color: var(--text); font-size: 10px; font-weight: 600; text-transform: capitalize; }
 .notification-item-body i { font-style: normal; }

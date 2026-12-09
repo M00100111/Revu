@@ -492,6 +492,18 @@ function RunStatsDetails({run}:{run:ChatRun}){
       call.durationMs===undefined?undefined:formatToolDuration(call.durationMs)].filter(Boolean).join(' · ')||'No usage data'}</small></div>)}</div></details>}</div>;
 }
 const assistantText=(run:ChatRun)=>run.items.filter(item=>item.type==='answer'&&item.text).map(item=>item.text).join('\n\n');
+function splitResponseItems(items:RunItem[],showFooter:boolean):[RunItem[],RunItem[]]{
+  let end=items.length;
+  for(let i=items.length-1;i>=0;i--){
+    const type=items[i].type;
+    if(type==='answer'||(showFooter&&(type==='tool'||type==='thinking'))){end=i+1;break;}
+    if(showFooter&&type==='bash')end=i;
+  }
+  // Model-initiated bash is a tool. Keep manual commands below the footer and
+  // leave later timeline entries (e.g. a summary after a command) in order.
+  const before=(item:RunItem,i:number)=>i<end&&(!showFooter||item.type!=='bash');
+  return [items.filter(before),items.filter((item,i)=>!before(item,i))];
+}
 export const shouldShowAssistantActions=(isLatest:boolean,status:PiRuntimeStatus)=>!isLatest||(status!=='starting'&&status!=='running');
 const formatTime=(value:number)=>new Intl.DateTimeFormat(undefined,{hour:'2-digit',minute:'2-digit'}).format(value);
 const formatFullTime=(value:number)=>new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'}).format(value);
@@ -1872,10 +1884,10 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
           const latest=run.key===runs.at(-1)?.key;const showActions=shouldShowAssistantActions(latest,current.status);
           const autoRetry=latest?current.autoRetry:undefined;
           const retrying=!!autoRetry&&retryClock>=autoRetry.deadline;
-          const answerIndex=run.items.reduce((last,item,index)=>item.type==='answer'?index:last,-1);
-          const contentItems=answerIndex<0?run.items:run.items.slice(0,answerIndex+1);
-          const trailingItems=answerIndex<0?[]:run.items.slice(answerIndex+1);
-          const footerSource=run.items[answerIndex]?.pinSource;
+          const lastAnswer=run.items.filter(item=>item.type==='answer').at(-1);
+          const showFooter=(showActions&&!!lastAnswer)||!!run.stopReason;
+          const [contentItems,trailingItems]=splitResponseItems(run.items,showFooter);
+          const footerSource=lastAnswer?.pinSource;
           const pinButton=(source?:PinSource)=>{
             if(!source?.references.length)return null;
             const hide=visiblePinSource===source.messageId;
@@ -1924,7 +1936,7 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
           {(!!run.items.length||showActions||!!autoRetry)&&<div className="agent-response">{run.items.some(item=>item.type!=='bash')&&<span className="agent-role" role="img" aria-label="Pi"><Icon name="pi" size={16}/></span>}{contentItems.map(renderItem)}
             {autoRetry&&<div className="agent-auto-retry" role="status"><div><strong>Auto Retry</strong><span>{retrying?`Retrying ${autoRetry.attempt}/${autoRetry.maxAttempts}…`:`Retry ${autoRetry.attempt}/${autoRetry.maxAttempts} in ${Math.max(0,Math.ceil((autoRetry.deadline-retryClock)/1000))}s`}</span></div>
               <div><span title={autoRetry.errorMessage}>{autoRetry.errorMessage}</span><button type="button" disabled={!!autoRetry.cancelling} onClick={()=>void cancelRetry()}>{autoRetry.cancelling?'Cancelling…':retrying?'Stop':'Cancel'}</button></div></div>}
-            {((showActions&&answerIndex>=0)||!!run.stopReason)&&<div className="agent-response-footer">{showActions&&<div className="agent-message-actions" aria-label="Assistant message actions">
+            {showFooter&&<div className="agent-response-footer">{showActions&&<div className="agent-message-actions" aria-label="Assistant message actions">
                 {answerText&&<><button type="button" title={copiedMessageKey===messageKey+'-assistant'?'Copied':'Copy'} aria-label="Copy assistant message"
                   onClick={()=>void copyMessage(messageKey+'-assistant',answerText)}><Icon name={copiedMessageKey===messageKey+'-assistant'?'check':'copy'} size={14}/></button>
                 <button type="button" title={showSource?'Show Preview':'Show Source'} aria-label={showSource?'Show Markdown preview':'Show Markdown source'}
