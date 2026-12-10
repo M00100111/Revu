@@ -3,7 +3,7 @@ export type SummaryStatus='running'|'waiting'|'retrying'|'finalizing'|'completed
 export interface SummaryOperation {
   id:string;kind:SummaryKind;runKey:string;status:SummaryStatus;reason?:string;
   startedAt?:number;endedAt?:number;summary?:string;tokensBefore?:number;estimatedTokensAfter?:number;cost?:number;
-  entryId?:string;error?:string;retry?:{attempt:number;maxAttempts:number;deadline:number;error:string};
+  billedTokens?:number;entryId?:string;error?:string;retry?:{attempt:number;maxAttempts:number;deadline:number;error:string};
   continuation?:'pending'|'running'|'completed'|'cancelled'|'failed';events:unknown[];
 }
 const record=(value:unknown):Record<string,unknown>=>value&&typeof value==='object'?value as Record<string,unknown>:{};
@@ -11,9 +11,12 @@ const number=(value:unknown)=>typeof value==='number'&&Number.isFinite(value)?va
 const text=(value:unknown)=>typeof value==='string'?value:undefined;
 export const summaryActive=(item:SummaryOperation)=>item.status==='running'||item.status==='waiting'||item.status==='retrying'||item.status==='finalizing';
 function resultFields(value:unknown){
-  const result=record(value);return {
+  const result=record(value);const usage=record(result.usage);
+  const buckets=[usage.input,usage.output,usage.cacheRead,usage.cacheWrite];
+  return {
     summary:text(result.summary),tokensBefore:number(result.tokensBefore),estimatedTokensAfter:number(result.estimatedTokensAfter),
-    cost:number(record(record(result.usage).cost).total),entryId:text(result.id),
+    billedTokens:buckets.every((n):n is number=>typeof n==='number'&&Number.isFinite(n))?buckets.reduce((a,b)=>a+b,0):undefined,
+    cost:number(record(usage.cost).total),entryId:text(result.id),
   };
 }
 const defined=(value:Record<string,unknown>)=>Object.fromEntries(Object.entries(value).filter(([,item])=>item!==undefined));

@@ -1,5 +1,7 @@
 import { useMemo } from 'react';
 import { Marked, Renderer, type Token, type Tokens } from 'marked';
+import {render as renderDiagram} from 'grok-mermaid';
+import type {PiChatSettings} from '../shared/piTypes';
 import {codeReferenceLabel,type CodeReference} from '../shared/codePins';
 
 const escapeHtml=(value:string)=>value.replace(/[&<>"']/g,character=>({
@@ -25,9 +27,16 @@ function matchCodeReference({href,tokens}:Tokens.Link,available:ReadonlyMap<stri
   if(reference&&linkLabelText(tokens)===codeReferenceLabel(reference))return reference;
   return undefined;
 }
-const markdownFor=(references?:CodeReference[])=>{
+function diagramHtml(token:Tokens.Code,streaming:boolean){
+  if(token.lang?.trim().split(/\s+/,1)[0]?.toLowerCase()!=='mermaid')return;
+  const art=renderDiagram(token.text);
+  if(!art||(!streaming&&art.warnings.length))return;
+  return '<pre class="agent-mermaid"><code>'+escapeHtml(art.plain.join('\n'))+'</code></pre>';
+}
+const markdownFor=(references?:CodeReference[],diagrams=false)=>{
   const byHref=new Map(references?.map(reference=>[reference.href,reference]));
   const renderer=new Renderer();
+  if(diagrams)renderer.code=function(token){return diagramHtml(token,false)??Renderer.prototype.code.call(this,token);};
   renderer.html=({text})=>escapeHtml(text);
   renderer.link=function(link){
     const {href,title,tokens}=link;
@@ -48,8 +57,14 @@ const markdownFor=(references?:CodeReference[])=>{
 const markdown=markdownFor();
 const markdownWithoutReferences=markdownFor([]);
 
-export const renderMarkdown=(value:string,references?:CodeReference[])=>
-  (references?.length?markdownFor(references):references?markdownWithoutReferences:markdown).parse(value,{async:false});
+export function renderMarkdown(value:string,references?:CodeReference[],mode:PiChatSettings['mermaid']='off',streaming=false){
+  if(streaming){
+    if(mode!=='streaming'||!value.toLowerCase().includes('mermaid'))return escapeHtml(value);
+    return markdown.lexer(value).map(token=>(token.type==='code'?diagramHtml(token as Tokens.Code,true):undefined)??escapeHtml(token.raw)).join('');
+  }
+  const parser=mode!=='off'||references?.length?markdownFor(references,mode!=='off'):references?markdownWithoutReferences:markdown;
+  return parser.parse(value,{async:false});
+}
 export function linkedCodeReferences(text:string,available:ReadonlyMap<string,CodeReference>){
   const found=new Map<string,CodeReference>();
   if(available.size&&text.includes('revu-code:'))markdown.walkTokens(markdown.lexer(text),token=>{
@@ -60,9 +75,9 @@ export function linkedCodeReferences(text:string,available:ReadonlyMap<string,Co
   return [...found.values()];
 }
 
-export default function MarkdownContent({text,references,onCodeReference}:{text:string;references?:CodeReference[];onCodeReference?:(reference:CodeReference)=>void}){
-  const html=useMemo(()=>renderMarkdown(text,references),[text,references]);
-  return <div className="agent-answer agent-markdown" dangerouslySetInnerHTML={{__html:html}} onClick={event=>{
+export default function MarkdownContent({text,references,onCodeReference,mermaid,streaming=false}:{text:string;references?:CodeReference[];onCodeReference?:(reference:CodeReference)=>void;mermaid?:PiChatSettings['mermaid'];streaming?:boolean}){
+  const html=useMemo(()=>renderMarkdown(text,references,mermaid,streaming),[text,references,mermaid,streaming]);
+  return <div className={streaming?'agent-answer source streaming':'agent-answer agent-markdown'} dangerouslySetInnerHTML={{__html:html}} onClick={event=>{
     const target=event.target as Element;const link=target.closest('a');if(!link||!event.currentTarget.contains(link))return;
     event.preventDefault();
     if(link.classList.contains('agent-code-reference')){

@@ -12,6 +12,16 @@ const queues=[
   ['followUpMode','Follow-up mode','Alt+Enter queues follow-up messages until agent stops.'],
 ] as const;
 
+function Choice<T extends string|number>({label,description,value,options,disabled,onChange}:{
+  label:string;description:string;value:T;options:readonly T[];disabled:boolean;onChange:(value:T)=>void;
+}){
+  const timeoutLabels:Record<number,string>={0:'disabled',30000:'30 sec',60000:'1 min',120000:'2 min',300000:'5 min'};
+  return <div className="setting-row"><span><strong>{label}</strong><small>{description}</small></span>
+    <div className="setting-options" role="group" aria-label={label}>{options.map(option=><button key={option} type="button"
+      disabled={disabled} aria-pressed={value===option} className={value===option?'active':''} onClick={()=>onChange(option)}>
+      {typeof option==='number'?timeoutLabels[option]:option}</button>)}</div></div>;
+}
+
 export default function PiSettings(){
   const [settings,setSettings]=useState<PiChatSettings>();
   const [saving,setSaving]=useState(false);
@@ -47,13 +57,18 @@ export default function PiSettings(){
     {settings&&<>
       {switches.map(([key,label,description])=><BooleanSetting key={key} label={label} description={description}
         labels={['False','True']} value={settings[key]} disabled={saving} onChange={value=>void save({key,value})}/>)}
-      {queues.map(([key,label,description])=><div key={key} className="setting-row">
-        <span><strong>{label}</strong><small>{description} 'one-at-a-time': deliver one, wait for response. 'all': deliver all at once.</small></span>
-        <div className="setting-options" role="group" aria-label={label}>
-          {(['one-at-a-time','all'] as const).map(value=><button key={value} type="button" disabled={saving}
-            aria-pressed={settings[key]===value} className={settings[key]===value?'active':''} onClick={()=>void save({key,value})}>{value}</button>)}
-        </div>
-      </div>)}
+      {queues.map(([key,label,description])=><Choice key={key} label={label} disabled={saving} value={settings[key]} options={['one-at-a-time','all'] as const}
+        description={description+" 'one-at-a-time': deliver one, wait for response. 'all': deliver all at once."} onChange={value=>void save({key,value})}/>)}
+      <Choice label="Transport" description="Preferred transport for providers that support multiple transports" disabled={saving}
+        value={settings.transport} options={['sse','websocket','websocket-cached','auto'] as const} onChange={value=>void save({key:'transport',value})}/>
+      <Choice label="HTTP idle timeout" description="Maximum idle gap while waiting for HTTP headers or body chunks. Disable for local models that pause longer than five minutes."
+        disabled={saving} value={settings.httpIdleTimeoutMs} options={[30000,60000,120000,300000,0]} onChange={value=>void save({key:'httpIdleTimeoutMs',value})}/>
+      <Choice label="Cache warming" description="off; streaming while the agent runs; idle also between runs while continuation stays profitable" disabled={saving}
+        value={settings.cacheWarming} options={['off','streaming','idle'] as const} onChange={value=>void save({key:'cacheWarming',value})}/>
+      <Choice label="Mermaid diagrams" description="Render Mermaid code blocks as Unicode diagrams" disabled={saving}
+        value={settings.mermaid} options={['off','final','streaming'] as const} onChange={value=>void save({key:'mermaid',value})}/>
+      <BooleanSetting label="Cache miss notices" description="Show transcript notices for cache costs and provider recovery diagnostics" disabled={saving}
+        labels={['False','True']} value={settings.showCacheMissNotices} onChange={value=>void save({key:'showCacheMissNotices',value})}/>
     </>}
     {error&&<p className="command-dialog-error" role="alert">{error}</p>}
   </section>;

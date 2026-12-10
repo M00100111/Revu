@@ -1137,17 +1137,22 @@ export class PiManager {
     const errors=settings.drainErrors();if(errors.length)throw new Error(errors.map(item=>item.error.message).join('\n'));
   }
 
-  private async globalChatSettings(){
+  private async chatSettings(projectId?:string){
     const {SettingsManager}=await this.module();
-    const settings=SettingsManager.create(process.cwd(),this.agentDir,{projectTrusted:false});
+    const trust=projectId?await this.getProjectTrust(projectId):undefined;
+    const settings=SettingsManager.create(trust?.cwd??process.cwd(),this.agentDir,{
+      projectTrusted:trust?(trust.saved?.decision??this.trustDecisions.get(this.trustKey(trust.cwd))??false):false,
+    });
     const errors=settings.drainErrors();
     if(errors.length)throw new Error(errors.map(item=>item.error.message).join('\n'));
     return settings;
   }
-  async getPiChatSettings():Promise<PiChatSettings>{
-    const settings=await this.globalChatSettings();
+  async getPiChatSettings(projectId?:string):Promise<PiChatSettings>{
+    const settings=await this.chatSettings(projectId);
     return {autoResizeImages:settings.getImageAutoResize(),blockImages:settings.getBlockImages(),
-      enableSkillCommands:settings.getEnableSkillCommands(),steeringMode:settings.getSteeringMode(),followUpMode:settings.getFollowUpMode()};
+      enableSkillCommands:settings.getEnableSkillCommands(),steeringMode:settings.getSteeringMode(),followUpMode:settings.getFollowUpMode(),
+      transport:settings.getTransport(),httpIdleTimeoutMs:settings.getHttpIdleTimeoutMs(),cacheWarming:settings.getCacheWarmingMode(),
+      mermaid:settings.getMermaidRenderingMode(),showCacheMissNotices:settings.getSettings().showCacheMissNotices??true};
   }
   setPiChatSetting(change:PiChatSettingChange){
     const write=this.chatSettingsWrite.then(()=>this.savePiChatSetting(change));
@@ -1155,17 +1160,30 @@ export class PiManager {
     return write;
   }
   private async savePiChatSetting(change:PiChatSettingChange){
-    const settings=await this.globalChatSettings();
+    const settings=await this.chatSettings();
     const {key,value}=change;
     if(key==='steeringMode'||key==='followUpMode'){
       if(value!=='all'&&value!=='one-at-a-time')throw new Error('Invalid queue mode.');
       if(key==='steeringMode')settings.setSteeringMode(value);else settings.setFollowUpMode(value);
+    }else if(key==='transport'){
+      if(!['sse','websocket','websocket-cached','auto'].includes(value))throw new Error('Invalid transport.');
+      settings.setTransport(value);
+    }else if(key==='httpIdleTimeoutMs'){
+      if(![30000,60000,120000,300000,0].includes(value))throw new Error('Invalid HTTP idle timeout.');
+      settings.setHttpIdleTimeoutMs(value);
+    }else if(key==='cacheWarming'){
+      if(!['off','streaming','idle'].includes(value))throw new Error('Invalid cache warming mode.');
+      settings.setCacheWarmingMode(value);
+    }else if(key==='mermaid'){
+      if(!['off','final','streaming'].includes(value))throw new Error('Invalid Mermaid rendering mode.');
+      settings.setMermaidRenderingMode(value);
     }else{
       if(typeof value!=='boolean')throw new Error('Expected a boolean Pi setting.');
       switch(key){
         case 'autoResizeImages':settings.setImageAutoResize(value);break;
         case 'blockImages':settings.setBlockImages(value);break;
         case 'enableSkillCommands':settings.setEnableSkillCommands(value);break;
+        case 'showCacheMissNotices':settings.setShowCacheMissNotices(value);break;
         default:throw new Error('Unknown Pi setting.');
       }
     }

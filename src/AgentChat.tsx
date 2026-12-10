@@ -1,4 +1,6 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {transcriptNodes} from './piTranscript';
+import type {PiChatSettings} from '../shared/piTypes';
 import {PanelPortal,usePanelWindow} from './PanelPortal';
 import ScrollbarScope from './ScrollbarScope';
 import {useChatSessionSidebar} from './useChatSessionSidebar';
@@ -78,9 +80,9 @@ export interface ChatState extends PiSessionSnapshot {diskPreview?:boolean;tools
 export interface ToolDetailRequest {
   id:string;projectId:string;sessionId:string;toolCallId:string;fileName:string;content:string;
 }
-interface RunItem {type:'answer'|'thinking'|'tool'|'fallback'|'bash'|'custom'|'branchSummary'|'compactionSummary'|'summaryOperation';key:string;text?:string;tool?:ToolState;streaming?:boolean;label?:string;raw?:unknown;meta?:string;bash?:PiDirectBashState;summary?:SummaryOperation;pinSource?:PinSource;lastAnswerPart?:boolean}
+interface RunItem {type:'answer'|'thinking'|'tool'|'fallback'|'bash'|'custom'|'branchSummary'|'compactionSummary'|'summaryOperation'|'cacheWarm';key:string;text?:string;tool?:ToolState;streaming?:boolean;label?:string;raw?:unknown;meta?:string;bash?:PiDirectBashState;summary?:SummaryOperation;pinSource?:PinSource;lastAnswerPart?:boolean}
 interface MessageUsage {input:number;output:number;cacheRead:number;cacheWrite:number;reasoning:number;totalTokens:number;cost:number}
-interface RunCall {key:string;type:'model'|'tool';name:string;durationMs?:number;usage?:MessageUsage}
+interface RunCall {key:string;type:'model'|'tool';name:string;durationMs?:number;usage?:MessageUsage;notices?:string[]}
 interface RunStats {elapsedMs?:number;modelTimeMs:number;toolTimeMs:number;assistantUsage:MessageUsage;toolUsage:MessageUsage;calls:RunCall[]}
 type AssistantStopReason='stop'|'toolUse'|'length'|'error'|'aborted'|'deferred';
 interface ChatRun {key:string;user:string;userTimestamp?:number;userEntryId?:string;deliveryId?:string;selections?:DraftSelection[];items:RunItem[];stats:RunStats;lastEventAt?:number;stopReason?:AssistantStopReason}
@@ -231,7 +233,7 @@ const activeEntries=(state:ChatState)=>{
   while(id){const entry=byId.get(id);if(!entry)break;branch.push(entry);id=entry.parentId;}
   return branch.reverse();
 };
-export const buildRuns=(state:ChatState):ChatRun[]=>{
+export const buildRuns=(state:ChatState,showWarm=true):ChatRun[]=>{
   const branch=activeEntries(state);const userEntries=branch.filter(entry=>entry.type==='message'&&record(entry.message).role==='user');
   const placedSummaries=new Set<string>();
   const summaryFor=(message:unknown)=>{
@@ -242,7 +244,7 @@ export const buildRuns=(state:ChatState):ChatRun[]=>{
       &&operation.summary===value.summary&&(operation.entryId?operation.entryId===entry?.id:timestamp===undefined||operation.startedAt===undefined
         ||timestamp>=operation.startedAt&&(operation.endedAt===undefined||timestamp<=operation.endedAt+1000)));
     if(operation)placedSummaries.add(operation.id);
-    return operation?{...historical,...operation,cost:operation.cost??historical.cost,entryId:operation.entryId??historical.entryId}:historical;
+    return operation?{...historical,...operation,cost:operation.cost??historical.cost,billedTokens:operation.billedTokens??historical.billedTokens,entryId:operation.entryId??historical.entryId}:historical;
   };
   const runs:ChatRun[]=[];const tools=new Map(state.tools.map(tool=>[tool.id,tool]));const placed=new Set<string>();let current:ChatRun|undefined;let userIndex=0;
   const hiddenCitations:unknown[]=[];
@@ -255,14 +257,20 @@ export const buildRuns=(state:ChatState):ChatRun[]=>{
     }
     return runs[0]??ensureRun();
   };
-  for(const message of state.messages){const item=record(message);const role=item.role;
+  for(const {message,notices,warm} of transcriptNodes(state.messages,branch,showWarm)){
+    if(warm){
+      const cost=numberValue(record(record(warm.usage).cost).total);
+      if(cost!==undefined)ensureRun().items.push({type:'cacheWarm',key:warm.id,text:'~~~ Cache warmed · $'+cost.toFixed(6).replace(/(\.\d{3}\d*?)0+$/,'$1')+' ~~~'});
+      continue;
+    }
+    const item=record(message);const role=item.role;
     if(role==='user'){availablePins.clear();pendingPinCalls.clear();const text=messageText(message);const found=userEntries.findIndex((entry,index)=>index>=userIndex&&(item.revuDeliveryId?record(entry.message).revuDeliveryId===item.revuDeliveryId:messageText(entry.message)===text));const entry=found>=0?userEntries[found]:undefined;if(found>=0)userIndex=found+1;
       current={key:runKey(runs.length),user:text,userTimestamp:messageTimestamp(message),userEntryId:entry?.id,deliveryId:typeof item.revuDeliveryId==='string'?item.revuDeliveryId:undefined,items:[],stats:emptyRunStats()};runs.push(current);continue;}
     if(role==='custom'&&isCitationType(item.customType)&&item.display===false){hiddenCitations.push(message);continue;}
     if(role==='assistant'&&Array.isArray(item.content)){const run=ensureRun();const usage=messageUsage(message);const durationMs=numberValue(item.durationMs);addUsage(run.stats.assistantUsage,usage);
       const answers:RunItem[]=[];
       run.stopReason=assistantStopReason(item.stopReason)??run.stopReason;
-      if(durationMs!==undefined)run.stats.modelTimeMs+=durationMs;run.stats.calls.push({key:`model-${run.stats.calls.length}`,type:'model',name:String(item.stopReason??'response'),durationMs,usage});
+      if(durationMs!==undefined)run.stats.modelTimeMs+=durationMs;run.stats.calls.push({key:`model-${run.stats.calls.length}`,type:'model',name:String(item.stopReason??'response'),durationMs,usage,notices});
       const timestamp=messageTimestamp(message);if(timestamp!==undefined)run.lastEventAt=Math.max(run.lastEventAt??0,timestamp+(durationMs??0));for(const raw of item.content){const block=record(raw);
       if(block.type==='text'&&typeof block.text==='string'&&block.text.trim()){
         const answer:RunItem={type:'answer',key:`answer-${run.items.length}`,text:block.text};run.items.push(answer);answers.push(answer);
@@ -489,15 +497,14 @@ function RunStatsDetails({run}:{run:ChatRun}){
     {row('Input',usage.input.toLocaleString())}{row('Output',usage.output.toLocaleString())}{row('Cache read',usage.cacheRead.toLocaleString())}{row('Cache write',usage.cacheWrite.toLocaleString())}
     {usage.reasoning>0&&row('Reasoning (included in Output)',usage.reasoning.toLocaleString(),true)}{run.stats.toolUsage.totalTokens>0&&row('Tool model tokens',run.stats.toolUsage.totalTokens.toLocaleString(),true)}
     {row('Model calls',String(modelCalls))}{row('Tool calls',String(toolCalls))}{row('Total tokens',usage.totalTokens.toLocaleString())}{row('Cost',`$${usage.cost.toFixed(4)}`)}
-  </dl>{run.stats.calls.length>0&&<details className="agent-run-calls"><summary><Icon name="down" size={11}/><span>Calls</span></summary><div>{run.stats.calls.map(call=><div key={call.key}>
-    <span>{call.type==='model'?`Model · ${call.name}`:call.name}</span><small>{[call.usage?`${formatAgentTokens(call.usage.totalTokens)} · $${call.usage.cost.toFixed(4)}`:undefined,
-      call.durationMs===undefined?undefined:formatToolDuration(call.durationMs)].filter(Boolean).join(' · ')||'No usage data'}</small></div>)}</div></details>}</div>;
+  </dl>{run.stats.calls.length>0&&<details className="agent-run-calls"><summary><Icon name="down" size={11}/><span>Calls</span></summary><div>{run.stats.calls.map(call=>{
+    const row=<><span>{call.type==='model'?`Model · ${call.name}`:call.name}</span><small>{[call.usage?`${formatAgentTokens(call.usage.totalTokens)} · $${call.usage.cost.toFixed(4)}`:undefined,
+      call.durationMs===undefined?undefined:formatToolDuration(call.durationMs)].filter(Boolean).join(' · ')||'No usage data'}</small></>;
+    return call.notices?.length?<details className="agent-call-notice" key={call.key}><summary><Icon name="down" size={11}/>{row}</summary>
+      {call.notices.map(notice=><p key={notice}>{notice}</p>)}</details>:<div key={call.key}>{row}</div>;
+  })}</div></details>}</div>;
 }
 const assistantText=(run:ChatRun)=>run.items.filter(item=>item.type==='answer'&&item.text).map(item=>item.text).join('\n\n');
-const cacheWarmPreview=<p className="agent-cache-warm-preview" title="Preview · Sample cache warming cost">~~~ Cache warmed · $0.003 ~~~</p>;
-function withCacheWarmPreview(node:ReactElement|null){
-  return node&&<Fragment key={node.key}>{node}{cacheWarmPreview}</Fragment>;
-}
 function splitResponseItems(items:RunItem[],showFooter:boolean):[RunItem[],RunItem[]]{
   let end=items.length;
   for(let i=items.length-1;i>=0;i--){
@@ -535,6 +542,11 @@ const modelGroups=(models:PiModelSummary[]):SelectGroup[]=>{
 
 export function updateEvent(current:ChatState,event:unknown):ChatState{
   const item=record(event);const type=item.type;
+  if(type==='entry_appended'){
+    const entry=item.entry as PiSessionEntry|undefined;
+    if(entry?.type==='usage'&&entry.kind==='cache_warm'&&entry.parentId===current.leafId)
+      return {...current,leafId:entry.id,entries:[...current.entries,entry]};
+  }
   const summaries=updateSummaryOperations(current.summaryOperations,event,lastRunKey(current.messages));
   if(summaries!==current.summaryOperations)current={...current,summaryOperations:summaries};
   if(type==='message_start'){
@@ -966,9 +978,16 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
   const projectsWithChats=projects.filter(project=>openSessionIds[project.id]?.length);
   const visibleSessionCount=Math.max(0,sessionTabCapacity-(!selectedSessionId&&selectedProjectId?1:0));
   const visibleSessionTabs=visibleSessionCount?sessionTabs.slice(-visibleSessionCount).reverse():[];
-  const runs=useMemo(()=>current?buildRuns(current):[],[current]);const usage=current?.usage??emptyUsage;
-  const previewRuns=runs.filter(run=>run.items.some(item=>item.type==='answer'&&!item.streaming&&item.text));
-  const billingPreviewRun=previewRuns.at(-1);
+  const [displaySettings,setDisplaySettings]=useState<PiChatSettings>();
+  const [displayRevision,setDisplayRevision]=useState(0);
+  useEffect(()=>{
+    if(!open||!selectedProjectId)return;
+    let active=true;
+    void window.revu.agent.getPiChatSettings(selectedProjectId).then(unwrap).then(settings=>{if(active)setDisplaySettings(settings);}).catch(()=>{});
+    return ()=>{active=false;};
+  },[open,selectedProjectId,commandRevision,displayRevision]);
+  const showWarm=displaySettings?.showCacheMissNotices??true;
+  const runs=useMemo(()=>current?buildRuns(current,showWarm):[],[current,showWarm]);const usage=current?.usage??emptyUsage;
   const latestUser=runs.filter(run=>!!run.user).at(-1),citationEpoch=JSON.stringify([open,selectedProjectId,selectedSessionId,latestUser?.key,latestUser?.userTimestamp]);
   const latestPinSource=useMemo(()=>{
     const latest=current?.messages.slice().reverse().find(message=>record(message).role==='assistant');
@@ -1343,7 +1362,9 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
     }
     if(event.type==='warning'){notify('warning',String(event.payload));return;}
     if(event.type==='pi-settings-changed'){
-      if((event.payload as {key:string}).key==='enableSkillCommands')setCommandRevision(value=>value+1);
+      const {key}=event.payload as {key:keyof PiChatSettings};
+      if(key==='enableSkillCommands')setCommandRevision(value=>value+1);
+      if(key==='mermaid'||key==='showCacheMissNotices')setDisplayRevision(value=>value+1);
       return;
     }
     if(event.type==='resources-changed'){setCommandRevision(value=>value+1);return;}
@@ -1384,7 +1405,9 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
             const next={...state,[event.sessionId]:withEntries(withSnapshot(snapshot,chat),entries)};chatsRef.current=next;return next;})).catch(()=>{});
       }
       const ended=record(payload.message);
-      if((payload.type==='message_end'&&ended.role==='user'||payload.type==='compaction_end')&&viewRef.current.selectedSessionId===event.sessionId)
+      const appended=record(payload.entry);
+      if((payload.type==='message_end'&&ended.role==='user'||payload.type==='compaction_end'||payload.type==='entry_appended'&&
+        (appended.kind==='cache_warm'||record(appended.message).role==='assistant'))&&viewRef.current.selectedSessionId===event.sessionId)
         void refreshBranchEntries(event.projectId,event.sessionId).catch(()=>{});
       if(payload.type==='message_end'&&ended.role==='assistant'&&ended.stopReason==='error'){
         const message=typeof ended.errorMessage==='string'?ended.errorMessage:'The model response failed.';sendErrorNotice(message);
@@ -2004,14 +2027,15 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
             return <button type="button" title={title} aria-label={title} onClick={()=>onShowPins(source,hide)}><Icon name={hide?'hide':'pin'} size={14}/></button>;
           };
           const renderItem=(part:RunItem)=>{
+            if(part.type==='cacheWarm')return <p className="agent-cache-warm" key={part.key}>{part.text}</p>;
             if(part.summary)return <SummaryCard key={part.summary.id} operation={part.summary} now={summaryWaiting?retryClock:Date.now()} onOpenJson={openSummaryJson} onToggle={()=>panelWindow.requestAnimationFrame(updateRunRail)}/>;
             if(part.type==='answer'){
               const partKey=`${current.sessionId}:${part.pinSource?.messageId??part.key}`;
               const partSource=sourceMessageKeys.has(partKey);
               return <div key={part.key} className="agent-answer-part" tabIndex={part.lastAnswerPart?-1:undefined}
                 ref={part.lastAnswerPart&&part.pinSource?element=>{const id=part.pinSource!.messageId;if(element)pinMessageRefs.current.set(id,element);else pinMessageRefs.current.delete(id);}:undefined}>
-                {part.streaming||showSource||partSource?<div className={'agent-answer source '+(part.streaming?'streaming':'')}>{part.text}</div>
-                  :<MarkdownContent text={part.text??''} references={part.pinSource?.references} onCodeReference={reference=>{
+                {showSource||partSource?<div className="agent-answer source">{part.text}</div>
+                  :<MarkdownContent text={part.text??''} streaming={part.streaming} mermaid={displaySettings?.mermaid??'streaming'} references={part.pinSource?.references} onCodeReference={reference=>{
                     if(part.pinSource)onOpenCode({source:part.pinSource,reference});
                   }}/>}
                 {part.lastAnswerPart&&footerSource!==part.pinSource&&!!part.pinSource?.references.length
@@ -2041,11 +2065,10 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
                 <Icon name={copiedMessageKey===messageKey+'-user'?'check':'copy'} size={12}/></button>
               <button type="button" disabled={!run.userEntryId||!['idle','error'].includes(current.status)||current.isCompacting} title={run.userEntryId?'Fork from this message':'Fork unavailable'} aria-label="Fork from this message" onClick={()=>void forkRun(run)}>
                 <Icon name="fork" size={12}/></button>
-            </footer></article>}{run.user&&cacheWarmPreview}
-          {(!!run.items.length||showActions||!!autoRetry)&&<div className="agent-response">{run.items.some(item=>item.type!=='bash')&&<span className="agent-role" role="img" aria-label="Pi"><Icon name="pi" size={16}/></span>}{contentItems.map(part=>withCacheWarmPreview(renderItem(part)))}
+            </footer></article>}
+          {(!!run.items.length||showActions||!!autoRetry)&&<div className="agent-response">{run.items.some(item=>item.type!=='bash'&&item.type!=='cacheWarm')&&<span className="agent-role" role="img" aria-label="Pi"><Icon name="pi" size={16}/></span>}{contentItems.map(renderItem)}
             {autoRetry&&<div className="agent-auto-retry" role="status"><div><strong>Auto Retry</strong><span>{retrying?`Retrying ${autoRetry.attempt}/${autoRetry.maxAttempts}…`:`Retry ${autoRetry.attempt}/${autoRetry.maxAttempts} in ${Math.max(0,Math.ceil((autoRetry.deadline-retryClock)/1000))}s`}</span></div>
               <div><span title={autoRetry.errorMessage}>{autoRetry.errorMessage}</span><button type="button" disabled={!!autoRetry.cancelling} onClick={()=>void cancelRetry()}>{autoRetry.cancelling?'Cancelling…':retrying?'Stop':'Cancel'}</button></div></div>}
-            {autoRetry&&cacheWarmPreview}
             {showFooter&&<div className="agent-response-footer">{showActions&&<div className="agent-message-actions" aria-label="Assistant message actions">
                 {answerText&&<><button type="button" title={copiedMessageKey===messageKey+'-assistant'?'Copied':'Copy'} aria-label="Copy assistant message"
                   onClick={()=>void copyMessage(messageKey+'-assistant',answerText)}><Icon name={copiedMessageKey===messageKey+'-assistant'?'check':'copy'} size={14}/></button>
@@ -2054,15 +2077,9 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
                 {pinButton(footerSource)}
                 <button type="button" disabled={!canRetryRun(run)} title="Retry" aria-label="Retry" onClick={()=>void retryRun(run)}><Icon name="retry" size={14}/></button>
               </div>}<div className="agent-response-meta">{run.stopReason&&<span className={`agent-stop-reason ${run.stopReason}`}>{stopReasonLabel(run.stopReason)}</span>}
-                {showActions&&answerText&&<button ref={statsRunKey===run.key?statsButtonRef:undefined} type="button" className="agent-run-stats-button" title="View run details" aria-haspopup="dialog" aria-expanded={statsRunKey===run.key}
-                  onClick={()=>setStatsRunKey(current=>current===run.key?'':run.key)}>{runStatsSummary(run)}</button>}</div></div>}{showFooter&&cacheWarmPreview}
-            {run===billingPreviewRun&&([
-              {kind:'compaction',notice:'Compaction: 32k tokens billed (~$0.04)',cost:0.04},
-              {kind:'branchSummary',notice:'Branch summary: 8k tokens billed (~$0.02)',cost:0.02},
-            ] as const).map(({kind,notice,cost})=>withCacheWarmPreview(<SummaryCard key={kind} billingNotice={notice}
-              operation={{id:'preview-'+kind,kind,runKey:run.key,status:'completed',reason:'Preview',cost,events:[]}}
-              onOpenJson={openSummaryJson} onToggle={()=>panelWindow.requestAnimationFrame(updateRunRail)}/>))}
-            {trailingItems.map(part=>withCacheWarmPreview(renderItem(part)))}</div>}
+                {showActions&&run.stats.calls.length>0&&<button ref={statsRunKey===run.key?statsButtonRef:undefined} type="button" className="agent-run-stats-button" title="View run details" aria-haspopup="dialog" aria-expanded={statsRunKey===run.key}
+                  onClick={()=>setStatsRunKey(current=>current===run.key?'':run.key)}>{runStatsSummary(run)}</button>}</div></div>}
+            {trailingItems.map(renderItem)}</div>}
         </section>;})}
           {current.error&&<div className="agent-inline-error">{current.error}</div>}</>}
         </div>

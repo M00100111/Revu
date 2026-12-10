@@ -29,7 +29,8 @@ test('open Pi session applies image, skill and queue settings to model requests'
     const delta=read?{role:'assistant',tool_calls:[{index:0,id:'read-'+requests.length,type:'function',function:{name:'read',arguments:'{"path":"wide.png"}'}}]}:{role:'assistant',content:'ok'};
     res.writeHead(200,{'content-type':'text/event-stream'});
     for(const choice of [{delta,finish_reason:null},{delta:{},finish_reason:read?'tool_calls':'stop'}])
-      res.write('data: '+JSON.stringify({id:'fixture',model:'fixture',choices:[{index:0,...choice}]})+'\n\n');
+      res.write('data: '+JSON.stringify({id:'fixture',model:'fixture',choices:[{index:0,...choice}],
+        ...(choice.finish_reason&&{usage:{prompt_tokens:50000,completion_tokens:1,total_tokens:50001,prompt_tokens_details:{cached_tokens:requests.length===1?45000:0}}})})+'\n\n');
     res.end('data: [DONE]\n\n');
   };
   const server=createServer(async(req,res)=>{
@@ -53,6 +54,8 @@ test('open Pi session applies image, skill and queue settings to model requests'
   });
   await client.start();
   const sync=async()=>{await settings.flush();assert.deepEqual(settings.drainErrors(),[]);await client.reloadSettings();};
+  settings.setTransport('sse');settings.setHttpIdleTimeoutMs(30000);settings.setCacheWarmingMode('off');await sync();
+  assert.equal((await client.getCacheWarmingInfo()).mode,'off');
   const skill=async()=>(await client.getCommands()).find((cmd:{name:string})=>cmd.name==='skill:fixture');
   assert.equal((await skill()).hiddenFromMenu,false);
   const readImage=async()=>{
@@ -60,6 +63,8 @@ test('open Pi session applies image, skill and queue settings to model requests'
     return requests.at(-1)!;
   };
   const resized=JSON.stringify(await readImage());
+  const {entries}=await client.getEntries();
+  assert.ok(entries.some((entry:{cacheMiss?:{missedTokens:number}})=>entry.cacheMiss?.missedTokens===50000));
   assert.match(resized,/original 2400x20, displayed at 2000x/);assert.match(resized,/data:image\//);
   settings.setImageAutoResize(false);await sync();
   const original=await readImage();

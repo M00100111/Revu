@@ -472,7 +472,14 @@ kbd { font: inherit; border: 1px solid var(--border); border-radius: 3px; paddin
 .agent-welcome strong { color: var(--text); font-size: 13px; font-weight: 500; }
 .agent-welcome .agent-primary { margin-top: 5px; }
 .agent-run { margin-bottom: 20px; }
-.agent-cache-warm-preview { margin: 8px 0; color: var(--muted); font-size: 11px; line-height: 1.5; text-align: center; }
+.agent-cache-warm { margin: 8px 0; color: var(--muted); font-size: 11px; line-height: 1.5; text-align: center; }
+.agent-answer pre.agent-mermaid { overflow-x: auto; white-space: pre; text-align: left; }
+.agent-call-notice summary { display: flex; align-items: center; gap: 4px; padding: 6px 4px; cursor: pointer; list-style: none; font-size: 10.5px; }
+.agent-call-notice summary::-webkit-details-marker { display: none; }
+.agent-call-notice:not([open]) summary .app-icon { transform: rotate(-90deg); }
+.agent-run-calls .agent-call-notice summary small { margin-left: auto; color: #ad5b09; }
+:root[data-theme="dark"] .agent-call-notice summary small { color: #efa354; }
+.agent-call-notice p { margin: 0; padding: 3px 8px 6px 19px; font-size: 11px; }
 .agent-message { font-size: 13px; line-height: 1.6; }
 .agent-message > div { overflow-wrap: anywhere; white-space: pre-wrap; }
 .agent-message.user { display: flex; width: 100%; margin: 0 0 14px; align-items: flex-end; flex-direction: column; }

@@ -17,6 +17,11 @@ export interface PiChatSettings {
   enableSkillCommands:boolean;
   steeringMode:PiQueueMode;
   followUpMode:PiQueueMode;
+  transport:'sse'|'websocket'|'websocket-cached'|'auto';
+  httpIdleTimeoutMs:number;
+  cacheWarming:'off'|'streaming'|'idle';
+  mermaid:'off'|'final'|'streaming';
+  showCacheMissNotices:boolean;
 }
 export type PiChatSettingChange={
   [K in keyof PiChatSettings]:{key:K;value:PiChatSettings[K]}
@@ -312,6 +317,6 @@ export type PiAgentRequest=
   |{action:'getModelDefaults';projectId?:string}
   |{action:'saveModelDefaults';provider:string;modelId:string;thinkingLevel:PiThinkingLevel}
   |{action:'getCompactionConfiguration';projectId?:string}
-  |{action:'getPiChatSettings'}
+  |{action:'getPiChatSettings';projectId?:string}
   |{action:'setPiChatSetting';change:PiChatSettingChange}
   |{action:'saveCompactionConfiguration';configuration:PiCompactionConfiguration};

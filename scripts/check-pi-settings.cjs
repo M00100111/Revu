@@ -24,11 +24,13 @@ app.once('browser-window-created',(_event,win)=>{
       const chat='[...document.querySelectorAll(".settings-categories button")].find(b=>b.textContent==="Chat")';
       await waitFor(chat);await run(chat+'.click()');
       const section='document.querySelector(\'section[aria-label="Pi settings"]\')';
-      await waitFor(section+'?.querySelectorAll(".setting-row").length===5');
+      await waitFor(section+'?.querySelectorAll(".setting-row").length===10');
       assert.equal(await run(section+'.previousElementSibling.querySelector("h2").textContent'),'Input toolbar');
       const rows=[
         ['Auto-resize images','True','False'],['Block images','False','True'],['Skill commands','True','False'],
         ['Steering mode','one-at-a-time','all'],['Follow-up mode','one-at-a-time','all'],
+        ['Transport','auto','websocket-cached'],['HTTP idle timeout','5 min','disabled'],['Cache warming','streaming','idle'],
+        ['Mermaid diagrams','streaming','final'],['Cache miss notices','True','False'],
       ];
       for(const [name,initial,target] of rows){
         const group=section+'.querySelector('+JSON.stringify('[role="group"][aria-label="'+name+'"]')+')';
@@ -39,10 +41,12 @@ app.once('browser-window-created',(_event,win)=>{
       }
       assert.deepEqual(JSON.parse(readFileSync(file,'utf8')),{
         theme:'light',images:{autoResize:false,blockImages:true},enableSkillCommands:false,steeringMode:'all',followUpMode:'all',
+        transport:'websocket-cached',httpIdleTimeoutMs:0,cacheWarming:'idle',markdown:{mermaid:'final'},showCacheMissNotices:false,
       });
       const saved=await run('window.revu.agent.getPiChatSettings()');
-      assert.deepEqual(saved.value,{autoResizeImages:false,blockImages:true,enableSkillCommands:false,steeringMode:'all',followUpMode:'all'});
-      console.log('Five Chat settings passed UI, IPC and persistence checks.');app.exit(0);
+      assert.deepEqual(saved.value,{autoResizeImages:false,blockImages:true,enableSkillCommands:false,steeringMode:'all',followUpMode:'all',
+        transport:'websocket-cached',httpIdleTimeoutMs:0,cacheWarming:'idle',mermaid:'final',showCacheMissNotices:false});
+      console.log('Ten Chat settings passed UI, IPC and persistence checks.');app.exit(0);
     }catch(error){console.error(error);app.exit(1);}
   });
 });

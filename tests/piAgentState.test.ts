@@ -36,6 +36,40 @@ test('Pi chat state tracks tool execution by tool call id',()=>{
     startedAt:state.tools[0].startedAt,durationMs:1250}]);
 });
 
+test('Mermaid rendering follows the selected stage and escapes diagram labels',()=>{
+  const source='Intro\n\n```mermaid\ngraph LR\nA[Start] --> B[End]\n```\n';
+  for(const streaming of [true,false])for(const mode of ['off','final','streaming'] as const){
+    const html=renderMarkdown(source,undefined,mode,streaming);
+    assert.equal(html.includes('class="agent-mermaid"'),mode==='streaming'||mode==='final'&&!streaming);
+  }
+  assert.doesNotMatch(renderMarkdown(source.replace('Start','<script>'),undefined,'streaming',true),/<script>/);
+  assert.match(renderMarkdown('```mermaid\nunsupported-xyz\n```',undefined,'final'),/unsupported-xyz/);
+});
+
+test('warm notices stay at their branch positions and hiding them preserves call notices and summary billing',()=>{
+  const first={role:'user',timestamp:1,content:'first'};
+  const a={role:'assistant',timestamp:2,stopReason:'stop',content:[{type:'text',text:'first reply'}]};
+  const second={role:'user',timestamp:4,content:'second'};
+  const b={...a,timestamp:5,diagnostics:[{type:'anthropic_input_transformations',details:{transformations:[{type:'thinking_dropped'}]}}]};
+  const summary={role:'branchSummary',timestamp:6,summary:'branch'};
+  const entry=(id:string,parentId:string|null,type:string,time:number)=>({id,parentId,type,timestamp:new Date(time).toISOString()});
+  const state=withSnapshot({...snapshot,messages:[first,a,second,b,summary]});
+  state.entries=[{...entry('u',null,'message',1),message:first},{...entry('a','u','message',2),message:a},
+    {...entry('w','a','usage',3),kind:'cache_warm',usage:{cost:{total:0.003}}},
+    {...entry('u2','w','message',4),message:second},{...entry('b','u2','message',5),message:b,cacheMiss:{missedTokens:24000,missedCost:0.12,idleMs:301000}},
+    {...entry('s','b','branch_summary',6),summary:'branch',usage:{input:7900,output:100,cacheRead:0,cacheWrite:0,cost:{total:0.02}}},
+    {...entry('other','a','usage',7),kind:'cache_warm',usage:{cost:{total:9}}}];
+  state.leafId='s';
+  for(const show of [true,false]){
+    const [one,two]=buildRuns(state,show);
+    assert.deepEqual(one.items.map(i=>i.type),show?['answer','cacheWarm']:['answer']);
+    if(show)assert.equal(one.items[1].text,'~~~ Cache warmed · $0.003 ~~~');
+    assert.deepEqual(one.stats.calls[0].notices,[]);
+    assert.deepEqual(two.stats.calls[0].notices,['Anthropic dropped 1 thinking block (details in session)','Cache miss after 5m idle: 24k tokens re-billed (~$0.12)']);
+    assert.equal(two.items.at(-1)?.summary?.billedTokens,8000);
+  }
+});
+
 test('Pi chat state keeps thinking separate and restores tools in their run',()=>{
   let state=withSnapshot(snapshot);
   state=updateEvent(state,{type:'message_start',message:{role:'user',content:'Inspect this',timestamp:1}});

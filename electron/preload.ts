@@ -174,7 +174,7 @@ contextBridge.exposeInMainWorld('revu',{
     saveModelDefaults:(provider:string,modelId:string,thinkingLevel:PiThinkingLevel)=>
       agentInvoke<void>({action:'saveModelDefaults',provider,modelId,thinkingLevel}),
     getCompactionConfiguration:(projectId?:string)=>agentInvoke<PiCompactionConfiguration>({action:'getCompactionConfiguration',projectId}),
-    getPiChatSettings:()=>agentInvoke<PiChatSettings>({action:'getPiChatSettings'}),
+    getPiChatSettings:(projectId?:string)=>agentInvoke<PiChatSettings>({action:'getPiChatSettings',projectId}),
     setPiChatSetting:(change:PiChatSettingChange)=>agentInvoke<PiChatSettings>({action:'setPiChatSetting',change}),
     saveCompactionConfiguration:(configuration:PiCompactionConfiguration)=>
       agentInvoke<void>({action:'saveCompactionConfiguration',configuration}),

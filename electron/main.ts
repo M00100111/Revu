@@ -434,7 +434,7 @@ async function invokeAgent(body:PiAgentRequest,sourceWindow?:BrowserWindow|null)
     case 'getModelDefaults':return piManager.getModelDefaults(body.projectId);
     case 'saveModelDefaults':return piManager.saveModelDefaults(body.provider,body.modelId,body.thinkingLevel);
     case 'getCompactionConfiguration':return piManager.getCompactionConfiguration(body.projectId);
-    case 'getPiChatSettings':return piManager.getPiChatSettings();
+    case 'getPiChatSettings':return piManager.getPiChatSettings(body.projectId);
     case 'setPiChatSetting':return piManager.setPiChatSetting(body.change);
     case 'saveCompactionConfiguration':return piManager.saveCompactionConfiguration(body.configuration);
   }
