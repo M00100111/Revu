@@ -1,4 +1,5 @@
 // Run with Electron after npm run build. All Git commands use temporary local repositories.
+// Pass --git-view-switch to run just the docked and detached Status/History interaction checks.
 const {app, BrowserWindow} = require('electron');
 const assert = require('node:assert/strict');
 const {execFileSync} = require('node:child_process');
@@ -95,6 +96,97 @@ const chooseProject = async (win, name) => {
   await click(win, '[role=option]', name);
 };
 
+const viewCenter = (win,view) => evaluate(win, view => {
+  const button = [...document.querySelectorAll('.git-view-switch button')].find(node => node.textContent === view);
+  const box = button.getBoundingClientRect();
+  return {x:box.left+box.width/2,y:box.top+box.height/2};
+},view);
+
+async function clickAt(mouse, point, clickCount) {
+  for (const type of ['mousePressed','mouseReleased'])
+    await mouse.sendCommand('Input.dispatchMouseEvent',{type,button:'left',clickCount,...point});
+}
+
+async function checkViewSwitch(win) {
+  const mouse = win.webContents.debugger;
+  mouse.attach();
+  try {
+    await evaluate(win, () => {
+      const group = document.querySelector('.git-view-switch');
+      const capture = new AbortController();
+      const events = [];
+      window.gitViewTest = {capture,events};
+      for (const type of ['click','dblclick']) {
+        group.addEventListener(type, event => events.push([event.target.textContent,type,event.detail,event.isTrusted]),
+          {capture:true,signal:capture.signal});
+      }
+    });
+    for (const [view,clicks,visible] of [
+      ['Status',1,true], ['History',2,true], ['History',2,false], ['History',2,true],
+      ['Status',2,true], ['Status',2,false], ['Status',1,true], ['History',1,true],
+      ['History',2,false], ['Status',2,true],
+    ]) {
+      await evaluate(win, () => {window.gitViewTest.events.length = 0;});
+      for (let count=1; count<=clicks; count++) {
+        // Opening a hidden detail pane moves the segment in the detached window.
+        await clickAt(mouse,await viewCenter(win,view),count);
+      }
+      const actual = await evaluate(win, () => ({
+        events:window.gitViewTest.events,visible:!document.querySelector('.git-detail').hidden,
+        active:document.querySelector('.git-view-switch [aria-pressed="true"]').textContent,
+        expanded:document.querySelector('.git-view-switch [aria-expanded="true"]')?.textContent ?? null,
+      }));
+      const events = [[view,'click',1,true]];
+      if (clicks===2) events.push([view,'click',2,true],[view,'dblclick',2,true]);
+      assert.deepEqual(actual,{events,visible,active:view,expanded:visible?view:null},view+' with '+clicks+' click(s)');
+    }
+  } finally {
+    await evaluate(win, () => {window.gitViewTest?.capture.abort();delete window.gitViewTest;});
+    mouse.detach();
+  }
+}
+
+async function checkStationaryDoubleClicks(win, statusWidth, historyWidth) {
+  assert.notEqual(statusWidth,historyWidth,'the detached Status and History widths differ');
+  const mouse=win.webContents.debugger;
+  mouse.attach();
+  try {
+    for(const [gesture,view,visible] of [
+      ['close History','History',false],['reopen hidden History','History',true],
+      ['switch to narrower Status','Status',true],['switch to wider History','History',true],
+    ]){
+      const point=await viewCenter(win,view);
+      await clickAt(mouse,point,1);
+      await evaluate(win,({x,y},view)=>{
+        const target=document.elementFromPoint(x,y)?.closest('button,a,summary,input,select,[role=button],[role=option]');
+        if(!target || target.closest('.git-view-switch')&&target.textContent===view)return;
+        const capture=new AbortController();
+        const columns=document.querySelector('.git-history-grid')?.style.getPropertyValue('--git-history-columns');
+        const hit={capture,action:target.ariaLabel||target.title||target.textContent.trim(),detail:null,columns};
+        window.gitStationaryHit=hit;
+        target.addEventListener('click',event=>{if(event.isTrusted)hit.detail=event.detail;},{signal:capture.signal});
+      },point,view);
+      await clickAt(mouse,point,2);
+      const detail=await evaluate(win,()=>{
+        const pane=document.querySelector('.git-detail');
+        return {selected:document.querySelector('.git-view-switch .active')?.textContent,visible:!pane.hidden,width:pane.getBoundingClientRect().width};
+      });
+      const other=await evaluate(win,()=>{
+        const hit=window.gitStationaryHit;if(!hit)return null;
+        hit.capture.abort();delete window.gitStationaryHit;
+        return {action:hit.action,detail:hit.detail,columnsChanged:hit.columns!==document.querySelector('.git-history-grid')?.style.getPropertyValue('--git-history-columns')};
+      });
+      if(other){
+        assert.equal(other.detail,null,gesture+' accidentally clicked '+other.action+' with click.detail='+other.detail+
+          (other.columnsChanged?' and changed the History column widths':''));
+        if(other.action==='Auto Fit')assert.equal(other.columnsChanged,false,gesture+' preserves History column widths');
+      }
+      assert.deepEqual(detail,{selected:view,visible,width:visible?(view==='History'?historyWidth:statusWidth):0},
+        'stationary detached double-click to '+gesture);
+    }
+  } finally {mouse.detach();}
+}
+
 async function checkDetailPanes(win, detached = false) {
   const view = name => click(win, '.git-view-switch button', name);
   const width = () => evaluate(win, () => document.querySelector('.git-detail').getBoundingClientRect().width);
@@ -107,6 +199,7 @@ async function checkDetailPanes(win, detached = false) {
     return Math.abs(header.querySelector('span').getBoundingClientRect().left-group.querySelector('h3').getBoundingClientRect().left)<1
       && (detached || Math.abs(center(header.querySelector('[aria-label="Hide Status"]'))-center(group.querySelector('header button:last-child')))<1);
   },detached), 'Status title and docked toolbar align with section content');
+  await checkViewSwitch(win);
   await view('History');
   const historyWidth = await width();
   const separator = detached ? 'Resize Git panes' : 'Resize Git detail pane';
@@ -121,6 +214,7 @@ async function checkDetailPanes(win, detached = false) {
   win.webContents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,x:endX,y});
   await until(async () => Math.abs(await width() - historyWidth - 24) < 1, 'History resized');
   const resized = await width();
+  if(detached)await checkStationaryDoubleClicks(win,statusWidth,resized);
   await click(win, '.git-detail button[aria-label="Hide History"]');
   await until(async () => await width() === 0 && (await contents(win,'.git-view-switch button.active[aria-expanded="false"]')) === 'History', 'History closed');
   if (detached) assert.ok(await evaluate(win, () => Math.abs(document.querySelector('.git-page').getBoundingClientRect().width - innerWidth) < 1));
@@ -131,6 +225,23 @@ async function checkDetailPanes(win, detached = false) {
   await view('Status');
   await click(win, '.git-detail button[aria-label="Hide Status"]');
   await until(async () => await width() === 0 && (await contents(win,'.git-view-switch button.active[aria-expanded="false"]')) === 'Status', 'Status closed');
+}
+
+async function checkViewSwitchWindows(win) {
+  const checkWindow = async target => {
+    await until(() => has(target,'.git-status-group h3'),'Git Status ready');
+    await checkViewSwitch(target);
+    await click(target,'.git-detail button[aria-label="Hide Status"]');
+    await until(() => has(target,'.git-detail[hidden]'),'header Hide closes Status');
+  };
+  await click(win,'.activity-button[aria-label="Git"]');
+  await checkWindow(win);
+  await click(win,'.git-view-switch button','Status');
+  await click(win,'[aria-label="Separate Git window"]');
+  const detached = () => BrowserWindow.getAllWindows().find(other => other !== win && other.getTitle() === 'Git · Revu');
+  await until(() => detached()?.isVisible(),'detached Git window');
+  await until(() => has(detached(),'.git-status-group h3'),'detached Git Status');
+  await checkDetailPanes(detached(),true);
 }
 
 async function checkGitPage(win) {
@@ -926,10 +1037,11 @@ async function checkIntegrations(win) {
 }
 
 app.once('browser-window-created', (_event, win) => {
-  win.once('show', () => checkGitPage(win).then(() => checkStatus(win)).then(() => checkChunks(win)).then(() => checkBranchesAndPush(win))
+  win.once('show', () => (process.argv.includes('--git-view-switch') ? checkViewSwitchWindows(win) :
+    checkGitPage(win).then(() => checkStatus(win)).then(() => checkChunks(win)).then(() => checkBranchesAndPush(win))
     .then(()=>checkIntegrations(win))
     .then(()=>require('./check-git-stash.cjs')({win,plain,git,click,has,contents,evaluate,until,input,close,chooseProject,sidebar,dialog}))
-    .then(()=>require('./check-git-history.cjs')({win,repository,remote,git,click,has,contents,evaluate,until,input,close,chooseProject})).then(() => {
+    .then(()=>require('./check-git-history.cjs')({win,repository,remote,git,click,has,contents,evaluate,until,input,close,chooseProject}))).then(() => {
     console.log('Git page integration checks passed.');
     app.exit(0);
   }).catch(async error => {

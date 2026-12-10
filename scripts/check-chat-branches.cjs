@@ -104,6 +104,7 @@ async function check(win){
   const replace=async text=>{await transfer(true);await web.insertText(text);await draftIs(text);};
 
   await active(1);
+  assert.equal(await css(rail,'title'),'Ctrl+←/→ to switch branches');
   assert.ok(await run(s=>!document.querySelector(s).closest('button,[role="button"]'),rail));
   await click(rail);assert.equal(await css(tree,'isConnected'),undefined);
   const original='Investigate @"local.ts"#L2';
@@ -143,6 +144,7 @@ async function check(win){
   const idleOpacity=await opacity();
   await run(()=>branchFixture.setStatus('running'));
   await until(()=>css(rail,'ariaDisabled').then(value=>value==='true'),'rail disabled while running');
+  assert.equal(await css(rail,'title'),'Branch switching unavailable');
   assert.ok(await opacity()<idleOpacity,'Busy state visibly dims the branch number');
   await open();
   assert.equal(await css(tree+' [aria-label="Branch 2"]','disabled'),true);
@@ -160,6 +162,12 @@ async function check(win){
   await until(()=>css(summary,'isConnected'),'normal tree navigation prompt');
   await run(s=>[...document.querySelectorAll(s+' button')].find(el=>el.textContent==='No Summary').click(),summary);
   await active('—');
+  assert.equal(await css(rail,'title'),'Choose a branch in Session Tree');
+  await run(()=>branchFixture.setStatus('running'));
+  await until(async()=>await css(rail,'ariaDisabled')==='true','busy shared branch point');
+  assert.equal(await css(rail,'title'),'Branch switching unavailable','busy state takes priority at a shared branch point');
+  await run(()=>branchFixture.setStatus('idle'));
+  await until(async()=>await css(rail,'ariaDisabled')==='false','shared branch point ready');
   assert.equal(await run(()=>branchFixture.navigations.at(-1).id),'shared');
   const unselected=await navCount();await key('Right');await key('Left');assert.equal(await navCount(),unselected);
   await open();await select(3);await close();await active(3);

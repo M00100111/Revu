@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useState} from 'react';
+import {useCallback, useEffect, useRef, useState, type MouseEvent} from 'react';
 import type {Project} from '../shared/types';
 import type {GitBranches as BranchSnapshot} from '../shared/gitBranches';
 import type {GitWorktreeSource} from '../shared/gitWorktreeCreate';
@@ -103,7 +103,22 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
   const [worktreeSource,setWorktreeSource]=useState<GitWorktreeSource|null>(null);
   const [branchError,setBranchError]=useState('');
   const tab=detail.visible?detail.view:null;
+  const firstViewClick=useRef<{button:HTMLButtonElement;wasExpanded:boolean}|null>(null);
   function openTab(view:GitView) { setGitPreference('detail',{view,visible:true}); }
+  function hideTab(view:GitView) { setGitPreference('detail',{view,visible:false}); }
+  function guardViewClick(event:MouseEvent<HTMLElement>) {
+    if(event.detail<2) {
+      firstViewClick.current=null;
+      return;
+    }
+    // Opening a pane can move another control under the stationary pointer.
+    const first=firstViewClick.current;
+    if(first && !first.wasExpanded && !first.button.contains(event.target as Node)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }
+  const viewClickCapture={onMouseDownCapture:guardViewClick,onClickCapture:guardViewClick,onDoubleClickCapture:guardViewClick};
   const root=location?.root??null;
   const [committedSha,setCommittedSha]=useState<string|null>(null);
   const {revision,refresh}=useGitRefresh(root?projectId:null,detachedWindow??window);
@@ -150,7 +165,7 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
   const detailWidth=tab?detailWidths[tab]:undefined;
   const splitWindow=!!(detachedWindow&&activeProject&&root&&tab);
   return <>
-    <aside className={'explorer git-page'+(splitWindow?' detached-split':'')} aria-label="Git"
+    <aside className={'explorer git-page'+(splitWindow?' detached-split':'')} aria-label="Git" {...viewClickCapture}
       style={{width:detachedWindow?(splitWindow?`calc(100% - ${detailWidth}px)`:'100%'):width}}>
       <header className="explorer-header"><span>Git</span><div className="review-header-actions">
         {root && <button className="icon-button" title="Git Settings" aria-label="Git Settings" onClick={()=>setSettings(true)}>
@@ -178,7 +193,16 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
             </button>
             <div className="model-setting-switch git-view-switch" role="group" aria-label="Git view">
               {(['Status','History'] as const).map(view=><button key={view} aria-pressed={view===detail.view} aria-expanded={view===tab}
-                className={view===detail.view?'active':''} onClick={()=>openTab(view)}>{view}</button>)}
+                className={view===detail.view?'active':''}
+                onClick={event=>{
+                  if(event.detail>1)return;
+                  if(event.detail===1)firstViewClick.current={button:event.currentTarget,wasExpanded:tab===view};
+                  if(tab!==view)openTab(view);
+                }}
+                onDoubleClick={event=>{
+                  const first=firstViewClick.current;
+                  if(first?.button===event.currentTarget && first.wasExpanded && tab===view)hideTab(view);
+                }}>{view}</button>)}
             </div>
           </div>
         </>}
@@ -204,11 +228,11 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
         onResize={leftWidth=>onDetailResize(tab,Math.max(250,detachedWindow.innerWidth-leftWidth))}/>
         : <ResizeHandle width={width} onResize={onResize}/>}
     </aside>
-    {activeProject && root && projectId && <section className="review-chunk-pane git-detail" aria-label={tab??undefined}
+    {activeProject && root && projectId && <section className="review-chunk-pane git-detail" aria-label={tab??undefined} {...viewClickCapture}
       hidden={!tab} style={detachedWindow?undefined:{width:detailWidth}}>
       {tab && <header className="explorer-header"><span>{tab}</span><div className="review-header-actions">
         <span ref={setHeaderActions} className="review-header-actions"/>
-        <button type="button" className="icon-button" title="Hide" aria-label={'Hide '+tab} onClick={()=>setGitPreference('detail',{view:tab,visible:false})}>
+        <button type="button" className="icon-button" title="Hide" aria-label={'Hide '+tab} onClick={()=>hideTab(tab)}>
           <Icon name="gitHide" size={14}/>
         </button>
       </div></header>}

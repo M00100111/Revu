@@ -985,6 +985,8 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
   const branchSwitchDisabled=!current||connectionState!=='ready'||!!loading||agentActive||current.status==='starting'||
     current.isCompacting||!!contextOperation||!!activeQuestion||!!current.autoRetry||current.bash?.status==='running'||
     current.summaryOperations.some(summaryActive)||liveQueueCount>0||switchingBranches.has(sessionOwner);
+  const branchNumberTitle=branchSwitchDisabled?'Branch switching unavailable'
+    :currentBranch===null?'Choose a branch in Session Tree':'Ctrl+←/→ to switch branches';
   const showQueuePanel=queuePanelOpen||(!!agentActive&&!!draft.trim())||queueCount>0;
   const showQueueToggle=!!selectedProjectId&&!!draft.trim()&&!showQueuePanel;
   const previewRun=runs.find(run=>run.key===previewRunKey);
@@ -1964,7 +1966,8 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
           onMouseEnter={event=>showRunPreview(event,run.key)} onMouseLeave={()=>setPreviewRunKey('')}
           onFocus={event=>showRunPreview(event,run.key)} onBlur={()=>setPreviewRunKey('')} onClick={()=>{const element=runRefs.current.get(run.key);if(element&&bodyRef.current)bodyRef.current.scrollTo({top:Math.max(0,element.offsetTop-12),behavior:'smooth'});}}/>)}
           <button className="agent-run-tree" disabled={!current} title="Session Tree" aria-label="Open session tree" onClick={()=>setTreeDialog(true)}><Icon name="tree" size={13}/></button>
-          {branchIndex.branches.length>1&&<span className="agent-run-branch-number" aria-disabled={branchSwitchDisabled} aria-label={currentBranch===null?'Shared branch point':`Current branch ${currentBranch}`}>{currentBranch??'—'}</span>}</div></div></nav>
+          {branchIndex.branches.length>1&&<span className="agent-run-branch-number" title={branchNumberTitle} aria-disabled={branchSwitchDisabled}
+            aria-label={currentBranch===null?'Shared branch point':`Current branch ${currentBranch}`}>{currentBranch??'—'}</span>}</div></div></nav>
         {previewRun&&<aside className="agent-run-preview" style={{top:previewTop}}><strong>{previewRun.user||'Run'}</strong><p>{finalAnswer(previewRun)||'Pi is still working…'}</p></aside>}
         <div className="agent-chat-body" data-panel-scroll ref={bodyRef} tabIndex={0} aria-keyshortcuts="Control+ArrowUp Control+ArrowDown Control+ArrowLeft Control+ArrowRight"
           onScroll={event=>bubbleNavigation.onScroll(event.currentTarget)}
