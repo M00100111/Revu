@@ -61,6 +61,8 @@ interface RevuAgentApi {
   getModelDefaults(projectId?:string):Promise<RevuResponse<PiModelDefaults>>;
   saveModelDefaults(provider:string,modelId:string,thinkingLevel:PiThinkingLevel):Promise<RevuResponse<void>>;
   getCompactionConfiguration(projectId?:string):Promise<RevuResponse<PiCompactionConfiguration>>;
+  getPiChatSettings():Promise<RevuResponse<PiChatSettings>>;
+  setPiChatSetting(change:PiChatSettingChange):Promise<RevuResponse<PiChatSettings>>;
   saveCompactionConfiguration(configuration:PiCompactionConfiguration):Promise<RevuResponse<void>>;
   onEvent(listener:(event:RevuPiEvent)=>void):()=>void;
 }
@@ -84,4 +86,5 @@ declare global {
     };
   }
 }
+import type {PiChatSettings,PiChatSettingChange} from '../shared/piTypes';
 export {};

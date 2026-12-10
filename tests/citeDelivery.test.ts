@@ -1,27 +1,18 @@
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
+import {runInPiNode} from './piTestRuntime';
 import {mkdir,mkdtemp,writeFile,rm} from 'node:fs/promises';
 import {createServer,type ServerResponse} from 'node:http';
 import {once} from 'node:events';
 import {tmpdir} from 'node:os';
 import {resolve,join} from 'node:path';
-import {fileURLToPath,pathToFileURL} from 'node:url';
+import {pathToFileURL} from 'node:url';
 import test from 'node:test';
 import {decodeCitationMessage,isCitationType,packInput,referenceText,unpackInput,type DraftSelection} from '../shared/citations';
 
 const bundle=resolve('.pi-runtime/app/bundle');
 test('bundled Pi delivers mixed citation snapshots with their user, including steering, withdrawal, follow-up and session reload',{skip:!existsSync(join(bundle,'index.js')),timeout:45000},async()=>{
-  const pinned=resolve('.pi-runtime/node/node.exe');if(process.platform==='win32'&&existsSync(pinned)&&resolve(process.execPath).toLowerCase()!==pinned.toLowerCase()){
-    const env={...process.env};delete env.NODE_TEST_CONTEXT;
-    try{await promisify(execFile)(pinned,['--import','tsx','--test',fileURLToPath(import.meta.url)],{env,windowsHide:true,timeout:40000});}
-    catch(error){
-      const child=error as {message:string;stdout?:string;stderr?:string};
-      throw new Error([child.message,child.stdout,child.stderr].filter(Boolean).join('\n'),{cause:error});
-    }
-    return;
-  }
+  if(await runInPiNode(import.meta.url,40000))return;
   const {RpcClient}=await import(pathToFileURL(join(bundle,'index.js')).href);
   const dir=await mkdtemp(join(tmpdir(),'revu-cite-')),agentDir=join(dir,'agent');await mkdir(agentDir);
   const requests:string[]=[];let releaseFirst=()=>{};let firstArrived=()=>{};const first=new Promise<void>(resolve=>{firstArrived=resolve;});

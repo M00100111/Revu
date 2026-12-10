@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from 'react';
 import {PanelPortal,usePanelWindow} from './PanelPortal';
 import ScrollbarScope from './ScrollbarScope';
 import {useChatSessionSidebar} from './useChatSessionSidebar';
@@ -494,6 +494,10 @@ function RunStatsDetails({run}:{run:ChatRun}){
       call.durationMs===undefined?undefined:formatToolDuration(call.durationMs)].filter(Boolean).join(' · ')||'No usage data'}</small></div>)}</div></details>}</div>;
 }
 const assistantText=(run:ChatRun)=>run.items.filter(item=>item.type==='answer'&&item.text).map(item=>item.text).join('\n\n');
+const cacheWarmPreview=<p className="agent-cache-warm-preview" title="Preview · Sample cache warming cost">~~~ Cache warmed · $0.003 ~~~</p>;
+function withCacheWarmPreview(node:ReactElement|null){
+  return node&&<Fragment key={node.key}>{node}{cacheWarmPreview}</Fragment>;
+}
 function splitResponseItems(items:RunItem[],showFooter:boolean):[RunItem[],RunItem[]]{
   let end=items.length;
   for(let i=items.length-1;i>=0;i--){
@@ -963,6 +967,8 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
   const visibleSessionCount=Math.max(0,sessionTabCapacity-(!selectedSessionId&&selectedProjectId?1:0));
   const visibleSessionTabs=visibleSessionCount?sessionTabs.slice(-visibleSessionCount).reverse():[];
   const runs=useMemo(()=>current?buildRuns(current):[],[current]);const usage=current?.usage??emptyUsage;
+  const previewRuns=runs.filter(run=>run.items.some(item=>item.type==='answer'&&!item.streaming&&item.text));
+  const billingPreviewRun=previewRuns.at(-1);
   const latestUser=runs.filter(run=>!!run.user).at(-1),citationEpoch=JSON.stringify([open,selectedProjectId,selectedSessionId,latestUser?.key,latestUser?.userTimestamp]);
   const latestPinSource=useMemo(()=>{
     const latest=current?.messages.slice().reverse().find(message=>record(message).role==='assistant');
@@ -976,7 +982,7 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
   const liveQueueCount=queue.steering.length+queue.followUp.length;const retainedQueueCount=retainedQueue.steering.length+retainedQueue.followUp.length;
   const queueCount=liveQueueCount+retainedQueueCount;
   const draftBash=directBashCommand(draft);
-  const commandOptions=mergePiCommands(commands).filter(item=>!commandMatch?.query||`${item.name} ${item.description??''}`.toLocaleLowerCase().includes(commandMatch.query.toLocaleLowerCase()));
+  const commandOptions=mergePiCommands(commands).filter(item=>!item.hiddenFromMenu&&(!commandMatch?.query||`${item.name} ${item.description??''}`.toLocaleLowerCase().includes(commandMatch.query.toLocaleLowerCase())));
   const queueWarning=piQueueWarning(draft,commands);
   const draftBuiltin=mergePiCommands([]).some(item=>item.name===parsePiCommand(draft.trimEnd())?.name);
   const draftExtension=commands.some(item=>item.source==='extension'&&item.name===parsePiCommand(draft.trimEnd())?.name);
@@ -1024,7 +1030,10 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
   },[current,toolClock,onUpdateToolDetail]);
   useEffect(()=>{if(!inputWarning)return;const timer=setTimeout(()=>setInputWarning(''),5000);return()=>clearTimeout(timer);},[inputWarning]);
   useEffect(()=>{
-    setCommands([]);setCommandsError('');setCommandMatch(null);setCommandIndex(0);
+    setCommands([]);setCommandMatch(null);
+  },[open,selectedProjectId,selectedSessionId,draftProject]);
+  useEffect(()=>{
+    setCommandsError('');setCommandIndex(0);
     if(!selectedProjectId||!open||!selectedSessionId&&draftProject!==selectedProjectId)return;
     let cancelled=false;setCommandsLoading(true);
     const preparation=cachedPreparation.current;
@@ -1333,6 +1342,10 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
       const request=event.payload as PiTrustRequest;setTrustDialogs(items=>items.some(item=>item.id===request.id)?items:[...items,{...request,projectId:event.projectId}]);return;
     }
     if(event.type==='warning'){notify('warning',String(event.payload));return;}
+    if(event.type==='pi-settings-changed'){
+      if((event.payload as {key:string}).key==='enableSkillCommands')setCommandRevision(value=>value+1);
+      return;
+    }
     if(event.type==='resources-changed'){setCommandRevision(value=>value+1);return;}
     const sendErrorNotice=(message:string)=>{
       erroredRuns.current.add(event.sessionId);const chat=chatsRef.current[event.sessionId];const latest=chat?buildRuns(chat).at(-1):undefined;
@@ -2028,10 +2041,11 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
                 <Icon name={copiedMessageKey===messageKey+'-user'?'check':'copy'} size={12}/></button>
               <button type="button" disabled={!run.userEntryId||!['idle','error'].includes(current.status)||current.isCompacting} title={run.userEntryId?'Fork from this message':'Fork unavailable'} aria-label="Fork from this message" onClick={()=>void forkRun(run)}>
                 <Icon name="fork" size={12}/></button>
-            </footer></article>}
-          {(!!run.items.length||showActions||!!autoRetry)&&<div className="agent-response">{run.items.some(item=>item.type!=='bash')&&<span className="agent-role" role="img" aria-label="Pi"><Icon name="pi" size={16}/></span>}{contentItems.map(renderItem)}
+            </footer></article>}{run.user&&cacheWarmPreview}
+          {(!!run.items.length||showActions||!!autoRetry)&&<div className="agent-response">{run.items.some(item=>item.type!=='bash')&&<span className="agent-role" role="img" aria-label="Pi"><Icon name="pi" size={16}/></span>}{contentItems.map(part=>withCacheWarmPreview(renderItem(part)))}
             {autoRetry&&<div className="agent-auto-retry" role="status"><div><strong>Auto Retry</strong><span>{retrying?`Retrying ${autoRetry.attempt}/${autoRetry.maxAttempts}…`:`Retry ${autoRetry.attempt}/${autoRetry.maxAttempts} in ${Math.max(0,Math.ceil((autoRetry.deadline-retryClock)/1000))}s`}</span></div>
               <div><span title={autoRetry.errorMessage}>{autoRetry.errorMessage}</span><button type="button" disabled={!!autoRetry.cancelling} onClick={()=>void cancelRetry()}>{autoRetry.cancelling?'Cancelling…':retrying?'Stop':'Cancel'}</button></div></div>}
+            {autoRetry&&cacheWarmPreview}
             {showFooter&&<div className="agent-response-footer">{showActions&&<div className="agent-message-actions" aria-label="Assistant message actions">
                 {answerText&&<><button type="button" title={copiedMessageKey===messageKey+'-assistant'?'Copied':'Copy'} aria-label="Copy assistant message"
                   onClick={()=>void copyMessage(messageKey+'-assistant',answerText)}><Icon name={copiedMessageKey===messageKey+'-assistant'?'check':'copy'} size={14}/></button>
@@ -2041,7 +2055,14 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
                 <button type="button" disabled={!canRetryRun(run)} title="Retry" aria-label="Retry" onClick={()=>void retryRun(run)}><Icon name="retry" size={14}/></button>
               </div>}<div className="agent-response-meta">{run.stopReason&&<span className={`agent-stop-reason ${run.stopReason}`}>{stopReasonLabel(run.stopReason)}</span>}
                 {showActions&&answerText&&<button ref={statsRunKey===run.key?statsButtonRef:undefined} type="button" className="agent-run-stats-button" title="View run details" aria-haspopup="dialog" aria-expanded={statsRunKey===run.key}
-                  onClick={()=>setStatsRunKey(current=>current===run.key?'':run.key)}>{runStatsSummary(run)}</button>}</div></div>}{trailingItems.map(renderItem)}</div>}
+                  onClick={()=>setStatsRunKey(current=>current===run.key?'':run.key)}>{runStatsSummary(run)}</button>}</div></div>}{showFooter&&cacheWarmPreview}
+            {run===billingPreviewRun&&([
+              {kind:'compaction',notice:'Compaction: 32k tokens billed (~$0.04)',cost:0.04},
+              {kind:'branchSummary',notice:'Branch summary: 8k tokens billed (~$0.02)',cost:0.02},
+            ] as const).map(({kind,notice,cost})=>withCacheWarmPreview(<SummaryCard key={kind} billingNotice={notice}
+              operation={{id:'preview-'+kind,kind,runKey:run.key,status:'completed',reason:'Preview',cost,events:[]}}
+              onOpenJson={openSummaryJson} onToggle={()=>panelWindow.requestAnimationFrame(updateRunRail)}/>))}
+            {trailingItems.map(part=>withCacheWarmPreview(renderItem(part)))}</div>}
         </section>;})}
           {current.error&&<div className="agent-inline-error">{current.error}</div>}</>}
         </div>

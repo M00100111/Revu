@@ -5,6 +5,8 @@ import type {PanelWindow,PanelWindowApi} from '../shared/panelWindows';
 import type {PiExtensionPending,PiExtensionReply} from '../shared/piTypes';
 import type { PiRuntimeConfig,PiRuntimeInfo,PiRuntimeChange, PiTrustSaveResponse, PiProjectTrust, PiSlashCommand, PiTrustChoice, PiAgentRequest, PiCompactionConfiguration, PiCompactionResponse, PiContextProjection, PiDirectBashState, PiDiscoveredSessionResponse, PiEntriesResponse, PiForkResponse, PiModelDefaults, PiModelSummary, PiProviderStatus, PiQueueState, PiSessionCatalog, PiSessionFolderResult, PiSessionHistoryResponse, PiSessionInfo, PiSessionScope, PiSessionSearchResult, PiSessionSnapshot, PiSessionSort, PiSessionTreeResponse, PiThinkingLevel, PiTreeNavigationResponse, RevuPiEvent } from '../shared/piTypes';
 
+import type {PiChatSettings,PiChatSettingChange} from '../shared/piTypes';
+
 const agentInvoke=<T>(body:PiAgentRequest)=>ipcRenderer.invoke('revu:agent',body) as Promise<{ok:boolean;value?:T;error?:string}>;
 
 async function gitInvoke<T>(action:string,projectId:string,...args:unknown[]):Promise<T> {
@@ -172,6 +174,8 @@ contextBridge.exposeInMainWorld('revu',{
     saveModelDefaults:(provider:string,modelId:string,thinkingLevel:PiThinkingLevel)=>
       agentInvoke<void>({action:'saveModelDefaults',provider,modelId,thinkingLevel}),
     getCompactionConfiguration:(projectId?:string)=>agentInvoke<PiCompactionConfiguration>({action:'getCompactionConfiguration',projectId}),
+    getPiChatSettings:()=>agentInvoke<PiChatSettings>({action:'getPiChatSettings'}),
+    setPiChatSetting:(change:PiChatSettingChange)=>agentInvoke<PiChatSettings>({action:'setPiChatSetting',change}),
     saveCompactionConfiguration:(configuration:PiCompactionConfiguration)=>
       agentInvoke<void>({action:'saveCompactionConfiguration',configuration}),
     onEvent:(listener:(event:RevuPiEvent)=>void)=>{

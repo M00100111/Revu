@@ -9,7 +9,18 @@ export type PiThinkingLevel='off'|'minimal'|'low'|'medium'|'high'|'xhigh'|'max';
 export type PiSessionSort='threaded'|'relevance'|'recent';
 export type PiSessionScope='current'|'all';
 
-export interface PiSlashCommand {name:string;description?:string;source:'builtin'|'extension'|'prompt'|'skill'}
+export interface PiSlashCommand {name:string;description?:string;source:'builtin'|'extension'|'prompt'|'skill';hiddenFromMenu?:boolean}
+export type PiQueueMode='one-at-a-time'|'all';
+export interface PiChatSettings {
+  autoResizeImages:boolean;
+  blockImages:boolean;
+  enableSkillCommands:boolean;
+  steeringMode:PiQueueMode;
+  followUpMode:PiQueueMode;
+}
+export type PiChatSettingChange={
+  [K in keyof PiChatSettings]:{key:K;value:PiChatSettings[K]}
+}[keyof PiChatSettings];
 export type PiTrustChoice='trust'|'parent'|'untrust';
 export interface PiProjectTrust {
   cwd:string;parentPath?:string;saved:{path:string;decision:boolean}|null;
@@ -236,7 +247,7 @@ export interface PiModelDefaults {
 export interface RevuPiEvent {
   sessionId:string;
   projectId:string;
-  type:'event'|'status'|'usage'|'error'|'rpc-disconnected'|'sessions-changed'|'bash'|'retained-queue'|'trust-request'|'warning'|'resources-changed'|'cwd-request'|'runtime-changed'|'extension-ui'|'extension-notify';
+  type:'event'|'status'|'usage'|'error'|'rpc-disconnected'|'sessions-changed'|'bash'|'retained-queue'|'trust-request'|'warning'|'resources-changed'|'cwd-request'|'runtime-changed'|'pi-settings-changed'|'extension-ui'|'extension-notify';
   payload?:unknown;
 }
 
@@ -301,4 +312,6 @@ export type PiAgentRequest=
   |{action:'getModelDefaults';projectId?:string}
   |{action:'saveModelDefaults';provider:string;modelId:string;thinkingLevel:PiThinkingLevel}
   |{action:'getCompactionConfiguration';projectId?:string}
+  |{action:'getPiChatSettings'}
+  |{action:'setPiChatSetting';change:PiChatSettingChange}
   |{action:'saveCompactionConfiguration';configuration:PiCompactionConfiguration};

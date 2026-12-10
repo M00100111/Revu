@@ -7,7 +7,7 @@ import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type {
-  PiRuntimeConfig,PiRuntimeInfo,PiRuntimeChange,PiProjectTrust,PiSlashCommand,PiTrustChoice,PiTrustSaveResponse,
+  PiRuntimeConfig,PiRuntimeInfo,PiRuntimeChange,PiProjectTrust,PiSlashCommand,PiTrustChoice,PiTrustSaveResponse,PiChatSettings,PiChatSettingChange,
   PiCompactionConfiguration,PiCompactionResponse,PiContextProjection,PiDirectBashState,PiEntriesResponse,PiForkResponse,PiModelDefaults,PiModelSummary,PiProviderStatus,
   PiQueueState,PiRuntimeStatus,PiSessionCatalog,PiSessionInfo,PiSessionScope,PiSessionSearchResult,PiSessionSnapshot,PiSessionSort,
   PiSessionSummary,PiSessionTreeResponse,PiThinkingLevel,PiTreeNavigationResponse,PiUsageStats,RevuPiEvent,
@@ -170,6 +170,8 @@ function formatWarmingStatus(status?:CacheWarmingStatus){
 
 export class PiManager {
   private readonly runtimes=new Map<string,RuntimeHandle>();
+  private chatSettingsRevision=0;
+  private chatSettingsWrite:Promise<void>=Promise.resolve();
   private readonly retainedQueues=new Map<string,PiQueueState>();
   private readonly retainedQueueRevisions=new Map<string,number>();
   private readonly activityCache=new Map<string,{modifiedAt:number;runCount:number;lastInputAt:number}>();
@@ -497,11 +499,16 @@ export class PiManager {
     handle.unsubscribe=client.onEvent(event=>this.onEvent(handle,event));
     this.runtimes.set(provisional,handle);
     try{
+      let loadedRevision=this.chatSettingsRevision;
       const starting=client.start();
       if(this.hiddenDrafts.has(provisional)&&this.draft?.id!==provisional)void this.disposeRuntime(provisional);
       await starting;
       this.project(projectId);
       const state=await client.getState();
+      while(loadedRevision!==this.chatSettingsRevision){
+        loadedRevision=this.chatSettingsRevision;
+        await client.reloadSettings();
+      }
       if(this.runtimes.get(provisional)!==handle)throw new Error('Session was closed during startup.');
       handle.sessionId=state.sessionId;handle.sessionPath=state.sessionFile;handle.status=state.isStreaming?'running':'idle';
       if(sessionId&&sessionId!==state.sessionId)throw new Error('Pi opened a different session than requested.');
@@ -1128,6 +1135,53 @@ export class PiManager {
     const {SettingsManager}=await this.module();const settings=SettingsManager.create(process.cwd(),this.agentDir);
     settings.setDefaultModelAndProvider(provider,modelId);settings.setDefaultThinkingLevel(thinkingLevel);await settings.flush();
     const errors=settings.drainErrors();if(errors.length)throw new Error(errors.map(item=>item.error.message).join('\n'));
+  }
+
+  private async globalChatSettings(){
+    const {SettingsManager}=await this.module();
+    const settings=SettingsManager.create(process.cwd(),this.agentDir,{projectTrusted:false});
+    const errors=settings.drainErrors();
+    if(errors.length)throw new Error(errors.map(item=>item.error.message).join('\n'));
+    return settings;
+  }
+  async getPiChatSettings():Promise<PiChatSettings>{
+    const settings=await this.globalChatSettings();
+    return {autoResizeImages:settings.getImageAutoResize(),blockImages:settings.getBlockImages(),
+      enableSkillCommands:settings.getEnableSkillCommands(),steeringMode:settings.getSteeringMode(),followUpMode:settings.getFollowUpMode()};
+  }
+  setPiChatSetting(change:PiChatSettingChange){
+    const write=this.chatSettingsWrite.then(()=>this.savePiChatSetting(change));
+    this.chatSettingsWrite=write.then(()=>{},()=>{});
+    return write;
+  }
+  private async savePiChatSetting(change:PiChatSettingChange){
+    const settings=await this.globalChatSettings();
+    const {key,value}=change;
+    if(key==='steeringMode'||key==='followUpMode'){
+      if(value!=='all'&&value!=='one-at-a-time')throw new Error('Invalid queue mode.');
+      if(key==='steeringMode')settings.setSteeringMode(value);else settings.setFollowUpMode(value);
+    }else{
+      if(typeof value!=='boolean')throw new Error('Expected a boolean Pi setting.');
+      switch(key){
+        case 'autoResizeImages':settings.setImageAutoResize(value);break;
+        case 'blockImages':settings.setBlockImages(value);break;
+        case 'enableSkillCommands':settings.setEnableSkillCommands(value);break;
+        default:throw new Error('Unknown Pi setting.');
+      }
+    }
+    await settings.flush();
+    const errors=settings.drainErrors();
+    if(errors.length)throw new Error(errors.map(item=>item.error.message).join('\n'));
+    this.chatSettingsRevision++;
+    const reloads=await Promise.allSettled([...this.runtimes.values()].filter(handle=>handle.status!=='starting').map(async handle=>{
+      try{await handle.client.reloadSettings();}
+      catch(error){if(this.runtimes.get(handle.sessionId)===handle)throw error;}
+    }));
+    const saved=await this.getPiChatSettings();
+    this.options.emit({projectId:'',sessionId:'',type:'pi-settings-changed',payload:{key,settings:saved}});
+    const failure=reloads.find(result=>result.status==='rejected');
+    if(failure)throw new Error(`Pi setting saved. Could not refresh an open session: ${String(failure.reason)}`);
+    return saved;
   }
 
   async getCompactionConfiguration(projectId?:string){

@@ -1,4 +1,5 @@
 import BooleanSetting from './BooleanSetting';
+import PiSettings from './PiSettings';
 import ChatRuntimeSettings from './ChatRuntimeSettings';
 import {ChatToolbarSettings,type useChatToolbarSettings} from './ChatToolbarSettings';
 import { useEffect, useState } from 'react';
@@ -170,6 +171,7 @@ export default function SettingsPage({closeToTray,onCloseToTrayChange,chatAtTop,
       </>:category==='chat'?<>
         <ChatRuntimeSettings/>
         <ChatToolbarSettings {...chatToolbar}/>
+        <PiSettings/>
       </>:<>
         <h1>Activity Bar</h1>
         <div className="setting-row">

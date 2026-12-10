@@ -78,7 +78,13 @@ async function preparePiApp(){
     source=replaceOnce(source,'async reloadSettings(){await this.send({type:"reload_settings"})}',
       'async reloadSettings(){await this.send({type:"reload_settings"})}async reloadResources(){await this.send({type:"reload_resources"},6e5)}async respondExtensionUI(response){if(!this.process||this.process.exitCode!==null)throw new Error("Pi process is unavailable.");await new Promise((resolve,reject)=>this.process.stdin.write(JSON.stringify({type:"extension_ui_response",...response})+"\\n",error=>error?reject(error):resolve()))}', 'RpcClient resource reload and extension replies');
     source=replaceOnce(source,'case"reload_settings":return await session.settingsManager.reload(),success(id,"reload_settings");',
-      'case"reload_settings":return await session.settingsManager.reload(),success(id,"reload_settings");case"reload_resources":{if(session.isStreaming||session.isCompacting||session.isBashRunning)throw new Error("Wait for the session to finish before reloading.");await session.reload();return success(id,"reload_resources")}', 'RPC resource reload');
+      'case"reload_settings":return await session.settingsManager.reload(),session.agent.steeringMode=session.settingsManager.getSteeringMode(),session.agent.followUpMode=session.settingsManager.getFollowUpMode(),success(id,"reload_settings");case"reload_resources":{if(session.isStreaming||session.isCompacting||session.isBashRunning)throw new Error("Wait for the session to finish before reloading.");await session.reload();return success(id,"reload_resources")}', 'RPC settings and resource reload');
+    source=replaceOnce(source,'read:{autoResizeImages},bash:{commandPrefix:shellCommandPrefix',
+      'read:{autoResizeImages,getAutoResizeImages:()=>this.settingsManager.getImageAutoResize()},bash:{commandPrefix:shellCommandPrefix','live image resize setting');
+    source=replaceOnce(source,'processImage(buffer,mimeType,{autoResizeImages,resizeOptions:ctx?.model',
+      'processImage(buffer,mimeType,{autoResizeImages:options?.getAutoResizeImages?.()??autoResizeImages,resizeOptions:ctx?.model','read tool image resize');
+    source=replaceOnce(source,'commands.push({name:`skill:${skill.name}`,description:skill.description,source:"skill"',
+      'commands.push({name:`skill:${skill.name}`,hiddenFromMenu:!session.settingsManager.getEnableSkillCommands(),description:skill.description,source:"skill"','skill command visibility');
     source=replaceOnce(source,'output({type:"extension_ui_request",id,...request})',
       'output({type:"extension_ui_request",id,...request,deadline:opts?.timeout?Date.now()+opts.timeout:void 0})', 'Extension dialog deadline');
     source=replaceOnce(source,'opts?.signal?.removeEventListener("abort",onAbort),pendingExtensionRequests.delete(id)',
