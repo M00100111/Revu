@@ -38,6 +38,9 @@ function configureAgent(agent){
     get leaf(){return leafId;},
     setStatus(next){status=next;listener?.({type:'status',projectId:'Test1',sessionId:'first',payload:status});}};
   window.branchFixture=model;
+  model.escapeAction='tree';model.treeFilter='user-only';
+  model.changeAction=value=>{model.escapeAction=value;listener?.({type:'pi-settings-changed',projectId:'',sessionId:'',payload:{key:'doubleEscapeAction'}});};
+  agent.getPiChatSettings=async()=>ok({doubleEscapeAction:model.escapeAction,treeFilterMode:model.treeFilter});
   agent.onEvent=callback=>{listener=callback;return ()=>{if(listener===callback)listener=undefined;};};
   agent.getRuntimeCwd=async()=>ok('D:/work/Test1');
   agent.listSessions=async projectId=>ok({groups:[],sessions:projectId==='Test1'?[{id:'first',projectId,cwd:'D:/work/Test1',
@@ -55,7 +58,7 @@ function configureAgent(agent){
       editorText:user?e.message.content:undefined,cancelled:false});
   };
   for(const key of ['prompt','steer','followUp','bash'])agent[key]=async(...args)=>{model.sent.push([key,...args]);return ok();};
-  agent.abort=async(...args)=>{model.aborted.push(args);return ok();};
+  agent.stop=async(...args)=>{model.aborted.push(args);return ok();};
 }
 
 async function check(win){
@@ -72,7 +75,7 @@ async function check(win){
   }
   const rail='.agent-run-branch-number',tree='[role="dialog"][aria-label="Session Tree"]',edit='.citation-composer';
   const active=n=>until(async()=>(await css(rail,'textContent'))?.trim()===String(n),'rail branch '+n);
-  const click=selector=>run(s=>document.querySelector(s).click(),selector);
+  const click=async selector=>{assert.ok(await css(selector,'isConnected'),'Missing '+selector);await run(s=>document.querySelector(s).click(),selector);};
   const key=async(direction,control=true)=>{
     await run(s=>document.querySelector(s).focus(),edit);
     const modifiers=control?['control']:[];
@@ -104,6 +107,19 @@ async function check(win){
   const replace=async text=>{await transfer(true);await web.insertText(text);await draftIs(text);};
 
   await active(1);
+  await key('Escape',false);assert.ok(!await css(tree,'isConnected'));
+  await key('Escape',false);await until(()=>css(tree,'isConnected'),'double Esc opens tree');
+  const filter=tree+' .session-tree-filters';
+  assert.equal(await css(filter+' .active','textContent'),'User');
+  await click(filter+' button:last-child');assert.equal(await css(filter+' .active','textContent'),'All');await close();
+  await open();assert.equal(await css(filter+' .active','textContent'),'User');await close();
+  await run(()=>branchFixture.changeAction('fork'));
+  await key('Escape',false);await key('Escape',false);
+  const fork='[role="dialog"][aria-label="Fork"]';
+  await until(()=>css(fork,'isConnected'),'double Esc opens fork');await click(fork+' [aria-label="Close"]');
+  await run(()=>{branchFixture.treeFilter='default';branchFixture.changeAction('none');});
+  await key('Escape',false);await key('Escape',false);
+  assert.ok(!await css(tree,'isConnected')&&!await css(fork,'isConnected'));
   assert.equal(await css(rail,'title'),'Ctrl+←/→ to switch branches');
   assert.ok(await run(s=>!document.querySelector(s).closest('button,[role="button"]'),rail));
   await click(rail);assert.equal(await css(tree,'isConnected'),undefined);
@@ -151,6 +167,8 @@ async function check(win){
   await click(tree+' [aria-label="Branch 2"]');await close();
   const busy=await navCount();await key('Right');assert.equal(await navCount(),busy);
   assert.deepEqual(await run(()=>branchFixture.aborted),[]);
+  await key('Escape',false);await key('Escape',false);
+  assert.equal(await run(()=>branchFixture.aborted.length),1,'running double Esc stops even when the idle action is none');
   await run(()=>branchFixture.setStatus('idle'));
 
   await open();

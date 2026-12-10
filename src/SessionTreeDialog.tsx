@@ -105,7 +105,8 @@ const activePath=(tree:PiSessionTreeNode[],leafId:string|null)=>{const byId=new 
   const collect=(node:PiSessionTreeNode)=>{byId.set(node.entry.id,node.entry);node.children.forEach(collect);};tree.forEach(collect);
   const result=new Set<string>();let current=leafId;while(current){const entry=byId.get(current);if(!entry)break;result.add(current);current=entry.parentId;}return result;};
 
-export default function SessionTreeDialog({projectId,sessionId,onClose,onNavigated,notify,summaryOperation,summaryNow,onOpenSummaryJson,branches,currentBranch,branchSwitchDisabled,onSwitchBranch,onEntriesChanged,editingBranchTip,liveLeafId}:{
+export default function SessionTreeDialog({projectId,sessionId,initialFilter='default',onClose,onNavigated,notify,summaryOperation,summaryNow,onOpenSummaryJson,branches,currentBranch,branchSwitchDisabled,onSwitchBranch,onEntriesChanged,editingBranchTip,liveLeafId}:{
+  initialFilter?:FilterMode;
   projectId:string;sessionId:string;onClose:()=>void;onNavigated:(response:PiTreeNavigationResponse,entryId:string)=>void;notify:Notify;
   summaryOperation?:SummaryOperation;summaryNow:number;onOpenSummaryJson:(operation:SummaryOperation)=>void;
   branches:ReadonlyArray<{number:number;tipId:string}>;currentBranch:number|null;branchSwitchDisabled:boolean;
@@ -116,7 +117,7 @@ export default function SessionTreeDialog({projectId,sessionId,onClose,onNavigat
   const [switching,setSwitching]=useState(false);
   const treeBody=useRef<HTMLDivElement>(null),currentNumber=useRef<HTMLButtonElement>(null),revealSelection=useRef(false);
   const treeRead=useRef(0),displayedTree=useRef(tree);displayedTree.current=tree;
-  const [query,setQuery]=useState('');const [view,setView]=useState<ViewMode>('tree');const [filter,setFilter]=useState<FilterMode>('default');const [labelTime,setLabelTime]=useState(false);
+  const [query,setQuery]=useState('');const [view,setView]=useState<ViewMode>('tree');const [filter,setFilter]=useState<FilterMode>(initialFilter);const [labelTime,setLabelTime]=useState(false);
   const [selected,setSelected]=useState('');const [folded,setFolded]=useState<Set<string>>(new Set());
   const [navigationTarget,setNavigationTarget]=useState<PiSessionTreeNode|null>(null);const [customPrompt,setCustomPrompt]=useState(false);
   const [instructions,setInstructions]=useState('');const [navigating,setNavigating]=useState(false);const [cancelling,setCancelling]=useState(false);

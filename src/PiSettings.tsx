@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react';
 import type {PiChatSettingChange,PiChatSettings} from '../shared/piTypes';
 import BooleanSetting from './BooleanSetting';
+import GitDialog from './GitDialog';
 
 const switches=[
   ['autoResizeImages','Auto-resize images','Resize large images to 2000x2000 max for better model compatibility'],
@@ -12,20 +13,21 @@ const queues=[
   ['followUpMode','Follow-up mode','Alt+Enter queues follow-up messages until agent stops.'],
 ] as const;
 
-function Choice<T extends string|number>({label,description,value,options,disabled,onChange}:{
-  label:string;description:string;value:T;options:readonly T[];disabled:boolean;onChange:(value:T)=>void;
+function Choice<T extends string|number>({label,description,value,options,disabled,onChange,optionLabel}:{
+  label:string;description:string;value:T;options:readonly T[];disabled:boolean;onChange:(value:T)=>void;optionLabel?:(option:T)=>string;
 }){
   const timeoutLabels:Record<number,string>={0:'disabled',30000:'30 sec',60000:'1 min',120000:'2 min',300000:'5 min'};
   return <div className="setting-row"><span><strong>{label}</strong><small>{description}</small></span>
     <div className="setting-options" role="group" aria-label={label}>{options.map(option=><button key={option} type="button"
       disabled={disabled} aria-pressed={value===option} className={value===option?'active':''} onClick={()=>onChange(option)}>
-      {typeof option==='number'?timeoutLabels[option]:option}</button>)}</div></div>;
+      {optionLabel?optionLabel(option):typeof option==='number'?timeoutLabels[option]:option}</button>)}</div></div>;
 }
 
 export default function PiSettings(){
   const [settings,setSettings]=useState<PiChatSettings>();
   const [saving,setSaving]=useState(false);
   const [error,setError]=useState('');
+  const [warningsOpen,setWarningsOpen]=useState(false);
   useEffect(()=>{
     let current=true;
     const unsubscribe=window.revu.agent.onEvent(event=>{
@@ -69,6 +71,20 @@ export default function PiSettings(){
         value={settings.mermaid} options={['off','final','streaming'] as const} onChange={value=>void save({key:'mermaid',value})}/>
       <BooleanSetting label="Cache miss notices" description="Show transcript notices for cache costs and provider recovery diagnostics" disabled={saving}
         labels={['False','True']} value={settings.showCacheMissNotices} onChange={value=>void save({key:'showCacheMissNotices',value})}/>
+      <Choice label="Default project trust" description="Fallback behavior when no extension or saved trust decision decides project trust" disabled={saving}
+        value={settings.defaultProjectTrust} options={['ask','always','never'] as const} optionLabel={v=>({ask:'Ask',always:'Always trust',never:'Never trust'})[v]}
+        onChange={value=>void save({key:'defaultProjectTrust',value})}/>
+      <Choice label="Double-escape action" description="Action when pressing Escape twice with empty editor" disabled={saving}
+        value={settings.doubleEscapeAction} options={['tree','fork','none'] as const} onChange={value=>void save({key:'doubleEscapeAction',value})}/>
+      <Choice label="Tree filter mode" description="Default filter when opening /tree" disabled={saving}
+        value={settings.treeFilterMode} options={['default','no-tools','user-only','labeled-only','all'] as const} onChange={value=>void save({key:'treeFilterMode',value})}/>
+      <div className="setting-row"><span><strong>Warnings</strong><small>Enable or disable individual warnings</small></span>
+        <div className="setting-options"><button type="button" aria-haspopup="dialog" onClick={()=>setWarningsOpen(true)}>Configure</button></div></div>
+      {warningsOpen&&<GitDialog title="Warnings" size="form" onClose={()=>setWarningsOpen(false)}>
+        <BooleanSetting label="Anthropic extra usage" description="Warn when Anthropic subscription auth may use paid extra usage"
+          labels={['False','True']} disabled={saving} value={settings.anthropicExtraUsage} onChange={value=>void save({key:'anthropicExtraUsage',value})}/>
+        {error&&<p className="command-dialog-error" role="alert">{error}</p>}
+      </GitDialog>}
     </>}
     {error&&<p className="command-dialog-error" role="alert">{error}</p>}
   </section>;

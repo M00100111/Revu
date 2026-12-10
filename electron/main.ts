@@ -374,7 +374,7 @@ async function invokeAgent(body:PiAgentRequest,sourceWindow?:BrowserWindow|null)
     }
     case 'newSession':return piManager.newSession(body.projectId);
     case 'latestSession':return piManager.latestSession(body.projectId,body.prepare);
-    case 'prepareNew':await piManager.prepareNew(body.projectId);return;
+    case 'prepareNew':return piManager.preparedDraftModel(body.projectId);
     case 'abandonNew':return piManager.abandonNew(body.projectId);
     case 'getSessionInfo':return piManager.getSessionInfo(body.projectId,body.sessionId);
     case 'chooseSessionFolder':{
@@ -432,6 +432,7 @@ async function invokeAgent(body:PiAgentRequest,sourceWindow?:BrowserWindow|null)
     case 'setModel':return piManager.setModel(body.projectId,body.sessionId,body.provider,body.modelId);
     case 'setThinkingLevel':return piManager.setThinkingLevel(body.projectId,body.sessionId,body.level);
     case 'getModelDefaults':return piManager.getModelDefaults(body.projectId);
+    case 'setModelThinkingDefault':return piManager.setModelThinkingDefault(body.projectId,body.sessionId,body.provider,body.modelId,body.level);
     case 'saveModelDefaults':return piManager.saveModelDefaults(body.provider,body.modelId,body.thinkingLevel);
     case 'getCompactionConfiguration':return piManager.getCompactionConfiguration(body.projectId);
     case 'getPiChatSettings':return piManager.getPiChatSettings(body.projectId);

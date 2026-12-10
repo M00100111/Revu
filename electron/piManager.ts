@@ -375,15 +375,16 @@ export class PiManager {
   private async createClient(cwd:string,sessionPath?:string,ephemeral=false,projectId='',trustRestart=false,expectedId?:string,background=false){
     const generation=this.runtimeGeneration;
     if((this.changingTrust||this.changingRuntime)&&!trustRestart)throw new Error('Wait for the current resource operation to finish.');
-    const {RpcClient}=await this.module();const trusted=await this.ensureProjectTrust(cwd,projectId,background);if(projectId)this.project(projectId);
+    const {RpcClient}=await this.module();const trusted=await this.ensureProjectTrust(cwd,projectId,background,true);if(projectId)this.project(projectId);
     const config=this.runtimeConfig;const {dir}=await this.sessionLocation(cwd);const paths=this.runtimePaths();
-    const {SettingsManager}=await this.module();const nativeShell=config.kind==='native'?SettingsManager.create(cwd,this.agentDir,{projectTrusted:trusted}).getShellPath():undefined;
+    const {SettingsManager}=await this.module();const nativeShell=config.kind==='native'?SettingsManager.create(cwd,this.agentDir,{projectTrusted:trusted===true}).getShellPath():undefined;
     const launch=await runtimeLaunch(config,{...paths,nativeShell},cwd,dir);
     if(sessionPath){const change=await this.checkSessionCwd(projectId,expectedId??'',sessionPath,config,launch.cwd,background);if(change)await replaceSessionCwd(change.path,change.saved,change.current);}
     if(projectId)this.project(projectId);if((this.changingTrust||this.changingRuntime)&&!trustRestart)throw new Error('Runtime changed. Try again.');
     const targetPath=launch.targetPath;
     const extensions=await Promise.all(['ask-user.ts','pin-code.ts','subagent/index.ts'].map(name=>targetPath(join(paths.root,'app','revu-extensions',name))));
-    const args=[trusted?'--approve':'--no-approve',...extensions.flatMap(path=>['--extension',path]),'--session-dir',await targetPath(dir),'--append-system-prompt',`Runtime: ${config.kind==='wsl'?'WSL/'+config.distribution:process.platform==='darwin'?'macOS':'Windows'}; cwd: ${launch.cwd}. Historical paths may differ.`];
+    const trustFlags=trusted===undefined?[]:[trusted?'--approve':'--no-approve'];
+    const args=[...trustFlags,...extensions.flatMap(path=>['--extension',path]),'--session-dir',await targetPath(dir),'--append-system-prompt',`Runtime: ${config.kind==='wsl'?'WSL/'+config.distribution:process.platform==='darwin'?'macOS':'Windows'}; cwd: ${launch.cwd}. Historical paths may differ.`];
     if(sessionPath)args.push('--session',await targetPath(sessionPath));else if(ephemeral)args.push('--no-session');
     const env:Record<string,string>={...launch.env,PI_SKIP_VERSION_CHECK:'1',REVU_PI_SESSION_ID:!sessionPath?expectedId??'':''};const secrets=await this.readSecrets();for(const provider of PROVIDERS)env[provider.env]=secrets[provider.id]??'';
     const cli=await targetPath(this.cliPath());
@@ -394,9 +395,14 @@ export class PiManager {
     }catch(error){standbyProcess?.stdin.end();throw error;}
     const client=new RpcClient({cwd,cliPath:this.cliPath(),args,launchCommand:launch.command,launchArgs:[...launch.prefix,cli],standbyProcess,
       bootstrap:JSON.stringify({cwd:launch.cwd,env,pidFile:launch.pidFile,cli,args:['--mode','rpc',...args]}),stopProcess:launch.stop} as unknown as ConstructorParameters<PiModule['RpcClient']>[0]) as unknown as RpcClient;
-    if(config.kind==='wsl'){const getState=client.getState.bind(client);client.getState=async()=>{const state=await getState();return {...state,sessionFile:state.sessionFile?launch.hostPath(state.sessionFile):state.sessionFile};};}
+    const getState=client.getState.bind(client);
+    client.getState=async()=>{
+      const state=await getState(),resolved=(state as {projectTrusted?:boolean}).projectTrusted;
+      if(typeof resolved==='boolean')this.clientTrust.set(client,resolved);
+      return config.kind==='wsl'&&state.sessionFile?{...state,sessionFile:launch.hostPath(state.sessionFile)}:state;
+    };
     this.clients.add(client);const stop=client.stop.bind(client);client.stop=async()=>{try{await stop();}finally{this.clients.delete(client);}};
-    this.clientTrust.set(client,trusted);this.clientCwd.set(client,launch.cwd);return client;
+    if(trusted!==undefined)this.clientTrust.set(client,trusted);this.clientCwd.set(client,launch.cwd);return client;
   }
 
   private async listedSessions(projectId:string,scope:PiSessionScope){
@@ -569,6 +575,13 @@ export class PiManager {
       void ready.catch(()=>{if(this.draft?.id===id)this.draft=undefined;this.hiddenDrafts.delete(id);});
     }
     return this.draft!.ready;
+  }
+  async preparedDraftModel(projectId:string):Promise<PiModelSummary|undefined>{
+    const {client}=await this.prepareNew(projectId),state=await client.getState();
+    if(!state.model)return;
+    const warning=(state as {subscriptionWarning?:PiSessionSnapshot['subscriptionWarning']}).subscriptionWarning;
+    return {provider:state.model.provider,id:state.model.id,reasoning:!!state.model.reasoning,contextWindow:state.model.contextWindow,
+      subscriptionWarning:warning?.text};
   }
   abandonNew(projectId?:string){
     const draft=this.draft;if(!draft||projectId&&draft.projectId!==projectId)return;
@@ -862,6 +875,7 @@ export class PiManager {
     ]);
     handle.sessionPath=state.sessionFile;
     return {sessionId:handle.sessionId,projectId:handle.projectId,status:handle.status,cwd:handle.runtimeCwd,extensionRequests:handle.ui.requests,
+      subscriptionWarning:(state as {subscriptionWarning?:PiSessionSnapshot['subscriptionWarning']}).subscriptionWarning,
       name:state.sessionName||'New Chat',messages,model:state.model?{
         provider:state.model.provider,id:state.model.id,contextWindow:state.model.contextWindow,
         reasoning:!!state.model.reasoning,
@@ -1128,6 +1142,7 @@ export class PiManager {
     const projectTrusted=projectId?await this.ensureProjectTrust(cwd,projectId):false;
     const settings=SettingsManager.create(cwd,this.agentDir,{projectTrusted});
     return {provider:settings.getDefaultProvider(),modelId:settings.getDefaultModel(),
+      modelThinkingLevels:settings.getAllModelThinkingLevels(),globalModelThinkingLevels:settings.getGlobalSettings().modelThinkingLevels??{},
       thinkingLevel:settings.getDefaultThinkingLevel()??'medium'};
   }
 
@@ -1137,12 +1152,31 @@ export class PiManager {
     const errors=settings.drainErrors();if(errors.length)throw new Error(errors.map(item=>item.error.message).join('\n'));
   }
 
+  async setModelThinkingDefault(projectId:string,sessionId:string|undefined,provider:string,modelId:string,level:PiThinkingLevel|null){
+    this.project(projectId);
+    if(!provider.trim()||!modelId.trim())throw new Error('Select a model.');
+    if(level!==null){
+      const models=await this.listModels(projectId,sessionId);
+      if(!models.find(m=>m.provider===provider&&m.id===modelId)?.supportedThinkingLevels?.includes(level))throw new Error('Unsupported thinking level for this model.');
+    }
+    return this.queueSettingsWrite(async()=>{
+      const settings=await this.chatSettings();
+      if(level===null)settings.removeModelThinkingLevel(provider,modelId);else settings.setModelThinkingLevel(provider,modelId,level);
+      await settings.flush();
+      const errors=settings.drainErrors();
+      if(errors.length)throw new Error(errors.map(item=>item.error.message).join('\n'));
+      await this.reloadChatSettings();
+      return this.getModelDefaults(projectId);
+    });
+  }
+
   private async chatSettings(projectId?:string){
     const {SettingsManager}=await this.module();
-    const trust=projectId?await this.getProjectTrust(projectId):undefined;
-    const settings=SettingsManager.create(trust?.cwd??process.cwd(),this.agentDir,{
-      projectTrusted:trust?(trust.saved?.decision??this.trustDecisions.get(this.trustKey(trust.cwd))??false):false,
-    });
+    const selected=this.selectedSessionId?this.runtimes.get(this.selectedSessionId):undefined;
+    const trust=projectId?await this.getProjectTrust(projectId,selected?.projectId===projectId?selected.sessionId:undefined):undefined;
+    const global=SettingsManager.create(process.cwd(),this.agentDir,{projectTrusted:false});
+    const trusted=trust&&(trust.current??trust.saved?.decision??this.trustDecisions.get(this.trustKey(trust.cwd))??global.getDefaultProjectTrust()==='always');
+    const settings=trust&&trusted?SettingsManager.create(trust.cwd,this.agentDir,{projectTrusted:true}):global;
     const errors=settings.drainErrors();
     if(errors.length)throw new Error(errors.map(item=>item.error.message).join('\n'));
     return settings;
@@ -1152,10 +1186,15 @@ export class PiManager {
     return {autoResizeImages:settings.getImageAutoResize(),blockImages:settings.getBlockImages(),
       enableSkillCommands:settings.getEnableSkillCommands(),steeringMode:settings.getSteeringMode(),followUpMode:settings.getFollowUpMode(),
       transport:settings.getTransport(),httpIdleTimeoutMs:settings.getHttpIdleTimeoutMs(),cacheWarming:settings.getCacheWarmingMode(),
-      mermaid:settings.getMermaidRenderingMode(),showCacheMissNotices:settings.getSettings().showCacheMissNotices??true};
+      mermaid:settings.getMermaidRenderingMode(),showCacheMissNotices:settings.getSettings().showCacheMissNotices??true,
+      defaultProjectTrust:settings.getDefaultProjectTrust(),doubleEscapeAction:settings.getDoubleEscapeAction(),treeFilterMode:settings.getTreeFilterMode(),
+      anthropicExtraUsage:settings.getWarnings().anthropicExtraUsage!==false};
   }
   setPiChatSetting(change:PiChatSettingChange){
-    const write=this.chatSettingsWrite.then(()=>this.savePiChatSetting(change));
+    return this.queueSettingsWrite(()=>this.savePiChatSetting(change));
+  }
+  private queueSettingsWrite<T>(operation:()=>Promise<T>){
+    const write=this.chatSettingsWrite.then(operation);
     this.chatSettingsWrite=write.then(()=>{},()=>{});
     return write;
   }
@@ -1174,6 +1213,15 @@ export class PiManager {
     }else if(key==='cacheWarming'){
       if(!['off','streaming','idle'].includes(value))throw new Error('Invalid cache warming mode.');
       settings.setCacheWarmingMode(value);
+    }else if(key==='defaultProjectTrust'){
+      if(!['ask','always','never'].includes(value))throw new Error('Invalid default project trust.');
+      settings.setDefaultProjectTrust(value);
+    }else if(key==='doubleEscapeAction'){
+      if(!['tree','fork','none'].includes(value))throw new Error('Invalid double-escape action.');
+      settings.setDoubleEscapeAction(value);
+    }else if(key==='treeFilterMode'){
+      if(!['default','no-tools','user-only','labeled-only','all'].includes(value))throw new Error('Invalid tree filter mode.');
+      settings.setTreeFilterMode(value);
     }else if(key==='mermaid'){
       if(!['off','final','streaming'].includes(value))throw new Error('Invalid Mermaid rendering mode.');
       settings.setMermaidRenderingMode(value);
@@ -1184,22 +1232,26 @@ export class PiManager {
         case 'blockImages':settings.setBlockImages(value);break;
         case 'enableSkillCommands':settings.setEnableSkillCommands(value);break;
         case 'showCacheMissNotices':settings.setShowCacheMissNotices(value);break;
+        case 'anthropicExtraUsage':settings.setWarnings({...settings.getWarnings(),anthropicExtraUsage:value});break;
         default:throw new Error('Unknown Pi setting.');
       }
     }
     await settings.flush();
     const errors=settings.drainErrors();
     if(errors.length)throw new Error(errors.map(item=>item.error.message).join('\n'));
+    const saved=await this.getPiChatSettings();
+    try{await this.reloadChatSettings();}
+    finally{this.options.emit({projectId:'',sessionId:'',type:'pi-settings-changed',payload:{key,settings:saved}});}
+    return saved;
+  }
+  private async reloadChatSettings(){
     this.chatSettingsRevision++;
     const reloads=await Promise.allSettled([...this.runtimes.values()].filter(handle=>handle.status!=='starting').map(async handle=>{
       try{await handle.client.reloadSettings();}
       catch(error){if(this.runtimes.get(handle.sessionId)===handle)throw error;}
     }));
-    const saved=await this.getPiChatSettings();
-    this.options.emit({projectId:'',sessionId:'',type:'pi-settings-changed',payload:{key,settings:saved}});
     const failure=reloads.find(result=>result.status==='rejected');
     if(failure)throw new Error(`Pi setting saved. Could not refresh an open session: ${String(failure.reason)}`);
-    return saved;
   }
 
   async getCompactionConfiguration(projectId?:string){
@@ -1236,13 +1288,18 @@ export class PiManager {
     if(handle&&handle.projectId!==projectId)throw new Error('Session does not belong to this project.');
     return {cwd,parentPath:options.length>2?options[1].savedPath:undefined,saved,
       current:handle?this.clientTrust.get(handle.client)??null:null,
-      needsDecision:saved===null&&!this.trustDecisions.has(this.trustKey(cwd))&&native.hasTrustRequiringProjectResources(cwd)};
+      needsDecision:saved===null&&!this.trustDecisions.has(this.trustKey(cwd))&&native.hasTrustRequiringProjectResources(cwd)
+        &&(await this.chatSettings()).getDefaultProjectTrust()==='ask'};
   }
-  private async ensureProjectTrust(cwd:string,projectId:string,background=false):Promise<boolean>{
+  private ensureProjectTrust(cwd:string,projectId:string,background?:boolean):Promise<boolean>;
+  private ensureProjectTrust(cwd:string,projectId:string,background:boolean,delegateAutomatic:true):Promise<boolean|undefined>;
+  private async ensureProjectTrust(cwd:string,projectId:string,background=false,delegateAutomatic=false):Promise<boolean|undefined>{
     const key=this.trustKey(cwd);const native=await this.trustModule();const store=new native.ProjectTrustStore(this.agentDir);
     const decision=store.getEntry(cwd);if(decision)return decision.decision;
     const previous=this.trustDecisions.get(key);if(previous!==undefined)return previous;
     if(!native.hasTrustRequiringProjectResources(cwd))return true;
+    const fallback=(await this.chatSettings()).getDefaultProjectTrust();
+    if(fallback!=='ask')return delegateAutomatic?undefined:fallback==='always';
     if(background)throw new PreparationNeedsInput();
     const pending=this.trustPrompts.get(key);if(pending)return pending;
     const requestId=crypto.randomUUID();

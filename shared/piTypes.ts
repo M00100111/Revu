@@ -22,6 +22,10 @@ export interface PiChatSettings {
   cacheWarming:'off'|'streaming'|'idle';
   mermaid:'off'|'final'|'streaming';
   showCacheMissNotices:boolean;
+  defaultProjectTrust:'ask'|'always'|'never';
+  doubleEscapeAction:'tree'|'fork'|'none';
+  treeFilterMode:'default'|'no-tools'|'user-only'|'labeled-only'|'all';
+  anthropicExtraUsage:boolean;
 }
 export type PiChatSettingChange={
   [K in keyof PiChatSettings]:{key:K;value:PiChatSettings[K]}
@@ -135,6 +139,8 @@ export interface PiProviderStatus {
 }
 
 export interface PiModelSummary {
+  subscriptionWarning?:string;
+  supportedThinkingLevels?:PiThinkingLevel[];
   provider:string;
   id:string;
   contextWindow:number;
@@ -199,6 +205,7 @@ export interface PiCompactionConfiguration {
 }
 
 export interface PiSessionSnapshot {
+  subscriptionWarning?:{afterEntryId:string|null;text:string};
   sessionId:string;
   projectId:string;
   status:PiRuntimeStatus;
@@ -244,6 +251,8 @@ export interface PiForkResponse {
 }
 
 export interface PiModelDefaults {
+  modelThinkingLevels?:Record<string,PiThinkingLevel>;
+  globalModelThinkingLevels?:Record<string,PiThinkingLevel>;
   provider?:string;
   modelId?:string;
   thinkingLevel:PiThinkingLevel;
@@ -315,6 +324,7 @@ export type PiAgentRequest=
   |{action:'setModel';projectId:string;sessionId:string;provider:string;modelId:string}
   |{action:'setThinkingLevel';projectId:string;sessionId:string;level:PiThinkingLevel}
   |{action:'getModelDefaults';projectId?:string}
+  |{action:'setModelThinkingDefault';projectId:string;sessionId?:string;provider:string;modelId:string;level:PiThinkingLevel|null}
   |{action:'saveModelDefaults';provider:string;modelId:string;thinkingLevel:PiThinkingLevel}
   |{action:'getCompactionConfiguration';projectId?:string}
   |{action:'getPiChatSettings';projectId?:string}

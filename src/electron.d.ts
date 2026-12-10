@@ -24,7 +24,7 @@ interface RevuAgentApi {
   openDiscoveredSession(projectId:string,sessionId:string):Promise<RevuResponse<PiDiscoveredSessionResponse>>;
   newSession(projectId:string):Promise<RevuResponse<PiSessionSnapshot>>;
   latestSession(projectId:string,prepare?:boolean):Promise<RevuResponse<{id:string;ready:boolean}|null>>;
-  prepareNew(projectId:string):Promise<RevuResponse<void>>;
+  prepareNew(projectId:string):Promise<RevuResponse<PiModelSummary|undefined>>;
   abandonNew(projectId:string):Promise<RevuResponse<void>>;
   getSessionInfo(projectId:string,sessionId:string):Promise<RevuResponse<PiSessionInfo>>;
   chooseSessionFolder(projectId:string):Promise<RevuResponse<PiSessionFolderResult|null>>;
@@ -59,6 +59,7 @@ interface RevuAgentApi {
   setModel(projectId:string,sessionId:string,provider:string,modelId:string):Promise<RevuResponse<PiSessionSnapshot>>;
   setThinkingLevel(projectId:string,sessionId:string,level:PiThinkingLevel):Promise<RevuResponse<PiSessionSnapshot>>;
   getModelDefaults(projectId?:string):Promise<RevuResponse<PiModelDefaults>>;
+  setModelThinkingDefault(projectId:string,sessionId:string|undefined,provider:string,modelId:string,level:PiThinkingLevel|null):Promise<RevuResponse<PiModelDefaults>>;
   saveModelDefaults(provider:string,modelId:string,thinkingLevel:PiThinkingLevel):Promise<RevuResponse<void>>;
   getCompactionConfiguration(projectId?:string):Promise<RevuResponse<PiCompactionConfiguration>>;
   getPiChatSettings(projectId?:string):Promise<RevuResponse<PiChatSettings>>;

@@ -43,11 +43,11 @@ test('open Pi session applies image, skill and queue settings to model requests'
   const addr=server.address();assert.ok(addr&&typeof addr==='object');
   await writeFile(join(agentDir,'models.json'),JSON.stringify({providers:{fixture:{
     baseUrl:`http://127.0.0.1:${addr.port}/v1`,api:'openai-completions',apiKey:'fixture',
-    models:[{id:'fixture',name:'Fixture',input:['text','image']}],
+    models:[{id:'fixture',name:'Fixture',input:['text','image']},{id:'reasoner',name:'Reasoner',reasoning:true}],
   }}}));
   const settings=SettingsManager.create(dir,agentDir);
   const client=new RpcClient({cwd:dir,cliPath:join(bundle,'cli.js'),launchCommand:process.platform==='win32'?resolve('.pi-runtime/node/node.exe'):process.execPath,
-    args:['--no-approve','--session-dir',dir,'--provider','fixture','--model','fixture'],env:{PI_CODING_AGENT_DIR:agentDir,PI_OFFLINE:'1',PI_SKIP_VERSION_CHECK:'1'}});
+    args:['--no-approve','--session-dir',dir,'--provider','fixture','--model','fixture'],env:{PI_CODING_AGENT_DIR:agentDir,PI_OFFLINE:'1',PI_SKIP_VERSION_CHECK:'1',ANTHROPIC_API_KEY:'sk-ant-oat-test-fixture'}});
   t.after(async()=>{
     try{await client.stop();}
     finally{server.closeAllConnections();server.close();await rm(dir,{recursive:true,force:true});}
@@ -56,6 +56,23 @@ test('open Pi session applies image, skill and queue settings to model requests'
   const sync=async()=>{await settings.flush();assert.deepEqual(settings.drainErrors(),[]);await client.reloadSettings();};
   settings.setTransport('sse');settings.setHttpIdleTimeoutMs(30000);settings.setCacheWarmingMode('off');await sync();
   assert.equal((await client.getCacheWarmingInfo()).mode,'off');
+  const models=await client.getAvailableModels();
+  const fixture=models.find((m:{id:string})=>m.id==='fixture');
+  assert.deepEqual(fixture.supportedThinkingLevels,['off']);
+  assert.equal(fixture.subscriptionWarning,undefined);
+  const anthropic=models.find((m:{provider:string})=>m.provider==='anthropic');
+  assert.match(anthropic.subscriptionWarning,/extra usage/);
+  await client.setModel('anthropic',anthropic.id);
+  const warning=(await client.getState()).subscriptionWarning;
+  assert.equal(warning.text,anthropic.subscriptionWarning);
+  assert.deepEqual((await client.getState()).subscriptionWarning,warning);
+  settings.setWarnings({anthropicExtraUsage:false});await sync();
+  assert.equal((await client.getState()).subscriptionWarning,undefined);
+  await client.setModel('fixture','reasoner');
+  settings.setDefaultThinkingLevel('low');settings.setModelThinkingLevel('fixture','reasoner','high');await sync();
+  assert.equal((await client.getState()).thinkingLevel,'high');
+  settings.removeModelThinkingLevel('fixture','reasoner');await sync();assert.equal((await client.getState()).thinkingLevel,'low');
+  await client.setModel('fixture','fixture');
   const skill=async()=>(await client.getCommands()).find((cmd:{name:string})=>cmd.name==='skill:fixture');
   assert.equal((await skill()).hiddenFromMenu,false);
   const readImage=async()=>{

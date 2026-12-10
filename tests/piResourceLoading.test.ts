@@ -29,6 +29,21 @@ function fixture(client:{start:()=>Promise<void>;stop:()=>Promise<void>;getAvail
   return manager;
 }
 
+test('automatic project trust is a fallback and switching back to Ask prompts again',async()=>{
+  let fallback='always',saved:null|{decision:boolean}=null,request='';
+  const manager=new Manager({resolveProject:id=>({id,root:process.cwd()}),emit:event=>{if(event.type==='trust-request')request=(event.payload as {id:string}).id;}});
+  Object.assign(manager,{trustModule:async()=>({ProjectTrustStore:class{getEntry(){return saved;}},
+    hasTrustRequiringProjectResources:()=>true,getProjectTrustOptions:()=>[]}),chatSettings:async()=>({getDefaultProjectTrust:()=>fallback})});
+  const resolveTrust=(manager as unknown as {ensureProjectTrust:(cwd:string,id:string,background?:boolean,delegate?:boolean)=>Promise<boolean|undefined>}).ensureProjectTrust.bind(manager);
+  assert.equal(await resolveTrust(process.cwd(),'p'),true);
+  assert.equal(await resolveTrust(process.cwd(),'p',true,true),undefined);
+  fallback='never';assert.equal(await resolveTrust(process.cwd(),'p'),false);
+  saved={decision:true};assert.equal(await resolveTrust(process.cwd(),'p',true,true),true);
+  saved=null;fallback='ask';
+  const pending=resolveTrust(process.cwd(),'p');await setImmediate();assert.ok(request);
+  await manager.respondProjectTrust(request,null);assert.equal(await pending,false);
+});
+
 test('failed model discovery closes its temporary client and does not block later runtime switches',async()=>{
   let stopped=0;
   const manager=fixture({start:async()=>{throw new Error('Startup failed');},stop:async()=>{stopped++;}});

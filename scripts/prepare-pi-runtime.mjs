@@ -81,6 +81,28 @@ async function preparePiApp(){
       'case"reload_settings":{const s=session.settingsManager,timeout=s.getHttpIdleTimeoutMs(),warming=s.getCacheWarmingMode();await s.reload();session.agent.steeringMode=s.getSteeringMode();session.agent.followUpMode=s.getFollowUpMode();session.agent.transport=s.getTransport();if(timeout!==s.getHttpIdleTimeoutMs())configureHttpDispatcher(s.getHttpIdleTimeoutMs());if(warming!==s.getCacheWarmingMode())session._cacheWarmer?.onModeChanged();return success(id,"reload_settings")}case"reload_resources":{if(session.isStreaming||session.isCompacting||session.isBashRunning)throw new Error("Wait for the session to finish before reloading.");await session.reload();return success(id,"reload_resources")}', 'RPC settings and resource reload');
     source=replaceOnce(source,'return success(id,"get_entries",{entries:entries2,leafId:sessionManager.getLeafId()})',
       'const branch=sessionManager.getBranch().filter(e=>e.type==="message"&&e.message?.role==="assistant"?e.message.usage?.cost:e.type==="usage"&&e.kind==="cache_warm"?e.usage:true);const misses=collectCacheMisses(branch,session.modelRuntime);return success(id,"get_entries",{entries:entries2.map(e=>misses.has(e.message)?{...e,cacheMiss:misses.get(e.message)}:e),leafId:sessionManager.getLeafId()})','cache diagnostics for each model call');
+    source=replaceOnce(source,'async function runRpcMode(',
+      `async function revuAnthropicWarning(session){
+        if(session.settingsManager.getWarnings().anthropicExtraUsage===false)return;
+        try{
+          const runtime=session.modelRuntime;
+          if((await runtime.checkAuth("anthropic"))?.type==="oauth"||isAnthropicSubscriptionAuthKey((await runtime.getAuth("anthropic"))?.auth.apiKey))return ANTHROPIC_SUBSCRIPTION_AUTH_WARNING;
+        }catch{}
+      }async function runRpcMode(`,'subscription warning check inside Pi');
+    source=replaceOnce(source,'return success(id,"get_available_models",{models})',
+      'const warning=models.some(m=>m.provider==="anthropic")?await revuAnthropicWarning(session):void 0;return success(id,"get_available_models",{models:models.map(model=>({...model,subscriptionWarning:model.provider==="anthropic"?warning:void 0,supportedThinkingLevels:model.reasoning?getSupportedThinkingLevels(model):["off"]}))})','supported levels and subscription notices in model picker');
+    source=replaceOnce(source,'warming=s.getCacheWarmingMode();await s.reload();',
+      'warming=s.getCacheWarmingMode(),m=session.model,oldLevel=m&&s.getModelThinkingLevel(m.provider,m.id);await s.reload();if(m&&session.model===m){const level=s.getModelThinkingLevel(m.provider,m.id);if(oldLevel!==level)session.setThinkingLevel(level??s.getDefaultThinkingLevel()??DEFAULT_THINKING_LEVEL)}','apply changed thinking default to current model');
+    source=replaceOnce(source,'case"get_state":{let state2={model:session.model,',
+      `case"get_state":{
+        const showWarning=session.settingsManager.getWarnings().anthropicExtraUsage!==false;
+        const model=session.model,sessionId=session.sessionId;
+        if(showWarning&&model?.provider==="anthropic"&&session.revuSubscriptionWarning?.sessionId!==sessionId){
+          const text=await revuAnthropicWarning(session);
+          if(text&&session.sessionId===sessionId&&session.model===model)session.revuSubscriptionWarning={sessionId,notice:{afterEntryId:session.sessionManager.getLeafId(),text}};
+        }
+        let state2={projectTrusted:session.settingsManager.isProjectTrusted(),subscriptionWarning:showWarning&&session.revuSubscriptionWarning?.sessionId===sessionId?session.revuSubscriptionWarning.notice:void 0,model:session.model,`,
+      'Anthropic subscription usage warning');
     source=replaceOnce(source,'read:{autoResizeImages},bash:{commandPrefix:shellCommandPrefix',
       'read:{autoResizeImages,getAutoResizeImages:()=>this.settingsManager.getImageAutoResize()},bash:{commandPrefix:shellCommandPrefix','live image resize setting');
     source=replaceOnce(source,'processImage(buffer,mimeType,{autoResizeImages,resizeOptions:ctx?.model',

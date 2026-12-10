@@ -24,13 +24,14 @@ app.once('browser-window-created',(_event,win)=>{
       const chat='[...document.querySelectorAll(".settings-categories button")].find(b=>b.textContent==="Chat")';
       await waitFor(chat);await run(chat+'.click()');
       const section='document.querySelector(\'section[aria-label="Pi settings"]\')';
-      await waitFor(section+'?.querySelectorAll(".setting-row").length===10');
+      await waitFor(section+'?.querySelectorAll(".setting-row").length===14');
       assert.equal(await run(section+'.previousElementSibling.querySelector("h2").textContent'),'Input toolbar');
       const rows=[
         ['Auto-resize images','True','False'],['Block images','False','True'],['Skill commands','True','False'],
         ['Steering mode','one-at-a-time','all'],['Follow-up mode','one-at-a-time','all'],
         ['Transport','auto','websocket-cached'],['HTTP idle timeout','5 min','disabled'],['Cache warming','streaming','idle'],
         ['Mermaid diagrams','streaming','final'],['Cache miss notices','True','False'],
+        ['Default project trust','Ask','Never trust'],['Double-escape action','tree','fork'],['Tree filter mode','default','user-only'],
       ];
       for(const [name,initial,target] of rows){
         const group=section+'.querySelector('+JSON.stringify('[role="group"][aria-label="'+name+'"]')+')';
@@ -39,14 +40,22 @@ app.once('browser-window-created',(_event,win)=>{
         await run('[...'+group+'.querySelectorAll("button")].find(b=>b.textContent==='+JSON.stringify(target)+').click()');
         await waitFor(selected+'==='+JSON.stringify(target)+'&&!'+group+'.querySelector("button").disabled');
       }
+      await run('[...'+section+'.querySelectorAll("button")].find(b=>b.textContent==="Configure").click()');
+      const warning='document.querySelector(\'dialog[aria-label="Warnings"] [aria-label="Anthropic extra usage"]\')';
+      await waitFor(warning);
+      assert.equal(await run(warning+'.querySelector(\'[aria-pressed="true"]\').textContent'),'True');
+      await run(warning+'.querySelector("button").click()');
+      await waitFor(warning+'.querySelector(\'[aria-pressed="true"]\').textContent==="False"');
       assert.deepEqual(JSON.parse(readFileSync(file,'utf8')),{
         theme:'light',images:{autoResize:false,blockImages:true},enableSkillCommands:false,steeringMode:'all',followUpMode:'all',
         transport:'websocket-cached',httpIdleTimeoutMs:0,cacheWarming:'idle',markdown:{mermaid:'final'},showCacheMissNotices:false,
+        defaultProjectTrust:'never',doubleEscapeAction:'fork',treeFilterMode:'user-only',warnings:{anthropicExtraUsage:false},
       });
       const saved=await run('window.revu.agent.getPiChatSettings()');
       assert.deepEqual(saved.value,{autoResizeImages:false,blockImages:true,enableSkillCommands:false,steeringMode:'all',followUpMode:'all',
-        transport:'websocket-cached',httpIdleTimeoutMs:0,cacheWarming:'idle',mermaid:'final',showCacheMissNotices:false});
-      console.log('Ten Chat settings passed UI, IPC and persistence checks.');app.exit(0);
+        transport:'websocket-cached',httpIdleTimeoutMs:0,cacheWarming:'idle',mermaid:'final',showCacheMissNotices:false,
+        defaultProjectTrust:'never',doubleEscapeAction:'fork',treeFilterMode:'user-only',anthropicExtraUsage:false});
+      console.log('Chat settings and warning dialog passed UI, IPC and persistence checks.');app.exit(0);
     }catch(error){console.error(error);app.exit(1);}
   });
 });

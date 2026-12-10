@@ -130,7 +130,7 @@ contextBridge.exposeInMainWorld('revu',{
     openDiscoveredSession:(projectId:string,sessionId:string)=>agentInvoke<PiDiscoveredSessionResponse>({action:'openDiscoveredSession',projectId,sessionId}),
     newSession:(projectId:string)=>agentInvoke<PiSessionSnapshot>({action:'newSession',projectId}),
     latestSession:(projectId:string,prepare=true)=>agentInvoke<{id:string;ready:boolean}|null>({action:'latestSession',projectId,prepare}),
-    prepareNew:(projectId:string)=>agentInvoke<void>({action:'prepareNew',projectId}),
+    prepareNew:(projectId:string)=>agentInvoke<PiModelSummary|undefined>({action:'prepareNew',projectId}),
     abandonNew:(projectId:string)=>agentInvoke<void>({action:'abandonNew',projectId}),
     getSessionInfo:(projectId:string,sessionId:string)=>agentInvoke<PiSessionInfo>({action:'getSessionInfo',projectId,sessionId}),
     chooseSessionFolder:(projectId:string)=>agentInvoke<PiSessionFolderResult|null>({action:'chooseSessionFolder',projectId}),
@@ -171,6 +171,8 @@ contextBridge.exposeInMainWorld('revu',{
     setThinkingLevel:(projectId:string,sessionId:string,level:PiThinkingLevel)=>
       agentInvoke<PiSessionSnapshot>({action:'setThinkingLevel',projectId,sessionId,level}),
     getModelDefaults:(projectId?:string)=>agentInvoke<PiModelDefaults>({action:'getModelDefaults',projectId}),
+    setModelThinkingDefault:(projectId:string,sessionId:string|undefined,provider:string,modelId:string,level:PiThinkingLevel|null)=>
+      agentInvoke<PiModelDefaults>({action:'setModelThinkingDefault',projectId,sessionId,provider,modelId,level}),
     saveModelDefaults:(provider:string,modelId:string,thinkingLevel:PiThinkingLevel)=>
       agentInvoke<void>({action:'saveModelDefaults',provider,modelId,thinkingLevel}),
     getCompactionConfiguration:(projectId?:string)=>agentInvoke<PiCompactionConfiguration>({action:'getCompactionConfiguration',projectId}),
