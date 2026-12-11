@@ -17,7 +17,7 @@ function Choice<T extends string|number>({label,description,value,options,disabl
   label:string;description:string;value:T;options:readonly T[];disabled:boolean;onChange:(value:T)=>void;optionLabel?:(option:T)=>string;
 }){
   const timeoutLabels:Record<number,string>={0:'disabled',30000:'30 sec',60000:'1 min',120000:'2 min',300000:'5 min'};
-  return <div className="setting-row"><span><strong>{label}</strong><small>{description}</small></span>
+  return <div className="setting-row setting-choice-row"><span><strong>{label}</strong><small>{description}</small></span>
     <div className="setting-options" role="group" aria-label={label}>{options.map(option=><button key={option} type="button"
       disabled={disabled} aria-pressed={value===option} className={value===option?'active':''} onClick={()=>onChange(option)}>
       {optionLabel?optionLabel(option):typeof option==='number'?timeoutLabels[option]:option}</button>)}</div></div>;
@@ -79,11 +79,13 @@ export default function PiSettings(){
       <Choice label="Tree filter mode" description="Default filter when opening /tree" disabled={saving}
         value={settings.treeFilterMode} options={['default','no-tools','user-only','labeled-only','all'] as const} onChange={value=>void save({key:'treeFilterMode',value})}/>
       <div className="setting-row"><span><strong>Warnings</strong><small>Enable or disable individual warnings</small></span>
-        <div className="setting-options"><button type="button" aria-haspopup="dialog" onClick={()=>setWarningsOpen(true)}>Configure</button></div></div>
+        <button type="button" className="settings-action" aria-haspopup="dialog" onClick={()=>setWarningsOpen(true)}>Configure</button></div>
       {warningsOpen&&<GitDialog title="Warnings" size="form" onClose={()=>setWarningsOpen(false)}>
-        <BooleanSetting label="Anthropic extra usage" description="Warn when Anthropic subscription auth may use paid extra usage"
-          labels={['False','True']} disabled={saving} value={settings.anthropicExtraUsage} onChange={value=>void save({key:'anthropicExtraUsage',value})}/>
-        {error&&<p className="command-dialog-error" role="alert">{error}</p>}
+        <div className="warnings-dialog-body">
+          <BooleanSetting label="Anthropic extra usage" description="Warn when Anthropic subscription auth may use paid extra usage"
+            labels={['False','True']} disabled={saving} value={settings.anthropicExtraUsage} onChange={value=>void save({key:'anthropicExtraUsage',value})}/>
+          {error&&<p className="command-dialog-error" role="alert">{error}</p>}
+        </div>
       </GitDialog>}
     </>}
     {error&&<p className="command-dialog-error" role="alert">{error}</p>}

@@ -665,9 +665,11 @@ function ModelDialog({projectId,sessionId,onClose,onChanged,notify}:{projectId:s
   const [defaults,setDefaults]=useState<PiModelDefaults>({thinkingLevel:'medium'});const [savedDefaults,setSavedDefaults]=useState<PiModelDefaults>({thinkingLevel:'medium'});
   const [compaction,setCompaction]=useState<PiCompactionConfiguration>({enabled:true,reserveTokens:0,keepRecentTokens:0,modelOverrides:{}});
   const [savedCompaction,setSavedCompaction]=useState<PiCompactionConfiguration>({enabled:true,reserveTokens:0,keepRecentTokens:0,modelOverrides:{}});
-  const [overrideOpen,setOverrideOpen]=useState(false);const [overrideModel,setOverrideModel]=useState('');const [overrideReserve,setOverrideReserve]=useState('');const [overrideKeep,setOverrideKeep]=useState('');
+  const [overrideDialog,setOverrideDialog]=useState<'thinking'|'compaction'|null>(null);const [overrideModel,setOverrideModel]=useState('');const [overrideReserve,setOverrideReserve]=useState('');const [overrideKeep,setOverrideKeep]=useState('');
   const [thinkingModel,setThinkingModel]=useState('');const [thinkingLevel,setOverrideLevel]=useState<PiThinkingLevel|null>(null);
   const globalLevels=savedDefaults.globalModelThinkingLevels??{};
+  const thinkingEntries=Object.entries(globalLevels);
+  const savedThinkingLevel=globalLevels[thinkingModel.replace('\u0000','/')];
   const thinkingModelInfo=models.find(model=>modelValue(model.provider,model.id)===thinkingModel);
   const chooseThinkingModel=(value:string)=>{
     setThinkingModel(value);setOverrideLevel(globalLevels[value.replace('\u0000','/')]??null);
@@ -676,7 +678,9 @@ function ModelDialog({projectId,sessionId,onClose,onChanged,notify}:{projectId:s
     setBusy(true);
     try{
       const saved=await window.revu.agent.setModelThinkingDefault(projectId,sessionId,provider,id,level).then(unwrap);
-      setSavedDefaults(saved);setThinkingModel('');setOverrideLevel(null);onChanged();
+      setSavedDefaults(saved);
+      if(thinkingModel===modelValue(provider,id)){setThinkingModel('');setOverrideLevel(null);}
+      onChanged();
     }catch(error){notify('error',errorMessage(error));}finally{setBusy(false);}
   };
   const [busy,setBusy]=useState(false);
@@ -708,8 +712,7 @@ function ModelDialog({projectId,sessionId,onClose,onChanged,notify}:{projectId:s
     if(overrideReserve!=='')next.reserveTokens=Number(overrideReserve);if(overrideKeep!=='')next.keepRecentTokens=Number(overrideKeep);
     setCompaction(value=>({...value,modelOverrides:{...value.modelOverrides,[key]:next}}));setOverrideModel('');setOverrideReserve('');setOverrideKeep('');};
   const clearOverride=()=>{setOverrideModel('');setOverrideReserve('');setOverrideKeep('');};
-  const overrideCount=Object.keys(compaction.modelOverrides).length;
-  const overrideSummary=overrideCount===0?'None':overrideCount===1?'1 model':`${overrideCount} models`;
+  const overrideSummary=(count:number)=>count===0?'None':count===1?'1 model':`${count} models`;
   const overrideKey=overrideModel?overrideModel.split('\u0000').join('/'):'';
   const overrideEditing=!!overrideKey&&!!compaction.modelOverrides[overrideKey];
   const selected=providers.find(item=>item.id===selectedProvider);
@@ -737,26 +740,36 @@ function ModelDialog({projectId,sessionId,onClose,onChanged,notify}:{projectId:s
             <label><span>Thinking</span><AgentSelect value={defaults.thinkingLevel} groups={thinkingGroups} placement="up" align="end" placeholder="Select level"
               onChange={value=>setDefaults(current=>({...current,thinkingLevel:value as PiThinkingLevel}))}/></label></div>
         </section>
-        <section className="model-section"><div className="model-section-heading"><div><h3>Default thinking level per model</h3><p>Override the default thinking level for specific models.</p></div><div className="model-section-actions">
-          {thinkingModelInfo&&thinkingLevel&&thinkingLevel!==globalLevels[thinkingModel.replace('\u0000','/')]&&<button className="save" disabled={busy} onClick={()=>void writeThinkingOverride(thinkingModelInfo.provider,thinkingModelInfo.id,thinkingLevel)}>Save</button>}</div></div>
-          <div className="model-default-grid"><label><span>Model</span><AgentSelect value={thinkingModel||undefined} groups={modelGroups(models)} placeholder={models.length?'Select model':'No models available'} onChange={chooseThinkingModel}/></label>
-            <label><span>Thinking</span><AgentSelect value={thinkingLevel??undefined} groups={[{options:(thinkingModelInfo?.supportedThinkingLevels??[]).map(level=>({value:level,label:level}))}]}
-              placeholder="Select level" onChange={value=>setOverrideLevel(value as PiThinkingLevel)}/></label></div>
-          {Object.entries(globalLevels).map(([key,level])=><div className="model-override-row" key={key}><span className="model-override-model">{key}</span><span>{level}</span>
-            <button type="button" className="model-override-delete" disabled={busy} onClick={()=>{const at=key.indexOf('/');void writeThinkingOverride(key.slice(0,at),key.slice(at+1),null);}}>Clear override</button></div>)}
-        </section>
+        <section className="model-section"><div className="model-section-heading model-thinking-heading"><div><h3>Default thinking level per model</h3><p>Override the default thinking level for specific models.</p></div>
+          <button type="button" className="model-overrides-trigger" aria-haspopup="dialog" aria-label={`Default thinking level per model, ${overrideSummary(thinkingEntries.length)}`}
+            onClick={()=>{chooseThinkingModel('');setOverrideDialog('thinking');}}><span>{overrideSummary(thinkingEntries.length)}</span><Icon name="right" size={11}/></button>
+        </div></section>
         <section className="model-section"><div className="model-section-heading"><div><h3>Context Compaction</h3><p>Global settings applied across Pi sessions.</p></div><div className="model-section-actions">
             {compactionDirty&&<button className="save" disabled={busy||!compactionValid} onClick={()=>void saveCompaction()}>Save</button>}</div></div>
           <div className="model-compaction-grid"><label><span>Auto Compact</span><div className="model-setting-switch" role="group" aria-label="Auto Compact"><button className={compaction.enabled?'active':''} onClick={()=>setCompaction(value=>({...value,enabled:true}))}>On</button><button className={!compaction.enabled?'active':''} onClick={()=>setCompaction(value=>({...value,enabled:false}))}>Off</button></div></label>
-            <div className="model-compaction-action"><span>Model Overrides</span><button type="button" className="model-overrides-trigger" onClick={()=>setOverrideOpen(true)}><span>{overrideSummary}</span><Icon name="right" size={11}/></button></div>
+            <div className="model-compaction-action"><span>Model Overrides</span><button type="button" className="model-overrides-trigger" onClick={()=>setOverrideDialog('compaction')}><span>{overrideSummary(Object.keys(compaction.modelOverrides).length)}</span><Icon name="right" size={11}/></button></div>
             <label><span>Reserve Tokens</span><input type="number" min="0" step="1" value={compaction.reserveTokens} onChange={event=>setCompaction(value=>({...value,reserveTokens:Number(event.target.value)}))}/></label>
             <label><span>Keep Recent Tokens</span><input type="number" min="0" step="1" value={compaction.keepRecentTokens} onChange={event=>setCompaction(value=>({...value,keepRecentTokens:Number(event.target.value)}))}/></label></div>
         </section>
       </div>
     </section>
-    {overrideOpen&&<div className="agent-nested-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setOverrideOpen(false);}}><section className="agent-chat-modal model-overrides-dialog" role="dialog" aria-modal="true" aria-label="Compaction Model Overrides">
-      <header><strong>Model Overrides</strong><button className="agent-icon-button" onClick={()=>setOverrideOpen(false)} aria-label="Close"><Icon name="close" size={14}/></button></header>
-      <div className="model-overrides-content"><div className="model-override-editor"><span>Model</span><AgentSelect value={overrideModel} groups={modelGroups(models)} placeholder="Select model" onChange={setOverrideModel}/>
+    {overrideDialog&&<div className="agent-nested-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setOverrideDialog(null);}}><section className="agent-chat-modal model-overrides-dialog" role="dialog" aria-modal="true" aria-label={overrideDialog==='thinking'?'Default thinking level per model':'Compaction Model Overrides'}>
+      <header><strong>{overrideDialog==='thinking'?'Default thinking level per model':'Model Overrides'}</strong><button className="agent-icon-button" onClick={()=>setOverrideDialog(null)} aria-label="Close"><Icon name="close" size={14}/></button></header>
+      {overrideDialog==='thinking'?<div className="model-overrides-content model-thinking-overrides">
+        <div className="model-override-editor"><span>Model</span><AgentSelect ariaLabel="Model" disabled={busy} value={thinkingModel||undefined} groups={modelGroups(models)} placeholder={models.length?'Select model':'No models available'} onChange={chooseThinkingModel}/>
+          <span>Thinking</span><AgentSelect ariaLabel="Thinking" disabled={busy||!thinkingModelInfo} value={thinkingLevel??undefined} groups={[{options:(thinkingModelInfo?.supportedThinkingLevels??[]).map(level=>({value:level,label:level}))}]}
+            placeholder="Select level" onChange={value=>setOverrideLevel(value as PiThinkingLevel)}/>
+          <div className="model-override-actions">{thinkingModel&&<button type="button" className="model-override-cancel" disabled={busy} onClick={()=>chooseThinkingModel('')}>Cancel</button>}
+            <button type="button" className="agent-primary" disabled={busy||!thinkingModelInfo||!thinkingLevel||thinkingLevel===savedThinkingLevel}
+              onClick={()=>{if(thinkingModelInfo&&thinkingLevel)void writeThinkingOverride(thinkingModelInfo.provider,thinkingModelInfo.id,thinkingLevel);}}>{savedThinkingLevel?'Update':'Add'}</button></div>
+        </div>
+        <div className="model-override-list">{thinkingEntries.length?thinkingEntries.map(([key,level])=>{
+          const separator=key.indexOf('/'),provider=key.slice(0,separator),id=key.slice(separator+1);
+          return <div className="model-override-row" key={key}><span className="model-override-model">{key}</span><span className="model-override-value">{level}</span>
+            <button type="button" className="model-override-update" disabled={busy||!models.some(model=>model.provider===provider&&model.id===id)} onClick={()=>chooseThinkingModel(modelValue(provider,id))}>Edit</button>
+            <button type="button" className="model-override-delete" disabled={busy} onClick={()=>void writeThinkingOverride(provider,id,null)}>Clear override</button></div>;
+        }):<p className="agent-empty">No model overrides.</p>}</div>
+      </div>:<div className="model-overrides-content"><div className="model-override-editor"><span>Model</span><AgentSelect value={overrideModel} groups={modelGroups(models)} placeholder="Select model" onChange={setOverrideModel}/>
         <span>Reserve Tokens</span><input type="number" min="0" step="1" value={overrideReserve} onChange={event=>setOverrideReserve(event.target.value)}/>
         <span>Keep Recent Tokens</span><input type="number" min="0" step="1" value={overrideKeep} onChange={event=>setOverrideKeep(event.target.value)}/>
         <div className="model-override-actions">{overrideModel&&<button type="button" className="model-override-cancel" onClick={clearOverride}>Cancel</button>}<button type="button" className="agent-primary" disabled={!overrideModel||(!overrideReserve&&!overrideKeep)||(!overrideReserve?false:!validInteger(Number(overrideReserve)))||(!overrideKeep?false:!validInteger(Number(overrideKeep)))} onClick={saveOverride}>{overrideEditing?'Update':'Add'}</button></div></div>
@@ -764,6 +777,7 @@ function ModelDialog({projectId,sessionId,onClose,onChanged,notify}:{projectId:s
           <span className="model-override-value">Reserve Tokens: {value.reserveTokens??'Inherit'}</span><span className="model-override-value">Keep Recent Tokens: {value.keepRecentTokens??'Inherit'}</span>
           <button type="button" className="model-override-update" onClick={()=>editOverride(key)}>Update</button>
           <button type="button" className="model-override-delete" title="Delete override" aria-label={`Delete ${key} override`} onClick={()=>setCompaction(current=>{const modelOverrides={...current.modelOverrides};delete modelOverrides[key];return {...current,modelOverrides};})}>Delete</button></div>):<p className="agent-empty">No model overrides.</p>}</div></div>
+      }
     </section></div>}
   </div>;
 }

@@ -313,12 +313,12 @@ kbd { font: inherit; border: 1px solid var(--border); border-radius: 3px; paddin
 .settings-categories button { width: 100%; padding: 9px 12px; border-radius: 4px; text-align: left; font-size: 13px; }
 .settings-categories button:hover, .settings-categories button.active { background: var(--active); }
 .settings-main { overflow: auto; }
-.settings-content { width: min(720px,100%); padding: 42px 48px; }
+.settings-content { width: min(960px,100%); padding: 42px 48px; }
 .settings-content h1 { margin: 0 0 30px; font-size: 24px; font-weight: 500; }
 .chat-toolbar-settings h2 { margin: 28px 0 0; font-size: 16px; font-weight: 500; }
 .settings-title-row { display: flex; align-items: baseline; justify-content: space-between; }
-.settings-title-row button { padding: 5px 10px; border: 1px solid var(--border); border-radius: 4px; font-size: 11px; }
-.settings-title-row button:hover { background: var(--hover); }
+.settings-title-row button, .settings-action { padding: 5px 10px; border: 1px solid var(--border); border-radius: 4px; font-size: 11px; }
+.settings-title-row button:hover, .settings-action:hover:enabled { background: var(--hover); }
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 30px; padding: 18px 0; border-bottom: 1px solid var(--border); }
 .setting-row span { display: grid; gap: 7px; }
 .setting-row strong { font-size: 13px; font-weight: 500; }
@@ -333,6 +333,12 @@ kbd { font: inherit; border: 1px solid var(--border); border-radius: 3px; paddin
 .setting-row .setting-number-input { width: 76px; }
 .font-preview { margin-top: 24px; padding: 18px; overflow: auto; border: 1px solid var(--border); border-radius: 5px; background: var(--panel); white-space: nowrap; }
 .setting-options { display: flex; padding: 2px; border: 1px solid var(--border); border-radius: 5px; }
+.setting-choice-row { flex-wrap: wrap; row-gap: 10px; }
+.setting-choice-row > span { flex: 1 1 220px; }
+.setting-choice-row > .setting-options { width: max-content; max-width: 100%; flex-wrap: wrap; }
+.setting-choice-row button { white-space: nowrap; }
+.warnings-dialog-body { padding: 0 20px; }
+.warnings-dialog-body .setting-row { border-bottom: 0; }
 .setting-options button { padding: 5px 10px; border-radius: 3px; color: var(--muted); font-size: 11px; }
 .setting-options button.active { background: var(--active); color: var(--text); }
 .setting-options button.active[data-option="on"] { background: #000; color: #fff; }
@@ -927,3 +933,9 @@ kbd { font: inherit; border: 1px solid var(--border); border-radius: 3px; paddin
 .agent-extension-input > footer { flex-shrink:0; justify-content:flex-end; }
 .agent-extension-navigation { display:flex; align-items:center; gap:4px; margin-right:auto; }
 .session-menu-project { padding: 6px 8px 2px; color: var(--muted); font-size: 11px; font-weight: 600; overflow-wrap: anywhere; }
+.model-section-heading.model-thinking-heading { align-items: center; margin-bottom: 0; }
+.model-thinking-heading > div:first-child { flex-direction: column; align-items: flex-start; gap: 4px; }
+.model-thinking-heading p { white-space: normal; }
+.model-thinking-heading .model-overrides-trigger { flex: none; }
+.model-thinking-overrides .model-override-editor { grid-template-columns: auto minmax(0,1fr) auto minmax(100px,.5fr) auto; }
+.model-thinking-overrides .model-override-row { grid-template-columns: minmax(0,1.5fr) minmax(0,1fr) auto auto; }
