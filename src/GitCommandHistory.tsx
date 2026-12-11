@@ -102,7 +102,7 @@ export default function GitCommandHistory({projectId,root,limit}:{projectId:stri
       <header className="git-command-heading"><code>{pinned.command}</code><CommandStatus status={pinned.status}/></header><GitOutput record={pinned} key={pinned.id}/>
     </section>}
     {open && <GitDialog title="Git Command History" size="wide" onClose={()=>setOpen(false)}
-      headerAction={<button className="icon-button git-history-filter" aria-label="Show automatic commands" aria-pressed={showAuto}
+      headerAction={<button className="icon-button git-command-history-filter" aria-label="Show automatic commands" aria-pressed={showAuto}
         title={showAuto?'Hide automatic commands':'Show automatic commands'} onClick={()=>setShowAuto(value=>!value)}>
         <Icon name="gitFilter" size={15}/>
       </button>}>

@@ -78,8 +78,8 @@ dialog.agent-modal.git-dialog:is([data-size="reset"],[data-size="merge"],[data-s
 }
 .git-dialog .model-setting-switch > button:hover:enabled:not(.active) { background: var(--active); color: var(--text); }
 .git-history-list,.git-config-body { min-height: 0; overflow-y: auto; }
-.git-history-filter { margin-left: auto; margin-right: 4px; }
-.git-history-filter[aria-pressed="true"] { color: var(--text); }
+.git-command-history-filter { margin-left: auto; margin-right: 4px; }
+.git-command-history-filter[aria-pressed="true"] { color: var(--text); }
 .git-command-row + .git-command-row { border-top: 1px solid var(--border); }
 .git-command-summary { display: flex; width: 100%; min-height: 38px; align-items: center; gap: 9px; padding: 0 14px; text-align: left; }
 .git-command-summary[aria-expanded="false"] > .app-icon { transform: rotate(-90deg); }
