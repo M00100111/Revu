@@ -7,6 +7,7 @@ import type {GitIntegrationAction,GitOperationKind} from '../shared/gitIntegrati
 import {currentHead,git} from '../server/git';
 import {inspectGitOperation,readGitOperation,runGitIntegration} from '../server/gitIntegration';
 import {GitPageService} from '../server/gitPage';
+import type {GitCommandRecord} from '../shared/gitPage';
 
 const environment={GIT_EDITOR:'true',GIT_SEQUENCE_EDITOR:'true',GIT_MERGE_AUTOEDIT:'no',GIT_TERMINAL_PROMPT:'0',LC_ALL:'C'};
 async function fixture(work:(root:string,dir:string)=>Promise<void>){
@@ -38,6 +39,23 @@ async function control(root:string,type:'abort'|'continue',kind:GitOperationKind
   assert.equal(operation?.kind,kind);
   return run(root,{type,kind,operationId:operation!.id});
 }
+
+test('Merge execution reports readable file names and records a preflight failure if the selected branch disappears',()=>fixture(async(root,dir)=>{
+  const events:GitCommandRecord[]=[];
+  const service=new GitPageService(join(dir,'history.json'),record=>events.push({...record}));
+  await git(root,['switch','-qc','topic']);
+  await change(root,'file','文件.txt');
+  await git(root,['switch','-q','main']);
+  const result=await service.integration(root,{type:'merge',mode:'default',target:'topic'},'selected-merge');
+  assert.equal(result.view,'History');
+  const merge=events.filter(record=>record.executionId==='selected-merge');
+  assert.equal(merge[0].status,'Running');
+  assert.match(merge.at(-1)!.output,/文件\.txt/);
+  await assert.rejects(service.integration(root,{type:'merge',mode:'default',target:'removed'},'removed-merge'),/unavailable/i);
+  const skipped=events.filter(record=>record.executionId==='removed-merge');
+  assert.deepEqual(skipped.map(record=>record.status),['Failed']);
+  assert.match(skipped[0].output,/did not start.*unavailable/);
+}));
 
 test('Pull and Merge distinguish fast-forward, divergence and unchanged HEAD; With Commit creates a merge commit',()=>fixture(async(root,dir)=>{
   const remote=join(dir,'remote.git');

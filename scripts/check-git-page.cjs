@@ -91,6 +91,21 @@ const close = async win => {
   await click(win, dialog + ' button[aria-label="Close"]');
   await until(async () => !(await has(win, dialog)), 'dialog closed');
 };
+async function checkExecution(win, title, expected, closeLabel = 'Close') {
+  const selector = 'dialog[aria-label="'+title+' output"]';
+  await until(() => has(win, selector+' .git-execution-list[aria-busy="false"]'), title+' execution finished');
+  const entries = await evaluate(win, css => [...document.querySelectorAll(css+' .git-execution-entry')].map(entry => ({
+    command: entry.querySelector('code').textContent,
+    status: entry.querySelector('[data-status]').textContent,
+    time: entry.querySelector('time')?.dateTime,
+    output: entry.querySelector('.git-command-output').innerText,
+  })), selector);
+  assert.deepEqual(entries.map(entry => entry.status), expected);
+  assert.ok(entries.every(entry => entry.time && entry.command.startsWith('git ')));
+  if (closeLabel === 'Close') await click(win, selector+' [aria-label="Close"]');
+  else await click(win, selector+' button', closeLabel);
+  return entries;
+}
 const chooseProject = async (win, name) => {
   await click(win, sidebar + ' .project-dropdown-trigger');
   await click(win, '[role=option]', name);
@@ -107,89 +122,49 @@ async function clickAt(mouse, point, clickCount) {
     await mouse.sendCommand('Input.dispatchMouseEvent',{type,button:'left',clickCount,...point});
 }
 
-async function checkViewSwitch(win) {
-  const mouse = win.webContents.debugger;
-  mouse.attach();
-  try {
-    await evaluate(win, () => {
-      const group = document.querySelector('.git-view-switch');
-      const capture = new AbortController();
-      const events = [];
-      window.gitViewTest = {capture,events};
-      for (const type of ['click','dblclick']) {
-        group.addEventListener(type, event => events.push([event.target.textContent,type,event.detail,event.isTrusted]),
-          {capture:true,signal:capture.signal});
-      }
-    });
-    for (const [view,clicks,visible] of [
-      ['Status',1,true], ['History',2,true], ['History',2,false], ['History',2,true],
-      ['Status',2,true], ['Status',2,false], ['Status',1,true], ['History',1,true],
-      ['History',2,false], ['Status',2,true],
-    ]) {
-      await evaluate(win, () => {window.gitViewTest.events.length = 0;});
-      for (let count=1; count<=clicks; count++) {
-        // Opening a hidden detail pane moves the segment in the detached window.
-        await clickAt(mouse,await viewCenter(win,view),count);
-      }
-      const actual = await evaluate(win, () => ({
-        events:window.gitViewTest.events,visible:!document.querySelector('.git-detail').hidden,
-        active:document.querySelector('.git-view-switch [aria-pressed="true"]').textContent,
-        expanded:document.querySelector('.git-view-switch [aria-expanded="true"]')?.textContent ?? null,
-      }));
-      const events = [[view,'click',1,true]];
-      if (clicks===2) events.push([view,'click',2,true],[view,'dblclick',2,true]);
-      assert.deepEqual(actual,{events,visible,active:view,expanded:visible?view:null},view+' with '+clicks+' click(s)');
-    }
-  } finally {
-    await evaluate(win, () => {window.gitViewTest?.capture.abort();delete window.gitViewTest;});
-    mouse.detach();
-  }
-}
-
-async function checkStationaryDoubleClicks(win, statusWidth, historyWidth) {
-  assert.notEqual(statusWidth,historyWidth,'the detached Status and History widths differ');
+async function doubleClickView(win,view) {
   const mouse=win.webContents.debugger;
   mouse.attach();
   try {
-    for(const [gesture,view,visible] of [
-      ['close History','History',false],['reopen hidden History','History',true],
-      ['switch to narrower Status','Status',true],['switch to wider History','History',true],
-    ]){
+    const point=await viewCenter(win,view);
+    await clickAt(mouse,point,1);await clickAt(mouse,point,2);
+  } finally {mouse.detach();}
+}
+
+async function checkViewSwitch(win) {
+  const mouse=win.webContents.debugger;
+  const visible=()=>evaluate(win,()=>[...document.querySelectorAll('.git-detail:not([hidden])')].map(p=>p.ariaLabel).join(','));
+  mouse.attach();
+  try {
+    for(const [view,clicks,expected] of [
+      ['Status',1,'Status'],['History',2,'Status,History'],['Status',2,'History'],
+      ['Status',2,'Status,History'],['History',1,'History'],['History',2,''],
+      ['Status',2,'Status'],['Status',2,''],['History',2,'History'],
+      ['Status',1,'Status'],['History',2,'Status,History'],
+    ]) {
       const point=await viewCenter(win,view);
-      await clickAt(mouse,point,1);
-      await evaluate(win,({x,y},view)=>{
-        const target=document.elementFromPoint(x,y)?.closest('button,a,summary,input,select,[role=button],[role=option]');
-        if(!target || target.closest('.git-view-switch')&&target.textContent===view)return;
-        const capture=new AbortController();
-        const columns=document.querySelector('.git-history-grid')?.style.getPropertyValue('--git-history-columns');
-        const hit={capture,action:target.ariaLabel||target.title||target.textContent.trim(),detail:null,columns};
-        window.gitStationaryHit=hit;
-        target.addEventListener('click',event=>{if(event.isTrusted)hit.detail=event.detail;},{signal:capture.signal});
-      },point,view);
-      await clickAt(mouse,point,2);
-      const detail=await evaluate(win,()=>{
-        const pane=document.querySelector('.git-detail');
-        return {selected:document.querySelector('.git-view-switch .active')?.textContent,visible:!pane.hidden,width:pane.getBoundingClientRect().width};
-      });
-      const other=await evaluate(win,()=>{
-        const hit=window.gitStationaryHit;if(!hit)return null;
-        hit.capture.abort();delete window.gitStationaryHit;
-        return {action:hit.action,detail:hit.detail,columnsChanged:hit.columns!==document.querySelector('.git-history-grid')?.style.getPropertyValue('--git-history-columns')};
-      });
-      if(other){
-        assert.equal(other.detail,null,gesture+' accidentally clicked '+other.action+' with click.detail='+other.detail+
-          (other.columnsChanged?' and changed the History column widths':''));
-        if(other.action==='Auto Fit')assert.equal(other.columnsChanged,false,gesture+' preserves History column widths');
-      }
-      assert.deepEqual(detail,{selected:view,visible,width:visible?(view==='History'?historyWidth:statusWidth):0},
-        'stationary detached double-click to '+gesture);
+      for(let count=1;count<=clicks;count++)await clickAt(mouse,point,count);
+      await until(async()=>await visible()===expected,view+' with '+clicks+' click(s) displays '+expected);
+      assert.equal(await evaluate(win,()=>[...document.querySelectorAll('.git-view-switch .active[aria-expanded="true"][aria-pressed="true"]')]
+        .map(button=>button.textContent).join(',')),expected);
     }
+    assert.deepEqual(await evaluate(win,()=>{
+      const strip=document.querySelector('.git-panes');
+      strip.style.maxWidth='625px';
+      const widths=[...strip.querySelectorAll('.git-page,.git-detail')].map(pane=>pane.getBoundingClientRect().width);
+      strip.scrollLeft=strip.scrollWidth;
+      const result={widths,scrolls:strip.scrollLeft>0};
+      strip.style.maxWidth='';strip.scrollLeft=0;
+      return result;
+    }),{widths:[250,250,250],scrolls:true},'narrow Git region keeps readable columns and scrolls horizontally');
+    await click(win,'[aria-label="Hide History"]');
+    assert.equal(await visible(),'Status');
   } finally {mouse.detach();}
 }
 
 async function checkDetailPanes(win, detached = false) {
   const view = name => click(win, '.git-view-switch button', name);
-  const width = () => evaluate(win, () => document.querySelector('.git-detail').getBoundingClientRect().width);
+  const width = () => evaluate(win, () => document.querySelector('.git-detail:not([hidden])')?.getBoundingClientRect().width ?? 0);
   const statusWidth = await width();
   assert.ok(statusWidth >= 250);
   await until(() => has(win, '.git-status-group h3'), 'Status sections');
@@ -202,7 +177,7 @@ async function checkDetailPanes(win, detached = false) {
   await checkViewSwitch(win);
   await view('History');
   const historyWidth = await width();
-  const separator = detached ? 'Resize Git panes' : 'Resize Git detail pane';
+  const separator = 'Resize Git History';
   const {x,y} = await evaluate(win, label => {
     const rect = document.querySelector('[aria-label="' + label + '"]').getBoundingClientRect();
     return {x:Math.round(rect.left + rect.width / 2),y:Math.round(rect.top + rect.height / 2)};
@@ -214,9 +189,8 @@ async function checkDetailPanes(win, detached = false) {
   win.webContents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,x:endX,y});
   await until(async () => Math.abs(await width() - historyWidth - 24) < 1, 'History resized');
   const resized = await width();
-  if(detached)await checkStationaryDoubleClicks(win,statusWidth,resized);
   await click(win, '.git-detail button[aria-label="Hide History"]');
-  await until(async () => await width() === 0 && (await contents(win,'.git-view-switch button.active[aria-expanded="false"]')) === 'History', 'History closed');
+  await until(async () => await width() === 0 && !(await has(win,'.git-view-switch button.active')), 'History closed');
   if (detached) assert.ok(await evaluate(win, () => Math.abs(document.querySelector('.git-page').getBoundingClientRect().width - innerWidth) < 1));
   await view('Status');
   assert.equal(await width(), statusWidth);
@@ -224,7 +198,7 @@ async function checkDetailPanes(win, detached = false) {
   assert.equal(await width(), resized);
   await view('Status');
   await click(win, '.git-detail button[aria-label="Hide Status"]');
-  await until(async () => await width() === 0 && (await contents(win,'.git-view-switch button.active[aria-expanded="false"]')) === 'Status', 'Status closed');
+  await until(async () => await width() === 0 && !(await has(win,'.git-view-switch button.active')), 'Status closed');
 }
 
 async function checkViewSwitchWindows(win) {
@@ -232,9 +206,16 @@ async function checkViewSwitchWindows(win) {
     await until(() => has(target,'.git-status-group h3'),'Git Status ready');
     await checkViewSwitch(target);
     await click(target,'.git-detail button[aria-label="Hide Status"]');
-    await until(() => has(target,'.git-detail[hidden]'),'header Hide closes Status');
+    await until(async () => !(await has(target,'.git-detail:not([hidden])')),'header Hide closes Status');
   };
+  await evaluate(win,()=>localStorage.setItem('revu-git-preferences',JSON.stringify({detail:{view:'History',visible:true}})));
   await click(win,'.activity-button[aria-label="Git"]');
+  await until(()=>has(win,'.git-detail[aria-label="History"]'),'restoring legacy History selection');
+  await doubleClickView(win,'Status');
+  await win.loadURL(win.webContents.getURL());
+  await click(win,'.activity-button[aria-label="Git"]');
+  await until(()=>has(win,'.git-detail[aria-label="Status"] + .git-detail[aria-label="History"]'),'both columns restored in order after reload');
+  await click(win,'.git-view-switch button','Status');
   await checkWindow(win);
   await click(win,'.git-view-switch button','Status');
   await click(win,'[aria-label="Separate Git window"]');
@@ -269,6 +250,11 @@ async function checkGitPage(win) {
   await click(win, '[aria-label="Git"].activity-button');
   await until(async () => (await contents(win, sidebar + ' .project-dropdown-trigger')) === 'nested', 'active subdirectory project');
   await click(win, '[aria-label="Git Command History"]');
+  const filter = 'button[aria-label="Show automatic commands"]';
+  assert.ok(await has(win, filter + '[aria-pressed="false"]'));
+  assert.equal(await has(win, '.git-command-source'), false);
+  await click(win, filter);
+  assert.ok(await has(win, filter + '[aria-pressed="true"]'));
   await until(async () => /git fetch --all[\s\S]*Auto[\s\S]*Succeeded/.test(await contents(win, dialog)), 'automatic Fetch in history');
   await click(win, '.git-command-summary');
   await until(async () => (await contents(win, '.git-command-output')).includes('main'), 'first Fetch output in expanded history');
@@ -288,6 +274,7 @@ async function checkGitPage(win) {
   await click(win, 'button[aria-label="Fetch"]');
   await until(async () => /git fetch --all[\s\S]*Succeeded/.test(await contents(win, '.git-last-command')), 'last manual Fetch');
   await until(async () => (await contents(win, '.notification-toast.info')).includes('Fetch completed.'), 'manual Fetch notification');
+  await checkExecution(win,'Fetch',['Succeeded']);
   assert.equal(await has(win, '.git-detail:not([hidden])'), false);
   const footerLayout = await evaluate(win, () => {
     const footer = document.querySelector('.git-command-footer');
@@ -306,8 +293,13 @@ async function checkGitPage(win) {
   await click(win, '.git-last-command');
   await until(() => has(win, '.git-command-popover'), 'command output');
   await click(win, '[aria-label="Git Command History"]');
+  assert.ok(await has(win, filter + '[aria-pressed="false"]'));
+  assert.equal(await evaluate(win, () => document.querySelectorAll('.git-command-summary').length), 1);
+  await click(win, filter);
   assert.equal(await evaluate(win, () => document.querySelectorAll('.git-command-summary').length), 3);
   assert.equal(await evaluate(win, () => document.querySelectorAll('.git-command-source').length), 2);
+  await click(win, filter);
+  assert.equal(await has(win, '.git-command-source'), false);
   await close(win);
 
   await click(win, '.activity-button[title="Notifications"]');
@@ -378,18 +370,21 @@ async function checkGitPage(win) {
   await click(win, '.activity-button[aria-label="File"]');
   await click(win, '.activity-button[aria-label="Git"]');
   await until(async () => (await contents(win, sidebar + ' .project-dropdown-trigger')) === 'plain', 're-entering Git retains its project');
-  const hiddenView = () => contents(win, '.git-view-switch .active[aria-expanded="false"]');
-  await until(async () => (await hiddenView()) === 'Status', 'detached Status stays hidden after docking and returning');
+  const allHidden = async () => !(await has(win,'.git-view-switch .active, .git-detail:not([hidden])'));
+  await until(allHidden, 'detached Status stays hidden after docking and returning');
   await click(win, '.git-view-switch button', 'History');
   await click(win, '[aria-label="Hide History"]');
   await chooseProject(win, 'nested');
-  await until(async () => (await hiddenView()) === 'History' && await has(win, '.git-detail[hidden]'), 'new project inherits hidden History');
+  await until(allHidden, 'new project inherits hidden panels');
   await click(win, '.activity-button[aria-label="Review"]');
   await click(win, '.activity-button[aria-label="Git"]');
-  await until(async () => (await hiddenView()) === 'History' && await has(win, '.git-detail[hidden]'), 'History stays hidden after visiting Review');
+  await until(allHidden, 'panels stay hidden after visiting Review');
   await click(win, '[aria-label="Git Command History"]');
   await until(async () => (await contents(win, dialog)).split('git fetch --all').length === 2, 'history limit applied to other repository');
   assert.equal((await contents(win, dialog)).includes('Auto'), false);
+  await click(win, filter);
+  assert.equal(await evaluate(win, () => document.querySelectorAll('.git-command-summary').length), 2);
+  assert.equal(await evaluate(win, () => document.querySelectorAll('.git-command-source').length), 1);
   await close(win);
   await click(win, '.git-view-switch button', 'History');
   await chooseProject(win, 'plain');
@@ -402,7 +397,7 @@ async function checkGitPage(win) {
   await click(win, '[aria-label="Hide History"]');
   await win.loadURL(win.webContents.getURL());
   await click(win, '.activity-button[aria-label="Git"]');
-  await until(async () => (await hiddenView()) === 'History' && await has(win, '.git-detail[hidden]'), 'hidden History restored after reloading the app');
+  await until(allHidden, 'hidden panels restored after reloading the app');
 }
 
 async function checkStatus(win) {
@@ -431,11 +426,9 @@ async function checkStatus(win) {
   await click(win, working + ' button[aria-label="Stage ' + file + '"]');
   await until(() => has(win, staged + fileButton), 'file staged from working directory');
   assert.equal(await listHeight(),emptyHeight);
-  assert.ok(await evaluate(win,()=>{
-    const lists=[...document.querySelectorAll('.git-file-list')];
-    return lists.length===2 && lists.every(list=>list.clientHeight>=84)
-      && Math.abs(lists[0].clientHeight-lists[1].clientHeight)<=1;
-  }),'both file lists share the available space and fit at least three rows');
+  const listHeights=await evaluate(win,()=>[...document.querySelectorAll('.git-file-list')].map(list=>list.clientHeight));
+  assert.ok(listHeights.length===2 && listHeights.every(height=>height>=84) && Math.abs(listHeights[0]-listHeights[1])<=1,
+    'both file lists share the available space and fit at least three rows (got '+listHeights.join(', ')+')');
   writeFileSync(join(plain, file), 'working version\n');
   await until(() => has(win, working + fileButton), 'staged file with a further working change');
   assert.ok(await has(win, staged + fileButton));
@@ -822,6 +815,8 @@ async function checkBranchesAndPush(win) {
       && getComputedStyle(list).gridTemplateColumns.split(' ').length===4;
   },pushRow(published)), 'untracked branches have compact inputs, the custom arrow and no Force column');
   await execute();
+  const [publishedOutput] = await checkExecution(win,'Push',['Succeeded']);
+  assert.ok(publishedOutput.output.includes(published),'Push shows output from the selected branch');
   await until(async () => !await has(win, pushDialog), 'first publish finishes');
   const localSha = git(plain, 'rev-parse', 'HEAD');
   assert.equal(git(remote, 'rev-parse', 'refs/heads/' + published), localSha);
@@ -868,10 +863,12 @@ async function checkBranchesAndPush(win) {
   // A background fetch may move the tracking ref while the dialog still shows the original lease.
   git(plain, 'fetch', 'backup');
   await execute();
+  await checkExecution(win,'Push',['Failed']);
   await until(async () => (await contents(win, pushRow(published))).includes(`Remote branch changed from ${localSha.slice(0,7)} to ${intervening.slice(0,7)}. Review before retrying.`), 'stale force lease stops the push');
   assert.equal(git(remote, 'rev-parse', 'refs/heads/' + published), intervening);
   assert.equal(await selected(published, 'Push'), 'true');
   await execute();
+  await checkExecution(win,'Push',['Succeeded']);
   await until(async () => !await has(win, pushDialog), 'retry with reviewed lease');
   assert.equal(git(remote, 'rev-parse', 'refs/heads/' + published), localSha);
 
@@ -887,16 +884,32 @@ async function checkBranchesAndPush(win) {
   }, destination, value);
   await setDestination('main');
   await execute();
+  const batch = await checkExecution(win,'Push',['Failed','Succeeded']);
+  assert.ok(batch[0].command.includes('refs/heads/'+original+':refs/heads/main'));
+  assert.ok(batch[1].command.includes('refs/heads/'+published));
   await until(() => has(win, pushRow(original) + ' [role="alert"]'), 'failed row shows the remote rejection');
   assert.equal(await selected(original, 'Push'), 'true');
   assert.equal(await selected(published, 'Push'), 'false');
   const lastManual = () => contents(win, '.git-last-command');
   await until(async () => (await lastManual()).includes('refs/heads/' + published + 'Succeeded'), 'successful later row is the most recent manual command');
   await setDestination('retry-publication');
-  await execute();
-  await until(async () => !await has(win, pushDialog), 'only the failed row retried');
-  assert.equal(git(remote, 'rev-parse', 'refs/heads/retry-publication'), git(plain, 'rev-parse', 'refs/heads/' + original));
+  const hook = join(plain,'.git','hooks','pre-push');
+  const release = join(plain,'.git','release-test-push');
+  writeFileSync(hook,'#!/bin/sh\necho "Waiting for local check" >&2\nwhile ! test -f .git/release-test-push; do sleep 0.1; done\n',{mode:0o755});
+  try {
+    await execute();
+    const running = 'dialog[aria-label="Push output"]';
+    await until(async () => await has(win,running+' [data-status="Running"]') &&
+      (await contents(win,running+' .git-command-output')).includes('Waiting for local check'), 'live output before Push finishes');
+    await click(win,running+' [aria-label="Close"]');
+    await until(async () => !await has(win,'dialog[open]'),'running Push can be dismissed');
+  } finally {
+    writeFileSync(release,'');
+  }
   await until(async () => (await lastManual()).includes('refs/heads/retry-publicationSucceeded'), 'retry has its own command result');
+  assert.equal(git(remote, 'rev-parse', 'refs/heads/retry-publication'), git(plain, 'rev-parse', 'refs/heads/' + original));
+  unlinkSync(hook);
+  unlinkSync(release);
 }
 
 async function checkIntegrations(win) {
@@ -938,6 +951,8 @@ async function checkIntegrations(win) {
     await evaluate(win,css=>document.querySelector(css).dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:90,clientY:130})),row);
     await click(win,'[role="menuitem"]',action);
     await click(win,'dialog[aria-label="'+action+'"] button','Execute');
+    const [entry] = await checkExecution(win,action,['Conflict'],'Open Status');
+    assert.match(entry.output,/CONFLICT/);
     await until(async()=>!await has(win,'dialog[open]')&&await has(win,fileRow(first)),action+' switched to conflicted Status');
     assert.ok((await contents(win,'.git-last-command')).includes('Conflict'));
   };
@@ -952,8 +967,11 @@ async function checkIntegrations(win) {
   assert.equal(git(plain,'rev-parse','HEAD'),oursHead);
   assert.equal(read(first),contentsOf(['currentFirst();'],['currentLast();']));
 
-  await integrate('Merge');await click(win,fileRow(first));await count('pending',2);
-  assert.ok(await has(win,'.conflict-section-base'));
+  await doubleClickView(win,'History');
+  await integrate('Merge');
+  assert.ok(await has(win,'.git-detail[aria-label="Status"] + .git-detail[aria-label="History"]'),'Merge conflict preserves both columns');
+  await click(win,fileRow(first));await count('pending',2);
+  await until(()=>has(win,'.conflict-section-base'),'base section decoration in the conflict editor');
   await until(()=>evaluate(win,()=>!!document.querySelector('textarea[aria-label="Commit message"]')?.value.trim()),'merge message populated');
   await evaluate(win,()=>{
     const field=document.querySelector('textarea[aria-label="Commit message"]');
@@ -994,7 +1012,12 @@ async function checkIntegrations(win) {
   assert.equal(await evaluate(win,()=>document.querySelector('textarea[aria-label="Commit message"]').value),'Resolve conflicts in Revu',
     'the edited merge message survives resolving and staging both files');
   await click(win,'button[aria-label="Commit"]');
-  await until(()=>has(win,'.git-detail[aria-label="History"]'),'merge commit selected in History');
+  await until(async()=>{
+    const head=git(plain,'rev-parse','HEAD');
+    return head!==oursHead && await has(win,'.git-commit-row[aria-selected="true"][data-sha="'+head+'"]');
+  },'merge commit selected in History');
+  assert.ok(await has(win,'.git-detail[aria-label="Status"] + .git-detail[aria-label="History"]'),'commit keeps both columns visible');
+  await setView('History');
   assert.equal(git(plain,'show','-s','--format=%P','HEAD'),oursHead+' '+incomingHead);
   assert.equal(git(plain,'show','-s','--format=%s','HEAD'),'Resolve conflicts in Revu');
   assert.equal(git(plain,'show','HEAD:'+first),merged.trimEnd());
@@ -1026,11 +1049,13 @@ async function checkIntegrations(win) {
   await checkDialogWidth(win, 440);
   assert.equal(await contents(win,pull+' .git-action-preview'),'git pull --ff-only');
   await click(win,pull+' button','Execute');
+  await checkExecution(win,'Pull',['Succeeded']);
   await until(()=>has(win,'.git-commit-row[aria-pressed="true"][data-sha="'+fastForward+'"]'),'fast-forward selects the updated HEAD in History');
   assert.equal(git(plain,'rev-parse','HEAD'),fastForward);
   await setView('Status');await click(win,sidebar+' button[aria-label="Pull"]');
   assert.equal(await contents(win,pull+' .git-action-preview'),'git pull --ff-only');
   await click(win,pull+' button','Execute');
+  await checkExecution(win,'Pull',['Succeeded']);
   await until(async()=>!await has(win,pull),'up-to-date Pull completes');
   assert.ok(await has(win,'.git-detail[aria-label="Status"]'));
   assert.equal(git(plain,'rev-parse','HEAD'),fastForward);

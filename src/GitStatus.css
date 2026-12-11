@@ -4,7 +4,7 @@
 .git-detail[aria-label="Status"] > header { overflow-y:hidden; scrollbar-gutter:stable; }
 .git-detail:has(> .resize-handle)[aria-label="Status"] > header { padding-right:11px; }
 .git-status-group { padding:5px 8px 10px; border-bottom:1px solid var(--border); }
-.git-file-group { --row-height:28px; display:flex; flex-direction:column; flex:1 0 0px; min-height:calc(33px + 3 * var(--row-height) + 16px); }
+.git-file-group { --row-height:28px; display:flex; flex-direction:column; flex:1 0 calc(33px + 3 * var(--row-height) + 16px); min-height:0; }
 .git-file-group > header { flex:none; }
 .git-file-list { min-height:0; flex:1; overflow:auto; }
 .git-file-list > .git-status-row { min-height:var(--row-height); }

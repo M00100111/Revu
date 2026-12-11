@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import type { GitCommandRecord, GitCommandSource } from '../shared/gitPage';
+import { limitGitCommandHistory } from '../shared/gitCommandHistory';
+import { concealGitCredentials, type GitCommandRecord, type GitCommandSource, type GitExecutionTracking } from '../shared/gitPage';
 
 interface RepositoryHistory {
   records: GitCommandRecord[];
@@ -32,8 +33,14 @@ export class GitCommandHistory {
       throw error;
     }
     for (const [root, history] of stored) {
-      for (const record of [...history.records, history.lastManual]) {
-        if (record?.status === 'Running') {
+      // Older histories could evict the latest manual command but kept a separate copy.
+      if (history.lastManual && !history.records.some(record => record.id === history.lastManual?.id)) {
+        history.records.push(history.lastManual);
+        history.records.sort((a, b) => b.startedAt - a.startedAt);
+      }
+      history.lastManual = history.records.find(record => record.source === 'manual') ?? null;
+      for (const record of history.records) {
+        if (record.status === 'Running') {
           record.status = 'Failed';
           record.output += '\nRevu closed before the command result was recorded.';
           const interrupted = record.steps?.find(step => step.status === 'Running');
@@ -73,8 +80,9 @@ export class GitCommandHistory {
     this.limit = limit;
     let changed = false;
     for (const history of this.repositories.values()) {
-      if (history.records.length > limit) {
-        history.records.length = limit;
+      const retained = limitGitCommandHistory(history.records, limit);
+      if (history.records.length !== retained.length) {
+        history.records = retained;
         changed = true;
       }
     }
@@ -91,24 +99,39 @@ export class GitCommandHistory {
     return this.repository(root).lastManual;
   }
 
-  async start(root: string, command: string, source: GitCommandSource) {
-    await this.ready();
-    const history = this.repository(root);
-    const record: GitCommandRecord = {
-      id: randomUUID(), root, command, source, status: 'Running',
-      startedAt: Date.now(), finishedAt: null, output: '',
-    };
-    history.records.unshift(record);
-    history.records.splice(this.limit);
-    if (source === 'manual') history.lastManual = record;
+  private add(record: GitCommandRecord) {
+    const history = this.repository(record.root);
+    history.records = limitGitCommandHistory([record, ...history.records], this.limit);
+    if (record.source === 'manual') history.lastManual = record;
     this.notify(record);
+    return record;
+  }
+
+  async start(root: string, command: string, source: GitCommandSource, execution?: GitExecutionTracking) {
+    await this.ready();
+    return this.add({id: randomUUID(), root, command, source, status: 'Running',
+      startedAt: Date.now(), finishedAt: null, output: '', ...execution});
+  }
+
+  async rejected(root: string, command: string, output: string, execution?: GitExecutionTracking) {
+    await this.ready();
+    const now = Date.now();
+    const record = this.add({id: randomUUID(), root, command: concealGitCredentials(command), source: 'manual', status: 'Failed',
+      startedAt: now, finishedAt: now, output: concealGitCredentials(output), ...execution});
+    await this.persist();
     return record;
   }
 
   manual(record: GitCommandRecord) {
     if (record.source === 'auto') {
       record.source = 'manual';
-      this.repository(record.root).lastManual = record;
+      const history = this.repository(record.root);
+      if (!history.records.includes(record)) {
+        history.records.unshift(record);
+        history.records.sort((a, b) => b.startedAt - a.startedAt);
+      }
+      history.records = limitGitCommandHistory(history.records, this.limit);
+      history.lastManual = history.records.find(item => item.source === 'manual') ?? null;
       this.notify(record);
     }
   }

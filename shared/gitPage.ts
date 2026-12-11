@@ -13,7 +13,12 @@ import type { GitWorktreeCreateRequest } from './gitWorktreeCreate';
 export type GitCommandSource = 'manual' | 'auto';
 export type GitCommandStatus = 'Running' | 'Succeeded' | 'Conflict' | 'Failed';
 
-export interface GitCommandRecord {
+export interface GitExecutionTracking {
+  executionId: string;
+  executionItem?: string;
+}
+
+export interface GitCommandRecord extends Partial<GitExecutionTracking> {
   id: string;
   root: string;
   command: string;
@@ -22,6 +27,7 @@ export interface GitCommandRecord {
   startedAt: number;
   finishedAt: number | null;
   output: string;
+  joinedExecutionIds?: string[];
   steps?: { command: string; status: GitCommandStatus | 'Not run'; output: string }[];
 }
 
@@ -46,8 +52,8 @@ export interface GitPageApi {
   graph(projectId: string, query: GitGraphQuery): Promise<GitGraphPage>;
   commitChanges(projectId: string, sha: string, parentNumber: number): Promise<GitCommitChanges>;
   commitFilePreview(projectId: string, sha: string, parentNumber: number, path: string): Promise<GitCommitFilePreview>;
-  commitAction(projectId: string, action: GitCommitAction): Promise<GitIntegrationResult>;
-  integration(projectId:string,action:GitIntegrationAction):Promise<GitIntegrationResult>;
+  commitAction(projectId: string, action: GitCommitAction, executionId?: string): Promise<GitIntegrationResult>;
+  integration(projectId:string,action:GitIntegrationAction, executionId?: string):Promise<GitIntegrationResult>;
   stashes(projectId:string):Promise<GitStashEntry[]>;
   stashFiles(projectId:string,sha:string):Promise<GitStashFile[]>;
   stashDiff(projectId:string,sha:string,path:string):Promise<string>;
@@ -55,7 +61,7 @@ export interface GitPageApi {
   stashAction(projectId:string,action:GitStashAction):Promise<'Succeeded'|'Conflict'>;
   branches(projectId: string): Promise<GitBranches>;
   branchAction(projectId: string, action: GitBranchAction): Promise<void>;
-  pushBranches(projectId: string, rows: GitPushRequest[]): Promise<GitPushResult[]>;
+  pushBranches(projectId: string, rows: GitPushRequest[], executionId?: string): Promise<GitPushResult[]>;
   watchGitWorktree(projectId: string | null): Promise<void>;
   onGitWorktreeChanged(listener: (projectId: string) => void): () => void;
   status(projectId: string): Promise<GitStatus>;
@@ -69,7 +75,7 @@ export interface GitPageApi {
   initialize(projectId: string): Promise<{ root: string | null }>;
   getConfig(projectId: string): Promise<GitRepositoryConfig>;
   saveConfig(projectId: string, original: GitRepositoryConfig, edited: GitRepositoryConfig): Promise<GitRepositoryConfig>;
-  fetch(projectId: string, source: GitCommandSource): Promise<GitCommandRecord>;
+  fetch(projectId: string, source: GitCommandSource, executionId?: string): Promise<GitCommandRecord>;
   history(projectId: string): Promise<GitCommandRecord[]>;
   latestManual(projectId: string): Promise<GitCommandRecord | null>;
   setHistoryLimit(limit: number): Promise<void>;

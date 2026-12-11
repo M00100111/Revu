@@ -1,14 +1,15 @@
 import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {GitCommandRecord} from '../shared/gitPage';
+import {limitGitCommandHistory} from '../shared/gitCommandHistory';
 import GitDialog, {gitErrorText} from './GitDialog';
 import Icon from './Icon';
 import {usePanelWindow} from './PanelPortal';
 
-function CommandStatus({record}:{record:GitCommandRecord}) {
-  return <span className="git-command-status" data-status={record.status}>{record.status}</span>;
+export function CommandStatus({status}:{status:GitCommandRecord['status']|'Waiting'|'Not run'}) {
+  return <span className="git-command-status" data-status={status}>{status}</span>;
 }
 
-function GitOutput({record}:{record:GitCommandRecord}) {
+export function GitOutput({record}:{record:GitCommandRecord}) {
   const output=useRef<HTMLDivElement>(null);
   const follow=useRef(true);
   useLayoutEffect(()=>{
@@ -18,7 +19,7 @@ function GitOutput({record}:{record:GitCommandRecord}) {
   return <div ref={output} className="git-command-output" data-panel-scroll tabIndex={0}
     onScroll={({currentTarget})=>{follow.current=currentTarget.scrollHeight-currentTarget.clientHeight-currentTarget.scrollTop<=2;}}>
     {record.steps?.length ? record.steps.map((step,index)=><section className="git-command-step" key={index}>
-      <div><code>{step.command}</code><span className="git-command-status" data-status={step.status}>{step.status}</span></div>
+      <div><code>{step.command}</code><CommandStatus status={step.status}/></div>
       {step.status!=='Not run' && <pre>{step.output || (step.status==='Running'?'Waiting for output…':'No output')}</pre>}
     </section>) : record.output || (record.status==='Running'?'Waiting for output…':'No output')}
     {record.steps?.length && record.status==='Failed' && record.steps.every(step=>step.status==='Not run') ? record.output : null}
@@ -33,16 +34,21 @@ function CommandRow({record}:{record:GitCommandRecord}) {
       <Icon name="down" size={12}/><code title={record.command}>{record.command}</code>
       {record.source==='auto' && <small className="git-command-source">Auto</small>}
       <time dateTime={date.toISOString()} title={date.toLocaleString()}>{date.toLocaleTimeString([], {hour12:false})}</time>
-      <CommandStatus record={record}/>
+      <CommandStatus status={record.status}/>
     </button>
     {open && <GitOutput record={record}/>}
   </div>;
 }
 
 function mergeRecords(newer:GitCommandRecord[], older:GitCommandRecord[], limit:number) {
-  const byId=new Map(older.map(record=>[record.id,record]));
-  for(const record of newer) byId.set(record.id,record);
-  return [...byId.values()].sort((a,b)=>b.startedAt-a.startedAt).slice(0,limit);
+  const updates=new Map(newer.map(record=>[record.id,record]));
+  const existing=older.map(record=>{
+    const update=updates.get(record.id);
+    updates.delete(record.id);
+    return update ?? record;
+  });
+  const merged=[...Array.from(updates.values()).reverse(),...existing].sort((a,b)=>b.startedAt-a.startedAt);
+  return limitGitCommandHistory(merged,limit);
 }
 
 export default function GitCommandHistory({projectId,root,limit}:{projectId:string;root:string;limit:number}) {
@@ -50,6 +56,7 @@ export default function GitCommandHistory({projectId,root,limit}:{projectId:stri
   const [latest,setLatest]=useState<GitCommandRecord|null>(null);
   const [pinned,setPinned]=useState<GitCommandRecord|null>(null);
   const [open,setOpen]=useState(false);
+  const [showAuto,setShowAuto]=useState(false);
   const [error,setError]=useState('');
   const [attempt,setAttempt]=useState(0);
   const footer=useRef<HTMLElement>(null);
@@ -84,20 +91,25 @@ export default function GitCommandHistory({projectId,root,limit}:{projectId:stri
     panelWindow.addEventListener('keydown',escape);
     return ()=>{panelWindow.removeEventListener('pointerdown',outside);panelWindow.removeEventListener('keydown',escape);};
   },[showingPopover,panelWindow]);
+  const visibleRecords=showAuto ? records : records.filter(record=>record.source==='manual');
   return <footer ref={footer} className="git-command-footer">
-    <button className="icon-button" aria-label="Git Command History" title="Git Command History" onClick={()=>{setPinned(null);setOpen(true);}}>
+    <button className="icon-button" aria-label="Git Command History" title="Git Command History" onClick={()=>{setPinned(null);setShowAuto(false);setOpen(true);}}>
       <Icon name="gitTerminal" size={17}/>
     </button>
     {latest && <button className="git-last-command" title={latest.command} aria-expanded={pinned?.id===latest.id}
-      onClick={()=>setPinned(pinned?.id===latest.id?null:latest)}><code>{latest.command}</code><CommandStatus record={latest}/></button>}
+      onClick={()=>setPinned(pinned?.id===latest.id?null:latest)}><code>{latest.command}</code><CommandStatus status={latest.status}/></button>}
     {pinned && <section className="git-command-popover" aria-label="Command output">
-      <header><code>{pinned.command}</code><CommandStatus record={pinned}/></header><GitOutput record={pinned} key={pinned.id}/>
+      <header className="git-command-heading"><code>{pinned.command}</code><CommandStatus status={pinned.status}/></header><GitOutput record={pinned} key={pinned.id}/>
     </section>}
-    {open && <GitDialog title="Git Command History" size="wide" onClose={()=>setOpen(false)}>
+    {open && <GitDialog title="Git Command History" size="wide" onClose={()=>setOpen(false)}
+      headerAction={<button className="icon-button git-history-filter" aria-label="Show automatic commands" aria-pressed={showAuto}
+        title={showAuto?'Hide automatic commands':'Show automatic commands'} onClick={()=>setShowAuto(value=>!value)}>
+        <Icon name="gitFilter" size={15}/>
+      </button>}>
       <div className="git-history-list" data-panel-scroll>
         {error && <p className="git-error" role="alert">{error} <button onClick={()=>setAttempt(value=>value+1)}>Retry</button></p>}
-        {!error && !records.length && <p className="git-empty">No commands yet</p>}
-        {records.map(record=><CommandRow key={record.id} record={record}/>)}
+        {!error && !visibleRecords.length && <p className="git-empty">{showAuto?'No commands yet':'No manual commands yet'}</p>}
+        {visibleRecords.map(record=><CommandRow key={record.id} record={record}/>)}
       </div>
     </GitDialog>}
   </footer>;

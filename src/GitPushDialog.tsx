@@ -3,6 +3,7 @@ import type {GitBranches,GitLocalBranch} from '../shared/gitBranches';
 import {formatGitCommand} from '../shared/gitPage';
 import {pushArguments,type GitPushRequest,type GitPushResult} from '../shared/gitPush';
 import GitDialog,{gitErrorText} from './GitDialog';
+import {useGitExecution} from './GitExecutionDialog';
 import Icon from './Icon';
 import './GitPushDialog.css';
 
@@ -61,6 +62,10 @@ export default function GitPushDialog({projectId,branches,branchError,onClose,on
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
   const inFlight=useRef(false);
+  const mounted=useRef(false);
+  useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
+  const {start,visibleId}=useGitExecution();
+  const [executionId,setExecutionId]=useState<string>();
   useEffect(()=>{
     if(!branches)return;
     setRows(old=>{
@@ -77,25 +82,38 @@ export default function GitPushDialog({projectId,branches,branchError,onClose,on
   async function execute(){
     if(!canExecute||inFlight.current)return;
     inFlight.current=true;setBusy(true);setError('');
+    const requests=selected.map(({local,remote,target,setUpstream,force,expectedSha})=>
+      ({local,remote,target:target||local,setUpstream,force,expectedSha}));
+    const execution=start('Push',requests.map(row=>({item:row.local,command:formatGitCommand(pushArguments(row))})),onClose);
+    setExecutionId(execution.id);
     try{
-      const requests=selected.map(({local,remote,target,setUpstream,force,expectedSha})=>
-        ({local,remote,target:target||local,setUpstream,force,expectedSha}));
-      const results=await window.revu.git.pushBranches(projectId,requests);
+      const results=await window.revu.git.pushBranches(projectId,requests,execution.id);
+      execution.finish(results.map(row=>({item:row.local,status:row.error?'Failed':'Succeeded',error:row.error})));
+      if(!execution.projectIsOpen())return;
       onChanged();
       if(results.every(row=>!row.error)){
-        notify('info','Push succeeded.');onClose();return;
+        notify('info','Push succeeded.');if(mounted.current)onClose();return;
       }
       notify('warning','Some branches could not be pushed.');
+      if(!mounted.current)return;
       const byBranch=new Map(results.map(result=>[result.local,result]));
       setRows(old=>old.map(row=>{
         const result=byBranch.get(row.local);
         return result?afterPush(row,result):row;
       }));
     }catch(error){
+      const outcomes=execution.fail(error);
+      if(!execution.projectIsOpen())return;
       const message=gitErrorText(error);
       setError(message);notify('warning',message);onChanged();
+      const pushed=new Set(outcomes.filter(row=>row.status==='Succeeded').map(row=>row.item));
+      if(mounted.current && pushed.size){
+        if(pushed.size===requests.length)onClose();
+        else setRows(old=>old.map(row=>pushed.has(row.local)?afterPush(row,{local:row.local}):row));
+      }
     }finally{inFlight.current=false;setBusy(false);}
   }
+  if(busy || (executionId && visibleId===executionId))return null;
   if(branches && !branchError && !remotes.length) return <GitDialog title="Push" size="push" onClose={onClose}>
     <div className="git-push-no-remotes"><button type="button" onClick={onSettings}>Add a remote in Git Settings to push.</button></div>
   </GitDialog>;

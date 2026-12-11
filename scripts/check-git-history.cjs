@@ -56,9 +56,14 @@ module.exports = async function checkHistory({win,repository,remote,git,click,ha
       new MouseEvent('contextmenu',{bubbles:true,clientX:250,clientY:180})), row(sha));
     await tap('[role=menuitem]',label);
   }
-  async function execute(title) {
+  async function execute(title, expected) {
     const dialog = 'dialog[aria-label="'+title+'"]';
     await tap(dialog+' button','Execute');
+    if (expected) {
+      const output = 'dialog[aria-label="'+title.split(' ')[0]+' output"]';
+      await until(()=>has(win,output+' .git-execution-list[aria-busy="false"] [data-status="'+expected+'"]'),title+' execution output');
+      await tap(output+' [aria-label="Close"]');
+    }
     await until(async()=>!await has(win,dialog),title+' completes');
   }
   await chooseProject(win,'nested');
@@ -84,6 +89,7 @@ module.exports = async function checkHistory({win,repository,remote,git,click,ha
   await until(()=>has(win,row(remoteHead)),'Remotes includes remote-only history');
   assert.equal(run('rev-parse','refs/remotes/origin/main'),remoteHead);
   await tap('[aria-label="Git Command History"]');
+  await click(win,'button[aria-label="Show automatic commands"]');
   await until(async()=>/git fetch --all[\s\S]*Auto[\s\S]*Succeeded/.test(await contents(win,'dialog')),'background Fetch is logged as Auto');
   await close(win);
   await tap('.git-commit-history button[aria-label="Auto Fit"]');
@@ -163,7 +169,7 @@ module.exports = async function checkHistory({win,repository,remote,git,click,ha
   await view('History');
   await historyButton('All');
   await menu(topic,'Cherry-pick this commit');
-  await execute('Cherry-pick this commit');
+  await execute('Cherry-pick this commit','Succeeded');
   await until(()=>has(win,'.git-detail[aria-label="Status"]'),'cherry-pick with Auto commit Off opens Status');
   assert.equal(run('rev-parse','HEAD'),root);
   assert.equal(run('diff','--cached','--name-only'),file);
@@ -181,7 +187,7 @@ module.exports = async function checkHistory({win,repository,remote,git,click,ha
   write(conflicting);
   const original = commit('Change the same ending again');
   await menu(topic,'Cherry-pick this commit');
-  await execute('Cherry-pick this commit');
+  await execute('Cherry-pick this commit','Conflict');
   const continueButton = 'button[aria-label="Continue"]';
   await until(()=>has(win,continueButton+':disabled'),'a no-commit conflict opens Status with Continue disabled');
   conflicting[19] = 'resolved ending';
@@ -192,4 +198,11 @@ module.exports = async function checkHistory({win,repository,remote,git,click,ha
   assert.ok(await has(win,'.git-detail[aria-label="Status"]'));
   assert.equal(run('rev-parse','HEAD'),original);
   assert.ok(run('show',':'+file).endsWith('resolved ending'));
+  const resolution=commit('Record the resolved ending');
+  await view('History');
+  await until(()=>has(win,row(resolution)),'resolved commit appears in History');
+  await menu(resolution,'Revert this commit');
+  await execute('Revert this commit','Succeeded');
+  assert.equal(run('rev-parse','HEAD'),resolution);
+  assert.equal(run('show',':'+file),run('show',original+':'+file));
 };

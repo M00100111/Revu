@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { lstat, realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import type { GitCommandRecord, GitCommandSource, GitRepositoryConfig } from '../shared/gitPage';
+import type { GitCommandRecord, GitCommandSource, GitExecutionTracking, GitRepositoryConfig } from '../shared/gitPage';
 import { concealGitCredentials, formatGitCommand, gitConfigCommands } from '../shared/gitPage';
 import { git, GitExitError } from './git';
 import { GitCommandHistory } from './gitCommandHistory';
@@ -10,13 +10,13 @@ import { checkConflictResolution, currentHead, ignoreFile, repositoryStatus } fr
 import { applyStashAction } from './gitStash';
 import { runGitIntegration } from './gitIntegration';
 import { runGitCommitAction } from './gitCommitActions';
-import type { GitCommitAction } from '../shared/gitCommitActions';
+import { commitActionCommand, type GitCommitAction } from '../shared/gitCommitActions';
 import type { GitStashAction } from '../shared/gitStash';
-import type { GitIntegrationAction } from '../shared/gitIntegration';
+import { integrationCommand, type GitIntegrationAction, type GitIntegrationResult } from '../shared/gitIntegration';
 import { applyBranchAction } from './gitBranches';
 import { pushBranches } from './gitPush';
 import type { GitBranchAction } from '../shared/gitBranches';
-import type { GitPushRequest } from '../shared/gitPush';
+import { pushArguments, type GitPushRequest } from '../shared/gitPush';
 import type { GitWorktreeAction } from '../shared/gitWorktrees';
 import { applyWorktreeAction, previewPrune, repositoryWorktrees, worktreeCommonDir } from './gitWorktrees';
 import type { GitWorktreeCreateRequest } from '../shared/gitWorktreeCreate';
@@ -47,9 +47,23 @@ function requireSuccess(record: GitCommandRecord) {
   if (record.status !== 'Succeeded') throw new Error(record.output.trim() || 'Git command failed.');
 }
 
+interface FetchTask {
+  manual: boolean;
+  executionIds: Set<string>;
+  record?: GitCommandRecord;
+  result: Promise<GitCommandRecord>;
+}
+
+interface CommandOptions {
+  execution?: GitExecutionTracking;
+  started?: (record: GitCommandRecord) => void;
+  showSteps?: boolean;
+  cwd?: string;
+}
+
 export class GitPageService {
   readonly commands: GitCommandHistory;
-  private fetches = new Map<string, { manual: boolean; record?: GitCommandRecord; result: Promise<GitCommandRecord> }>();
+  private fetches = new Map<string, FetchTask>();
   private changes = new Map<string, Promise<unknown>>();
 
   constructor(historyFile: string, notify: (record: GitCommandRecord) => void = () => {}) {
@@ -106,21 +120,39 @@ export class GitPageService {
     });
   }
 
-  async fetch(root: string, source: GitCommandSource) {
+  private attachManualFetch(task: FetchTask) {
+    const record = task.record;
+    if (!record || !task.manual) return;
+    const [first, ...joined] = task.executionIds;
+    const changed = first !== record.executionId || joined.length !== (record.joinedExecutionIds?.length ?? 0);
+    if (first) record.executionId = first;
+    if (joined.length) record.joinedExecutionIds = joined;
+    if (record.source === 'auto') this.commands.manual(record);
+    else if (changed) this.commands.publish(record);
+  }
+
+  async fetch(root: string, source: GitCommandSource, executionId?: string) {
     if (source !== 'manual' && source !== 'auto') throw new Error('Invalid Fetch source.');
     const current = this.fetches.get(root);
     if (current) {
       if (source === 'manual') {
         current.manual = true;
-        if (current.record) this.commands.manual(current.record);
+        if (executionId) current.executionIds.add(executionId);
+        this.attachManualFetch(current);
+        // A caller can join after the last command event while its disk write is pending.
+        if (current.record?.finishedAt != null) await this.commands.checkpoint();
       }
       return current.result;
     }
-    const task = {
-      manual: source === 'manual', record: undefined as GitCommandRecord | undefined,
-      result: this.run(root, ['fetch', '--all'], source, record => {
-        task.record = record;
-        if (task.manual) this.commands.manual(record);
+    const task: FetchTask = {
+      manual: source === 'manual',
+      executionIds: new Set(executionId ? [executionId] : []),
+      result: this.run(root, ['fetch', '--all'], source, {
+        execution: executionId ? {executionId} : undefined,
+        started: record => {
+          task.record = record;
+          this.attachManualFetch(task);
+        },
       }),
     };
     this.fetches.set(root, task);
@@ -139,7 +171,7 @@ export class GitPageService {
 
   private worktreeRunner(root: string) {
     return async (cwd: string, args: string[]) => {
-      const result = await this.runCommands(root, [args], 'manual', undefined, false, cwd);
+      const result = await this.runCommands(root, [args], 'manual', {cwd});
       requireSuccess(result);
       return result.output;
     };
@@ -172,9 +204,15 @@ export class GitPageService {
     return this.serializeWorktree(root, () => applyWorktreeAction(root, action, this.worktreeRunner(historyRoot), beforeRun));
   }
 
-  async pushBranches(root: string, rows: GitPushRequest[]) {
-    return this.serialize(root, () => pushBranches(root, rows,
-      async (args, source) => requireSuccess(await this.run(root, args, source))));
+  async pushBranches(root: string, rows: GitPushRequest[], executionId?: string) {
+    return this.serialize(root, () => pushBranches(root, rows, async (args, source, local) => {
+      const execution = executionId && local ? {executionId, executionItem: local} : undefined;
+      requireSuccess(await this.run(root, args, source, {execution}));
+    }, async (row, error) => {
+      const command = row.force && !row.expectedSha ? 'Push ' + row.local : formatGitCommand(pushArguments(row));
+      const execution = executionId ? {executionId, executionItem: row.local} : undefined;
+      await this.commands.rejected(root, command, 'Push did not start. ' + error, execution);
+    }));
   }
 
   async statusAction(root: string, action: GitStatusAction) {
@@ -213,24 +251,43 @@ export class GitPageService {
       }
       const commands = statusCommands(action, status);
       if (!commands.length) throw new Error('No changes selected.');
-      requireSuccess(await this.runCommands(root, commands, 'manual', undefined, action.type === 'clear'));
+      requireSuccess(await this.runCommands(root, commands, 'manual', {showSteps: action.type === 'clear'}));
       return {head: await currentHead(root)};
     });
   }
 
-  async integration(root:string,action:GitIntegrationAction) {
-    return this.serialize(root,()=>runGitIntegration(root,action,args=>this.runWorkingTreeCommand(root,args,true)));
+  async integration(root:string,action:GitIntegrationAction,executionId?:string) {
+    return this.runIntegrationAction(root, executionId, () => integrationCommand(action), run => runGitIntegration(root, action, run));
   }
 
-  async commitAction(root: string, action: GitCommitAction) {
-    return this.serialize(root, () => runGitCommitAction(root, action, args => this.runWorkingTreeCommand(root, args, true)));
+  async commitAction(root: string, action: GitCommitAction, executionId?: string) {
+    return this.runIntegrationAction(root, executionId, () => commitActionCommand(action), run => runGitCommitAction(root, action, run));
+  }
+
+  private runIntegrationAction(root: string, executionId: string | undefined, preview: () => string[],
+    action: (run: (args: string[]) => Promise<GitCommandRecord>) => Promise<GitIntegrationResult>) {
+    return this.serialize(root, async () => {
+      let started = false;
+      try {
+        return await action(args => {
+          started = true;
+          return this.runWorkingTreeCommand(root, args, true, executionId);
+        });
+      } catch (error) {
+        if (executionId && !started) {
+          const reason = error instanceof Error ? error.message : String(error);
+          await this.commands.rejected(root, formatGitCommand(preview()), 'Command did not start. ' + reason, {executionId});
+        }
+        throw error;
+      }
+    });
   }
 
   async stashAction(root:string,action:GitStashAction) {
     return this.serialize(root,()=>applyStashAction(root,action,(args,detect)=>this.runWorkingTreeCommand(root,args,detect)));
   }
 
-  private async runWorkingTreeCommand(root:string,args:string[],detectConflicts:boolean) {
+  private async runWorkingTreeCommand(root:string,args:string[],detectConflicts:boolean,executionId?:string) {
     const unmerged=async()=>(await git(root,['ls-files','--unmerged','-z'])).toString().split('\0').filter(Boolean);
     return this.record(root,formatGitCommand(args),'manual',async record=>{
       const before=detectConflicts?new Set(await unmerged()):null;
@@ -241,15 +298,14 @@ export class GitPageService {
       const created=before && (await unmerged()).some(entry=>!before.has(entry));
       if(created)record.status='Conflict';
       else if(!succeeded)record.status='Failed';
-    });
+    }, {execution: executionId ? {executionId} : undefined});
   }
 
-  private async run(root: string, args: string[], source: GitCommandSource, started?: (record: GitCommandRecord) => void) {
-    return this.runCommands(root, [args], source, started);
+  private async run(root: string, args: string[], source: GitCommandSource, options?: CommandOptions) {
+    return this.runCommands(root, [args], source, options);
   }
 
-  private runCommands(root: string, commands: string[][], source: GitCommandSource,
-    started?: (record: GitCommandRecord) => void, showSteps = false, cwd = root) {
+  private runCommands(root: string, commands: string[][], source: GitCommandSource, options: CommandOptions = {}) {
     const names = commands.map(formatGitCommand);
     return this.record(root,names.join(' && '),source,async record=>{
       for (const [index, args] of commands.entries()) {
@@ -259,7 +315,7 @@ export class GitPageService {
           this.commands.publish(record);
           await this.commands.checkpoint();
         }
-        const succeeded = await this.execute(cwd, args, output => {
+        const succeeded = await this.execute(options.cwd ?? root, args, output => {
           if (step) step.output = output;
           record.output = record.steps ? record.steps.map(item => item.output).filter(Boolean).join('\n') : output;
           this.commands.publish(record);
@@ -267,9 +323,12 @@ export class GitPageService {
         if (step) step.status = succeeded ? 'Succeeded' : 'Failed';
         if (!succeeded) { record.status = 'Failed'; break; }
       }
-    },record=>{
-      if (showSteps) record.steps = names.map(command => ({command, output: '', status: 'Not run'}));
-      started?.(record);
+    }, {
+      execution: options.execution,
+      started: record => {
+        if (options.showSteps) record.steps = names.map(command => ({command, output: '', status: 'Not run'}));
+        options.started?.(record);
+      },
     });
   }
 
@@ -278,9 +337,9 @@ export class GitPageService {
   }
 
   private async record(root:string, command:string, source:GitCommandSource, work:(record:GitCommandRecord)=>Promise<void>,
-    started?:(record:GitCommandRecord)=>void) {
-    const record=await this.commands.start(root,command,source);
-    started?.(record);
+    options: CommandOptions = {}) {
+    const record=await this.commands.start(root,command,source,options.execution);
+    options.started?.(record);
     try {
       await this.commands.checkpoint();
       await work(record);
@@ -301,20 +360,35 @@ export class GitPageService {
   private async execute(root: string, args: string[], onOutput: (text: string) => void, env?:NodeJS.ProcessEnv) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let output = '';
+    let overwriteLine = false;
     const publish = () => {
       onOutput(concealGitCredentials(output));
       timer = undefined;
     };
     try {
       const exitCode = await new Promise<number | null>((resolve, reject) => {
-        const child = spawn('git', args, {
+        // Git normally hides transfer progress when stderr is a pipe.
+        const transfer = ['fetch', 'pull', 'push'].includes(args[0]);
+        const command = transfer ? [args[0], '--progress', ...args.slice(1)] : args;
+        const child = spawn('git', ['-c', 'core.quotePath=false', ...command], {
           cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
           env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_LITERAL_PATHSPECS: '1', ...env },
         });
         for (const stream of [child.stdout, child.stderr]) {
           stream.setEncoding('utf8');
           stream.on('data', (chunk: string) => {
-            output += chunk;
+            // Git redraws transfer percentages with CR; keep the current line
+            // visible until more text replaces it, including across chunks.
+            for (const part of chunk.split(/([\r\n])/)) {
+              if (!part) continue;
+              if (part === '\r') {
+                overwriteLine = true;
+              } else {
+                if (overwriteLine && part !== '\n') output = output.slice(0, output.lastIndexOf('\n') + 1);
+                output += part;
+                overwriteLine = false;
+              }
+            }
             timer ??= setTimeout(publish, 40);
           });
         }

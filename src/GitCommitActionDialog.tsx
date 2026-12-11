@@ -5,6 +5,7 @@ import type {GitIntegrationResult} from '../shared/gitIntegration';
 import {formatGitCommand} from '../shared/gitPage';
 import GitBranchDialog from './GitBranchDialog';
 import GitDialog,{gitErrorText} from './GitDialog';
+import {useGitExecution} from './GitExecutionDialog';
 import './GitCommitActionDialog.css';
 
 interface Props {
@@ -33,6 +34,8 @@ export default function GitCommitActionDialog({projectId,type,sha,branches,paren
   const [parent,setParent]=useState(1);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
+  const {start,visibleId}=useGitExecution();
+  const [executionId,setExecutionId]=useState<string>();
   const running=useRef(false),mounted=useRef(false);
   useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
   const mainline=parents.length>1 ? parent : undefined;
@@ -47,16 +50,27 @@ export default function GitCommitActionDialog({projectId,type,sha,branches,paren
   async function execute() {
     if (running.current) return;
     running.current=true;setBusy(true);setError('');
+    const execution=type==='revert' || type==='cherry-pick'?start(type==='revert'?'Revert':'Cherry-pick',preview,onClose):null;
+    setExecutionId(execution?.id);
     try {
-      const result=await window.revu.git.commitAction(projectId,action);
-      if (!mounted.current) return;
+      const result=await window.revu.git.commitAction(projectId,action,execution?.id);
+      execution?.finish([{status:result.conflict?'Conflict':'Succeeded'}],
+        result.conflict?()=>onResult({...result,view:'Status'}):undefined);
+      if (!mounted.current && !execution?.projectIsOpen()) return;
       if (result.warning) notify('warning',result.warning);
       else if (result.conflict) notify('warning','Resolve conflicts to continue the '+type+'.');
       else if (type!=='checkout') notify('info',{reset:'Reset',revert:'Revert','cherry-pick':'Cherry-pick'}[type]+' completed.');
-      onClose();onResult(result);
-    } catch(error) {if (mounted.current) setError(gitErrorText(error));}
+      if (mounted.current) onClose();
+      onResult(result);
+    } catch(error) {
+      const command=execution?.fail(error)[0];
+      if (command && command.status!=='Failed' && mounted.current) {onClose();notify('warning',gitErrorText(error));}
+      else if (mounted.current) setError(gitErrorText(error));
+      else if (execution?.projectIsOpen()) notify('warning',gitErrorText(error));
+    }
     finally {running.current=false;if (mounted.current) setBusy(false);}
   }
+  if(executionId && (busy || visibleId===executionId))return null;
   if (type==='checkout') return <GitBranchDialog action={{type:'checkout',from:sha,name}} checkoutCommit={sha} branches={branches}
     busy={busy} error={error} onClose={onClose} onChange={next=>{if (next.type==='checkout') {setName(next.name);setError('');}}}
     onExecute={()=>void execute()}/>;

@@ -5,6 +5,8 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 import {git} from '../server/git';
 import {pushBranches} from '../server/gitPush';
+import {GitPageService} from '../server/gitPage';
+import type {GitCommandRecord} from '../shared/gitPage';
 import {pushArguments,type GitPushRequest} from '../shared/gitPush';
 
 async function fixture(work:(root:string,remote:string)=>Promise<void>){
@@ -32,6 +34,25 @@ async function oid(root:string,ref:string){
 function recorder(root:string,commands:string[][]){
   return async(args:string[])=>{commands.push(args);await git(root,args);};
 }
+
+test('execution events follow the selected branch and preserve a rejected Push without starting it',()=>fixture(async(root)=>{
+  const events:GitCommandRecord[]=[];
+  const service=new GitPageService(join(root,'.git','command-history.json'),record=>events.push({...record}));
+  const [rejected,ok]=await service.pushBranches(root,[publish('missing'),publish('main')],'selected-push');
+  assert.match(rejected.error!,/no longer exists/);
+  assert.equal(ok.error,undefined);
+  const group=events.filter(record=>record.executionId==='selected-push');
+  const skipped=group.filter(record=>record.executionItem==='missing');
+  assert.deepEqual(skipped.map(record=>record.status),['Failed']);
+  assert.match(skipped[0].output,/did not start.*no longer exists/);
+  const actual=group.filter(record=>record.executionItem==='main');
+  assert.equal(actual[0].status,'Running');
+  assert.equal(actual.at(-1)?.status,'Succeeded');
+  assert.match(actual.at(-1)!.output,/objects/i);
+  assert.equal(actual.at(-1)!.output.includes('\r'),false);
+  assert.notEqual(actual[0].id,skipped[0].id);
+  assert.equal((await service.commands.list(root)).filter(record=>record.executionId==='selected-push').length,2);
+}));
 
 test('partial Push runs rows in order and publishes only branches, including when either name is also a tag',()=>fixture(async(root,remote)=>{
   await git(root,['branch','second']);

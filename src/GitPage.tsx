@@ -7,6 +7,7 @@ import type {GitStashPreview} from '../shared/gitStash';
 import type {GitCommitFilePreview} from '../shared/gitCommitPreview';
 import GitIntegrationDialog from './GitIntegrationDialog';
 import GitCommandHistory from './GitCommandHistory';
+import {GitExecutionProvider, useGitExecution} from './GitExecutionDialog';
 import GitBranches from './GitBranches';
 import GitPushDialog from './GitPushDialog';
 import GitWorktrees from './GitWorktrees';
@@ -17,7 +18,7 @@ import GitRepositorySettings from './GitRepositorySettings';
 import GitStatus from './GitStatus';
 import GitHistory from './GitHistory';
 import {signalGitIndexChange,useGitRefresh} from './useGitRefresh';
-import {setGitPreference,useGitPreferences,type GitView} from './gitPreferences';
+import {onlyGitView,setGitPreference,useGitPreferences,type GitView,type GitPanesVisible} from './gitPreferences';
 import Icon from './Icon';
 import {PanelPortal} from './PanelPortal';
 import ProjectDropdown from './ProjectDropdown';
@@ -48,6 +49,7 @@ const fetchInterval=5*60*1000;
 
 function useFetch(projectId:string|null,root:string|null,enabled:boolean,notify:Notice) {
   const [busy,setBusy]=useState(false);
+  const {start}=useGitExecution();
   useEffect(()=>{
     if(!projectId || !root || !enabled)return;
     const id=projectId;
@@ -79,11 +81,13 @@ function useFetch(projectId:string|null,root:string|null,enabled:boolean,notify:
   const fetchNow=async()=>{
     if(!projectId || !root || busy)return;
     setBusy(true);
+    const execution=start('Fetch','git fetch --all');
     try {
-      const result=await window.revu.git.fetch(projectId,'manual');
+      const result=await window.revu.git.fetch(projectId,'manual',execution.id);
+      execution.finish([{status:result.status==='Succeeded'?'Succeeded':'Failed',record:result}]);
       if(result.status==='Succeeded')notify('info','Fetch completed.');
       else notify('error',result.output.trim() || 'Fetch failed.');
-    } catch(error) {notify('error',gitErrorText(error));}
+    } catch(error) {execution.fail(error);notify('error',gitErrorText(error));}
     finally {setBusy(false);}
   };
   return {busy,fetchNow};
@@ -102,23 +106,46 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
   const [branches,setBranches]=useState<BranchSnapshot>();
   const [worktreeSource,setWorktreeSource]=useState<GitWorktreeSource|null>(null);
   const [branchError,setBranchError]=useState('');
-  const tab=detail.visible?detail.view:null;
-  const firstViewClick=useRef<{button:HTMLButtonElement;wasExpanded:boolean}|null>(null);
-  function openTab(view:GitView) { setGitPreference('detail',{view,visible:true}); }
-  function hideTab(view:GitView) { setGitPreference('detail',{view,visible:false}); }
-  function guardViewClick(event:MouseEvent<HTMLElement>) {
-    if(event.detail<2) {
-      firstViewClick.current=null;
+  const paneStrip=useRef<HTMLDivElement>(null);
+  const firstClick=useRef<{view:GitView;before:GitPanesVisible;button:HTMLButtonElement}|null>(null);
+  const singleClickTimer=useRef<number|undefined>(undefined);
+  useEffect(()=>()=>window.clearTimeout(singleClickTimer.current),[]);
+  function openTab(view:GitView) {
+    setGitPreference('detail',current=>current[view]?current:onlyGitView(view));
+    (detachedWindow??window).requestAnimationFrame(()=>{
+      paneStrip.current?.querySelector(`.git-detail[aria-label="${view}"]`)?.scrollIntoView({block:'nearest',inline:'nearest'});
+    });
+  }
+  function hideTab(view:GitView) {
+    setGitPreference('detail',current=>({...current,[view]:false}));
+  }
+  function selectView(event:MouseEvent<HTMLButtonElement>,view:GitView) {
+    if(event.detail>1)return;
+    window.clearTimeout(singleClickTimer.current);
+    if(event.detail===0) {
+      firstClick.current=null;
+      setGitPreference('detail',onlyGitView(view));
       return;
     }
-    // Opening a pane can move another control under the stationary pointer.
-    const first=firstViewClick.current;
-    if(first && !first.wasExpanded && !first.button.contains(event.target as Node)) {
-      event.preventDefault();
-      event.stopPropagation();
-    }
+    // Keep the button in place between clicks, including in a narrow detached window.
+    singleClickTimer.current=window.setTimeout(()=>setGitPreference('detail',onlyGitView(view)),400);
+    firstClick.current={view,before:detail,button:event.currentTarget};
   }
-  const viewClickCapture={onMouseDownCapture:guardViewClick,onClickCapture:guardViewClick,onDoubleClickCapture:guardViewClick};
+  function toggleClickedView() {
+    const first=firstClick.current;
+    if(!first)return;
+    window.clearTimeout(singleClickTimer.current);
+    setGitPreference('detail',{...first.before,[first.view]:!first.before[first.view]});
+  }
+  function guardMovedButton(event:MouseEvent<HTMLDivElement>) {
+    if(event.type==='mousedown' && event.detail===1)firstClick.current=null;
+    const first=firstClick.current;
+    if(event.detail!==2 || !first || first.button.contains(event.target as Node))return;
+    // A longer native double-click interval can outlast the deferred single click.
+    event.preventDefault();
+    event.stopPropagation();
+    if(event.type==='click')toggleClickedView();
+  }
   const root=location?.root??null;
   const [committedSha,setCommittedSha]=useState<string|null>(null);
   const {revision,refresh}=useGitRefresh(root?projectId:null,detachedWindow??window);
@@ -162,11 +189,14 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
     finally {setInitializing(false);}
   }
   const activeProject=projects.find(project=>project.id===projectId);
-  const detailWidth=tab?detailWidths[tab]:undefined;
-  const splitWindow=!!(detachedWindow&&activeProject&&root&&tab);
+  const views=['Status','History'] as const;
+  const visibleViews=activeProject&&root?views.filter(view=>detail[view]):[];
+  const totalDetailWidth=visibleViews.reduce((sum,view)=>sum+detailWidths[view],0);
   return <>
-    <aside className={'explorer git-page'+(splitWindow?' detached-split':'')} aria-label="Git" {...viewClickCapture}
-      style={{width:detachedWindow?(splitWindow?`calc(100% - ${detailWidth}px)`:'100%'):width}}>
+    <div ref={paneStrip} className="git-panes" data-panel-scroll style={{width:detachedWindow?'100%':width+totalDetailWidth}}
+      onMouseDownCapture={guardMovedButton} onClickCapture={guardMovedButton} onDoubleClickCapture={guardMovedButton}>
+    <aside className={'explorer git-page'+(visibleViews.length?' has-detail':'')} aria-label="Git"
+      style={{width:detachedWindow?`calc(100% - ${totalDetailWidth}px)`:width}}>
       <header className="explorer-header"><span>Git</span><div className="review-header-actions">
         {root && <button className="icon-button" title="Git Settings" aria-label="Git Settings" onClick={()=>setSettings(true)}>
           <Icon name="sessionSettings" size={17}/>
@@ -192,17 +222,9 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
               <Icon name="gitWorktree" size={16}/>
             </button>
             <div className="model-setting-switch git-view-switch" role="group" aria-label="Git view">
-              {(['Status','History'] as const).map(view=><button key={view} aria-pressed={view===detail.view} aria-expanded={view===tab}
-                className={view===detail.view?'active':''}
-                onClick={event=>{
-                  if(event.detail>1)return;
-                  if(event.detail===1)firstViewClick.current={button:event.currentTarget,wasExpanded:tab===view};
-                  if(tab!==view)openTab(view);
-                }}
-                onDoubleClick={event=>{
-                  const first=firstViewClick.current;
-                  if(first?.button===event.currentTarget && first.wasExpanded && tab===view)hideTab(view);
-                }}>{view}</button>)}
+              {views.map(view=><button key={view} aria-pressed={detail[view]} aria-expanded={detail[view]}
+                className={detail[view]?'active':''} onClick={event=>selectView(event,view)}
+                onDoubleClick={toggleClickedView}>{view}</button>)}
             </div>
           </div>
         </>}
@@ -223,21 +245,19 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
           onWorktree={setWorktreeSource} onOpenWorktree={onOpenWorktree}
           onSwitched={()=>openTab('Status')} onPush={()=>setPushOpen(true)} onIntegration={setIntegration} notify={notify}/>}
       </>}
-      {root && projectId && <GitCommandHistory projectId={projectId} root={root} limit={commandHistoryLimit}/>}
-      {detachedWindow ? splitWindow && <ResizeHandle label="Resize Git panes"
-        onResize={leftWidth=>onDetailResize(tab,Math.max(250,detachedWindow.innerWidth-leftWidth))}/>
-        : <ResizeHandle width={width} onResize={onResize}/>}
+      {root && projectId && <GitCommandHistory key={root} projectId={projectId} root={root} limit={commandHistoryLimit}/>}
+      {!detachedWindow && <ResizeHandle onResize={onResize}/>}
     </aside>
-    {activeProject && root && projectId && <section className="review-chunk-pane git-detail" aria-label={tab??undefined} {...viewClickCapture}
-      hidden={!tab} style={detachedWindow?undefined:{width:detailWidth}}>
-      {tab && <header className="explorer-header"><span>{tab}</span><div className="review-header-actions">
-        <span ref={setHeaderActions} className="review-header-actions"/>
-        <button type="button" className="icon-button" title="Hide" aria-label={'Hide '+tab} onClick={()=>hideTab(tab)}>
+    {activeProject && root && projectId && views.map(view=><section key={view} className="review-chunk-pane git-detail" aria-label={detail[view]?view:undefined}
+      hidden={!detail[view]} style={{width:detailWidths[view]}}>
+      <header className="explorer-header"><span>{view}</span><div className="review-header-actions">
+        {view==='Status' && <span ref={setHeaderActions} className="review-header-actions"/>}
+        <button type="button" className="icon-button" title="Hide" aria-label={'Hide '+view} onClick={()=>hideTab(view)}>
           <Icon name="gitHide" size={14}/>
         </button>
-      </div></header>}
-      <div className="git-status-view" hidden={tab!=='Status'}>
-        <GitStatus projectId={projectId} root={root} active={tab==='Status'} refreshKey={revision} onChanged={refresh}
+      </div></header>
+      {view==='Status' ? <div className="git-status-view">
+        <GitStatus projectId={projectId} root={root} active={detail.Status} refreshKey={revision} onChanged={refresh}
           headerActions={headerActions} hasUnsavedFile={path=>hasUnsavedFile(root,path)} onIntegrationResult={integrationFinished}
           onOpenFile={path=>onWorkingFile(activeProject,root,path,false)}
           onReviewFile={path=>onWorkingFile(activeProject,root,path,true)}
@@ -245,12 +265,12 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
           onOpenPreview={path=>onStagedPreview(activeProject,root,path)}
           onCommitted={sha=>{setCommittedSha(sha);openTab('History');}}
           onSettings={()=>setSettings(true)} notify={notify}/>
-      </div>
-      {tab==='History'&&<GitHistory projectId={projectId} selectedSha={committedSha} refreshKey={revision}
+      </div> : detail.History && <GitHistory projectId={projectId} selectedSha={committedSha} refreshKey={revision}
         branches={branches} onSelect={setCommittedSha} onWorktree={setWorktreeSource} onResult={integrationFinished} onIntegration={setIntegration}
         onOpenPreview={file=>onSnapshotPreview(activeProject,root,file)} notify={notify}/>}
-      {!detachedWindow && tab && <ResizeHandle width={detailWidth} onResize={next=>onDetailResize(tab,next)} label="Resize Git detail pane"/>}
-    </section>}
+      <ResizeHandle edge={detachedWindow?'left':'right'} onResize={next=>onDetailResize(view,next)} label={'Resize Git '+view}/>
+    </section>)}
+    </div>
     {worktreeSource && projectId && root && <GitWorktreeCreateDialog
       projectId={projectId} root={root} source={worktreeSource} branches={branches} onClose={()=>setWorktreeSource(null)}
       onCreated={result=>{
@@ -283,7 +303,7 @@ export default function GitPage(props:GitPageProps) {
     return ()=>{active=false;if(opened)release(opened);};
   },[source,notify]);
   return <PanelPortal targetWindow={props.detachedWindow}><ScrollbarScope>
-    <GitPanes key={props.projectId} {...props} onManageWorktrees={setSource}/>
+    <GitExecutionProvider key={props.projectId}><GitPanes {...props} onManageWorktrees={setSource}/></GitExecutionProvider>
     {manager && <GitWorktrees projectId={manager} currentProjectId={props.projectId} projects={props.projects} notify={notify}
       onClose={()=>{setManager(null);setSource(null);}}
       onOpen={async path=>props.onOpenWorktree(await window.revu.git.openWorktree(manager,path))}

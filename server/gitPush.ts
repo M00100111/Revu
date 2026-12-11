@@ -3,13 +3,14 @@ import {pushArguments,type GitPushRequest,type GitPushResult} from '../shared/gi
 import {git} from './git';
 import {repositoryBranches} from './gitBranches';
 
-type Runner=(args:string[],source:GitCommandSource)=>Promise<void>;
+type Runner=(args:string[],source:GitCommandSource,local?:string)=>Promise<void>;
+type RejectedPush=GitPushResult & {error:string};
 type AdvertisedHeads=Map<string,string>;
 type RemoteCheck={heads:AdvertisedHeads}|{error:string};
 const missing='The remote branch no longer exists.';
 
 function reason(error:unknown) {
-  return concealGitCredentials(error instanceof Error?error.message:String(error)).trim();
+  return concealGitCredentials(error instanceof Error?error.message:String(error)).trim() || 'Git command failed.';
 }
 
 async function advertisedHeads(root:string,remote:string,targets:string[]):Promise<AdvertisedHeads> {
@@ -34,7 +35,7 @@ async function advertisedHeads(root:string,remote:string,targets:string[]):Promi
   return heads??new Map();
 }
 
-async function leaseFailure(root:string,row:GitPushRequest,sha:string|null):Promise<GitPushResult> {
+async function leaseFailure(root:string,row:GitPushRequest,sha:string|null):Promise<RejectedPush> {
   let ahead:number|null=null,behind:number|null=null;
   if(sha){
     // With a separate push URL the advertised object may not be present locally.
@@ -45,7 +46,8 @@ async function leaseFailure(root:string,row:GitPushRequest,sha:string|null):Prom
   return {local:row.local,error,remoteState:{sha,ahead,behind}};
 }
 
-export async function pushBranches(root:string,rows:GitPushRequest[],run:Runner):Promise<GitPushResult[]> {
+export async function pushBranches(root:string,rows:GitPushRequest[],run:Runner,
+  onRejected?:(row:GitPushRequest, error:string)=>Promise<void>):Promise<GitPushResult[]> {
   if(!Array.isArray(rows)||rows.some(row=>!row||typeof row.local!=='string'||typeof row.remote!=='string'||
     typeof row.target!=='string'||typeof row.force!=='boolean'||typeof row.setUpstream!=='boolean'||
     !(row.expectedSha===null||typeof row.expectedSha==='string'&&/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(row.expectedSha))))
@@ -83,25 +85,30 @@ export async function pushBranches(root:string,rows:GitPushRequest[],run:Runner)
   }
   const results:GitPushResult[]=[];
   for(const row of rows){
-    try{
-      const error=invalid.get(row.local);
-      if(error)throw new Error(error);
-      if(row.force){
-        const check=checks.get(row.remote)!;
-        if('error' in check)throw new Error(check.error);
+    const check=checks.get(row.remote);
+    let error=invalid.get(row.local);
+    let rejected:RejectedPush|undefined;
+    if(!error && row.force){
+      if(!check)error='The remote branch could not be verified.';
+      else if('error' in check)error=check.error;
+      else{
         const sha=check.heads.get(row.target)??null;
-        if(!sha || sha!==row.expectedSha){
-          results.push(await leaseFailure(root,row,sha));
-          continue;
-        }
+        if(!sha || sha!==row.expectedSha)rejected=await leaseFailure(root,row,sha);
       }
-      await run(pushArguments(row),'manual');
+    }
+    if(error)rejected={local:row.local,error};
+    if(rejected){
+      await onRejected?.(row,rejected.error);
+      results.push(rejected);
+      continue;
+    }
+    try{
+      await run(pushArguments(row),'manual',row.local);
       results.push({local:row.local});
     }catch(error){
       // An update after the fetch is still blocked by the explicit lease.
       // Preserve the original push error if the destination cannot be reread.
-      const check=checks.get(row.remote);
-      if(!invalid.has(row.local)&&row.force&&check&&'heads' in check){
+      if(row.force&&check&&'heads' in check){
         const heads=await advertisedHeads(root,row.remote,[row.target]).catch(()=>undefined);
         const sha=heads?.get(row.target)??null;
         if(heads && sha!==row.expectedSha){

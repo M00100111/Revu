@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {formatGitCommand} from '../shared/gitPage';
 import {integrationCommand,operationTitles,type GitIntegrationAction,type GitIntegrationDialogAction,type GitIntegrationResult} from '../shared/gitIntegration';
 import GitDialog,{gitErrorText} from './GitDialog';
+import {useGitExecution} from './GitExecutionDialog';
 import './GitIntegrationDialog.css';
 
 const pullModes = [{id:'ff',label:'Fast-forward'},{id:'rebase',label:'Rebase'},{id:'merge',label:'Merge'}] as const;
@@ -15,6 +16,8 @@ export default function GitIntegrationDialog({projectId,initial,onClose,onResult
   const [mergeMode,setMergeMode]=useState<(typeof mergeModes)[number]['id']>('default');
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
+  const {start,visibleId}=useGitExecution();
+  const [executionId,setExecutionId]=useState<string>();
   const running=useRef(false),mounted=useRef(false);
   useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
   let action:GitIntegrationAction;
@@ -32,19 +35,28 @@ export default function GitIntegrationDialog({projectId,initial,onClose,onResult
   async function execute(){
     if(running.current)return;
     running.current=true;setBusy(true);setError('');
+    const execution=initial.type==='abort'?null:start(title,preview,onClose);
+    setExecutionId(execution?.id);
     try{
-      const result=await window.revu.git.integration(projectId,action);
-      if(!mounted.current)return;
+      const result=await window.revu.git.integration(projectId,action,execution?.id);
+      execution?.finish([{status:result.conflict?'Conflict':'Succeeded'}],
+        result.conflict?()=>onResult({...result,view:'Status'}):undefined);
+      if(!mounted.current && !execution?.projectIsOpen())return;
       if(result.conflict)notify('warning',result.operation?'Resolve conflicts to continue the '+result.operation+'.':'Resolve conflicts in Status.');
       else if(initial.type!=='abort')notify('info',result.operation?'Continue the '+result.operation+' in Status.':title+' completed.');
-      onClose();onResult(result);
+      if(mounted.current)onClose();
+      onResult(result);
     }catch(error){
-      if(mounted.current)setError(gitErrorText(error));
+      const command=execution?.fail(error)[0];
+      if(command && command.status!=='Failed' && mounted.current){onClose();notify('warning',gitErrorText(error));}
+      else if(mounted.current)setError(gitErrorText(error));
+      else if(execution?.projectIsOpen())notify('warning',gitErrorText(error));
     }finally{
       running.current=false;if(mounted.current)setBusy(false);
     }
   }
 
+  if(executionId && (busy || visibleId===executionId))return null;
   return <GitDialog title={title} size={initial.type==='merge'?'merge':'compact'} onClose={onClose} busy={busy}>
     <div className="git-integration-body">
       <pre className="git-action-preview" aria-label="Command preview"

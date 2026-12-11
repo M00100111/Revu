@@ -24,7 +24,7 @@ function GitSettings() {
     }
   }
 
-  const historyTip = 'Maximum number of Git commands saved per repository.';
+  const historyTip = 'Each repository keeps this many manual commands and this many automatic commands.';
   const fetchTip = 'Keep remote branches up to date.';
   return <>
     <h1>Git</h1>

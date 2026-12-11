@@ -28,6 +28,7 @@ const assets={
   gitAutoFit:new URL('../assets/icons/git/autoFit.svg',import.meta.url).href,
   viewFile:new URL('../assets/icons/common/viewFile.svg',import.meta.url).href,
   gitTerminal:new URL('../assets/icons/git/terminal.svg',import.meta.url).href,
+  gitFilter:new URL('../assets/icons/git/filter.svg',import.meta.url).href,
   gitStage:new URL('../assets/icons/git/addFile.svg',import.meta.url).href,
   gitUnstage:new URL('../assets/icons/git/resetFile.svg',import.meta.url).href,
   gitStageAll:new URL('../assets/icons/git/batchAdd.svg',import.meta.url).href,

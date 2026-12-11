@@ -1,16 +1,21 @@
 import {useMemo, useSyncExternalStore} from 'react';
 
 export type GitView = 'Status' | 'History';
+export type GitPanesVisible = Record<GitView,boolean>;
+
+export function onlyGitView(view:GitView):GitPanesVisible {
+  return {Status:view==='Status',History:view==='History'};
+}
 
 interface GitPreferences {
   autoFetch: boolean;
   commandHistoryLimit: number;
-  detail: {view: GitView; visible: boolean};
+  detail: GitPanesVisible;
 }
 
 const storageKey = 'revu-git-preferences';
 const changeEvent = 'revu-git-preferences-changed';
-const defaults: GitPreferences = {autoFetch: true, commandHistoryLimit: 200, detail: {view: 'Status', visible: true}};
+const defaults: GitPreferences = {autoFetch: true, commandHistoryLimit: 200, detail: onlyGitView('Status')};
 
 function storedPreferences() {
   return localStorage.getItem(storageKey);
@@ -24,12 +29,19 @@ function parsePreferences(stored: string | null): GitPreferences {
       autoFetch: typeof value.autoFetch === 'boolean' ? value.autoFetch : defaults.autoFetch,
       commandHistoryLimit: Number.isSafeInteger(value.commandHistoryLimit) && value.commandHistoryLimit > 0
         ? value.commandHistoryLimit : defaults.commandHistoryLimit,
-      detail: (value.detail?.view === 'Status' || value.detail?.view === 'History') && typeof value.detail.visible === 'boolean'
-        ? {view: value.detail.view, visible: value.detail.visible} : defaults.detail,
+      detail: parseDetail(value.detail),
     };
   } catch {
     return defaults;
   }
+}
+
+function parseDetail(detail: Partial<GitPanesVisible> & {view?:GitView;visible?:boolean} | null | undefined):GitPanesVisible {
+  if(typeof detail?.Status==='boolean' && typeof detail.History==='boolean')
+    return {Status:detail.Status,History:detail.History};
+  if((detail?.view==='Status' || detail?.view==='History') && typeof detail.visible==='boolean')
+    return detail.visible?onlyGitView(detail.view):{Status:false,History:false};
+  return defaults.detail;
 }
 
 function subscribe(listener: () => void) {
@@ -46,8 +58,9 @@ export function useGitPreferences() {
   return useMemo(() => parsePreferences(stored), [stored]);
 }
 
-export function setGitPreference<K extends keyof GitPreferences>(key: K, value: GitPreferences[K]) {
+export function setGitPreference<K extends keyof GitPreferences>(key: K, update: GitPreferences[K] | ((current:GitPreferences[K])=>GitPreferences[K])) {
   const current = parsePreferences(storedPreferences());
+  const value = typeof update==='function'?update(current[key]):update;
   if (current[key] === value) return;
   localStorage.setItem(storageKey, JSON.stringify({...current, [key]: value}));
   window.dispatchEvent(new Event(changeEvent));

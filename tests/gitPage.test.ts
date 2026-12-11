@@ -182,10 +182,16 @@ test('repository settings apply additions, changes and removal and detect stale 
   assert.deepEqual(third.remotes, []);
 }));
 
-test('manual and automatic Fetch coalesce, preserve errors and retain the last manual output after history pruning', () => fixture(async (service, folder, file, events) => {
+test('manual and automatic Fetch coalesce, preserve errors and have independent history limits', () => fixture(async (service, folder, file, events) => {
   await service.initialize(folder);
-  const [automatic, manual] = await Promise.all([service.fetch(folder, 'auto'), service.fetch(folder, 'manual')]);
+  const [automatic, manual, joined] = await Promise.all([
+    service.fetch(folder, 'auto'), service.fetch(folder, 'manual', 'first'), service.fetch(folder, 'manual', 'second'),
+  ]);
   assert.equal(automatic.id, manual.id);
+  assert.equal(joined.id, manual.id);
+  assert.equal(manual.executionId, 'first');
+  assert.deepEqual(manual.joinedExecutionIds, ['second']);
+  assert.ok(events.some(record => record.status === 'Running' && record.source === 'manual' && record.joinedExecutionIds?.includes('second')));
   assert.equal(manual.source, 'manual');
   assert.equal(manual.status, 'Succeeded');
   assert.ok(events.some(record => record.id === manual.id && record.status === 'Running'));
@@ -196,9 +202,46 @@ test('manual and automatic Fetch coalesce, preserve errors and retain the last m
   assert.ok(failed.output.trim().length > 0);
   await service.commands.setLimit(1);
   const restored = new GitPageService(file);
-  assert.deepEqual(await restored.commands.list(folder), [failed]);
+  assert.deepEqual(await restored.commands.list(folder), [failed, manual]);
   assert.deepEqual(await restored.commands.latestManual(folder), manual);
   assert.deepEqual(await restored.commands.list(join(folder, 'another')), []);
+}));
+
+test('history recovers the manual entry saved separately by earlier versions', () => fixture(async (service, folder, file) => {
+  await service.initialize(folder);
+  const manual = await service.commands.latestManual(folder);
+  const automatic = await service.fetch(folder, 'auto');
+  await writeFile(file, JSON.stringify([[folder, {records: [automatic], lastManual: manual}]]));
+  const restored = new GitPageService(file);
+  await restored.commands.setLimit(1);
+  assert.deepEqual(await restored.commands.list(folder), [automatic, manual]);
+}));
+
+test('promoting an evicted automatic command retains it once under the manual allowance', () => fixture(async (service, root) => {
+  const commands = service.commands;
+  await commands.setLimit(1);
+  await commands.start(root, 'first manual', 'manual');
+  const promoted = await commands.start(root, 'promoted fetch', 'auto');
+  const remaining = await commands.start(root, 'second fetch', 'auto');
+  commands.manual(promoted);
+  commands.manual(promoted);
+  const records = await commands.list(root);
+  assert.deepEqual(records.filter(record => record.source === 'auto'), [remaining]);
+  assert.deepEqual(records.filter(record => record.source === 'manual'), [promoted]);
+  assert.deepEqual(await commands.latestManual(root), promoted);
+}));
+
+test('a rejected preview command publishes and persists one failed result', () => fixture(async (service, root, file, events) => {
+  const tracking = {executionId: 'push', executionItem: 'topic'};
+  const record = await service.commands.rejected(root, 'git push origin topic', 'Cannot fetch https://user:key@remote/path', tracking);
+  assert.equal(record.status, 'Failed');
+  assert.equal(record.source, 'manual');
+  assert.equal(record.startedAt, record.finishedAt);
+  assert.equal(record.executionId, tracking.executionId);
+  assert.equal(record.executionItem, tracking.executionItem);
+  assert.equal(record.output, 'Cannot fetch https://***@remote/path');
+  assert.deepEqual(events, [record]);
+  assert.deepEqual(await new GitPageService(file).commands.list(root), [record]);
 }));
 
 test('fetch updates the tracking refs of every configured remote while recording one user operation', () => fixture(async (service, folder) => {

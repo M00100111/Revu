@@ -291,8 +291,8 @@ ipcMain.handle('revu:git',async(event,action:string,projectId:string,first?:unkn
       case 'graph':return {ok:true,value:await repositoryGraph(root,first as GitGraphQuery)};
       case 'commitChanges':return {ok:true,value:await commitChanges(root,first as string,second as number)};
       case 'commitFilePreview':return {ok:true,value:await commitFilePreview(root,first as string,second as number,third as string)};
-      case 'commitAction':return {ok:true,value:await gitPage.commitAction(root,first as GitCommitAction)};
-      case 'integration':return {ok:true,value:await gitPage.integration(root,first as GitIntegrationAction)};
+      case 'commitAction':return {ok:true,value:await gitPage.commitAction(root,first as GitCommitAction,second as string | undefined)};
+      case 'integration':return {ok:true,value:await gitPage.integration(root,first as GitIntegrationAction,second as string | undefined)};
       case 'stashes':return {ok:true,value:await listStashes(root)};
       case 'stashFiles':return {ok:true,value:await stashFiles(root,first as string)};
       case 'stashDiff':return {ok:true,value:await stashDiff(root,first as string,second as string)};
@@ -310,7 +310,7 @@ ipcMain.handle('revu:git',async(event,action:string,projectId:string,first?:unkn
         return {ok:true,value:opened};
       }
       case 'branchAction':return {ok:true,value:await gitPage.branchAction(root,first as GitBranchAction)};
-      case 'pushBranches':return {ok:true,value:await gitPage.pushBranches(root,first as GitPushRequest[])};
+      case 'pushBranches':return {ok:true,value:await gitPage.pushBranches(root,first as GitPushRequest[],second as string | undefined)};
       case 'status':return {ok:true,value:await repositoryStatus(root)};
       case 'statusAction':return {ok:true,value:await gitPage.statusAction(root,first as GitStatusAction)};
       case 'commits':return {ok:true,value:await basicCommits(root,first as number | undefined)};
@@ -324,7 +324,7 @@ ipcMain.handle('revu:git',async(event,action:string,projectId:string,first?:unkn
       }
       case 'getConfig':return {ok:true,value:await gitPage.config(root)};
       case 'saveConfig':return {ok:true,value:await gitPage.saveConfig(root,first as GitRepositoryConfig,second as GitRepositoryConfig)};
-      case 'fetch':return {ok:true,value:await gitPage.fetch(root,first as GitCommandSource)};
+      case 'fetch':return {ok:true,value:await gitPage.fetch(root,first as GitCommandSource,second as string | undefined)};
       case 'history':return {ok:true,value:await gitPage.commands.list(root)};
       case 'latestManual':return {ok:true,value:await gitPage.commands.latestManual(root)};
       default:throw new Error('Unknown Git action.');

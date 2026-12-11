@@ -1,0 +1,6 @@
+.git-execution-list { min-height: 0; overflow: auto; }
+.git-execution-entry + .git-execution-entry { border-top: 1px solid var(--border); }
+.git-execution-entry time { color: var(--muted); font: 10px var(--editor-font-family); white-space: nowrap; }
+.git-execution-entry [data-status="Waiting"] { color: var(--muted); }
+.git-execution-entry .git-command-output { background: var(--panel); }
+.git-execution-error { padding: 8px 12px; color: var(--status-error); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
