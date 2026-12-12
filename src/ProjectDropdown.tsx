@@ -5,7 +5,7 @@ import { usePanelWindow } from './PanelPortal';
 
 export default function ProjectDropdown({projects,value,onChange,allowAll=true,label='Review project',icon}:{
   icon?:IconName;
-  projects:(Pick<Project,'id'|'name'> & {description?:string})[];value:string;onChange:(value:string)=>void;allowAll?:boolean;label?:string;
+  projects:(Pick<Project,'id'|'name'> & {description?:string;badge?:string})[];value:string;onChange:(value:string)=>void;allowAll?:boolean;label?:string;
 }){
   const [open,setOpen]=useState(false);
   const root=useRef<HTMLDivElement>(null);
@@ -32,6 +32,9 @@ export default function ProjectDropdown({projects,value,onChange,allowAll=true,l
           {value===project.id&&<Icon name="check" size={12}/>}
           <span title={project.name}>{project.name}</span>
           <small title={project.description}>{project.description}</small>
+        </> : project.badge ? <>
+          <span title={project.name}>{project.name}</span>
+          <small className="project-dropdown-badge">{project.badge}</small>
         </> : project.name}
       </button>)}
     </div>}

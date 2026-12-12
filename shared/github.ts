@@ -46,6 +46,8 @@ export interface GitHubFile {
   text: string;
 }
 export const githubPreviewLimit = 2 * 1024 * 1024;
+export const githubHistoryBatchSize = 20;
+export type GitHubEntryCommit = Pick<GitHubCommit, 'message' | 'date'>;
 export type GitHubCodeError = 'inaccessible' | 'offline' | 'limited' | 'binary' | 'large' | 'encoding' | 'truncated';
 export type GitHubCodeResult<T> = {data: T} | {error: GitHubCodeError};
 
@@ -54,7 +56,7 @@ export interface GitHubApi extends GitHubAuthApi {
   repository(fullName: string): Promise<GitHubRepositoryResult>;
   branches(fullName: string): Promise<GitHubCodeResult<GitHubBranch[]>>;
   directory(fullName: string, sha: string, path: string): Promise<GitHubCodeResult<GitHubDirectory>>;
-  latestCommit(fullName: string, sha: string, path: string): Promise<GitHubCodeResult<GitHubCommit | null>>;
+  entryCommits(fullName: string, sha: string, paths: string[]): Promise<GitHubCodeResult<(GitHubEntryCommit | null)[]>>;
   blob(fullName: string, sha: string): Promise<GitHubCodeResult<string>>;
   manageAccess(): Promise<void>;
   onConfigChanged(listener: (projectId: string) => void): () => void;
@@ -63,4 +65,16 @@ export interface GitHubApi extends GitHubAuthApi {
 export function selectGitHubRemote(remotes: GitHubRemote[], preferred: string | null) {
   return remotes.find(remote => remote.fullName.toLowerCase() === preferred?.toLowerCase())
     ?? remotes.find(remote => remote.name === 'origin') ?? remotes[0];
+}
+
+export function sortGitHubBranches(branches: GitHubBranch[], defaultBranch: string) {
+  const collator = new Intl.Collator('en', {numeric: true, sensitivity: 'base'});
+  return [...branches].sort((a, b) =>
+    Number(b.name === defaultBranch) - Number(a.name === defaultBranch) || collator.compare(a.name, b.name));
+}
+
+export function githubTreeUrl(repository: Pick<GitHubRepository, 'htmlUrl' | 'defaultBranch'>, branch: string | undefined, path: string) {
+  if (!branch || (branch === repository.defaultBranch && !path)) return repository.htmlUrl;
+  const parts = path ? [branch, path] : [branch];
+  return repository.htmlUrl + '/tree/' + parts.flatMap(part => part.split('/')).map(encodeURIComponent).join('/');
 }

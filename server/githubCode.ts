@@ -1,5 +1,5 @@
 import {decodeCodeText} from '../shared/codeSource';
-import {githubPreviewLimit, type GitHubBranch, type GitHubCodeError, type GitHubCodeResult,
+import {githubHistoryBatchSize, githubPreviewLimit, type GitHubEntryCommit, type GitHubBranch, type GitHubCodeError, type GitHubCodeResult,
   type GitHubCommit, type GitHubDirectory, type GitHubEntry} from '../shared/github';
 import {githubRequestError} from './githubApi';
 import type {GitHubAuth} from './githubAuth';
@@ -12,6 +12,28 @@ class RequestError extends Error {
 function checkSha(value: string) {
   if (typeof value !== 'string' || !/^[a-f0-9]{40}$/i.test(value)) throw new Error('Invalid SHA');
   return value;
+}
+
+function retryTime(response: Response) {
+  const delay = Number(response.headers.get('retry-after')) * 1000;
+  const reset = Number(response.headers.get('x-ratelimit-reset')) * 1000;
+  return delay ? Date.now() + delay : reset > Date.now() ? reset : Date.now() + 60000;
+}
+
+function historyQuery(repo: string, sha: string, paths: string[]) {
+  const [owner, name] = repo.split('/');
+  const variables: Record<string, string> = {owner, name, sha};
+  const fields = paths.map((path, i) => {
+    variables['path' + i] = path;
+    return `row${i}: history(first: 1, path: $path${i}) { nodes { messageHeadline committedDate } }`;
+  });
+  const argumentsList = paths.map((_, i) => '$path' + i + ': String!');
+  const query = `query EntryCommits($owner: String!, $name: String!, $sha: GitObjectID!, ${argumentsList.join(', ')}) {
+    repository(owner: $owner, name: $name) {
+      object(oid: $sha) { ... on Commit { ${fields.join('\n')} } }
+    }
+  }`;
+  return {query, variables};
 }
 
 // Only immutable objects are cached. Share pending requests, but allow failures to be retried.
@@ -65,12 +87,14 @@ function listEntries(tree: Tree, path: string) {
 
 export class GitHubCode {
   private commits = cache<Commit | null>(600);
+  private entryHistory = cache<GitHubEntryCommit | null>(600);
   private trees = cache<Tree | null>(4);
   private folders = cache<GitHubEntry[]>(40);
   private files = cache<string>(8);
   private retryAt = 0;
+  private graphqlRetryAt = 0;
 
-  constructor(private auth: Pick<GitHubAuth, 'get'>) {}
+  constructor(private auth: Pick<GitHubAuth, 'get' | 'graphql'>) {}
 
   async run<T>(fullName: string, load: () => Promise<T>): Promise<GitHubCodeResult<T>> {
     if (!isGitHubRepositoryName(fullName)) throw new Error('Invalid GitHub repository.');
@@ -85,13 +109,55 @@ export class GitHubCode {
     if (Date.now() < this.retryAt) throw new RequestError('limited');
     const response = await this.auth.get('/repos/' + repo + path);
     const error = githubRequestError(response);
-    if (error === 'limited') {
-      const delay = Number(response.headers.get('retry-after')) * 1000;
-      const reset = Number(response.headers.get('x-ratelimit-reset')) * 1000;
-      this.retryAt = delay ? Date.now() + delay : reset > Date.now() ? reset : Date.now() + 60000;
-    }
+    if (error === 'limited') this.retryAt = retryTime(response);
     if (error) throw new RequestError(error);
     return response;
+  }
+
+  async entryCommits(repo: string, sha: string, paths: string[]) {
+    checkSha(sha);
+    if (paths.length > githubHistoryBatchSize || paths.some(path => typeof path !== 'string' || !path)) {
+      throw new Error('Invalid history batch.');
+    }
+    // Cache each path independently so overlapping batches can share in-flight work.
+    // Start the query after the synchronous cache lookups have collected all misses.
+    const missing: string[] = [];
+    let batch: Promise<(GitHubEntryCommit | null)[]> | undefined;
+    return Promise.all(paths.map(path => this.entryHistory(repo + '/' + sha + '/' + path, () => {
+      const index = missing.push(path) - 1;
+      batch ??= Promise.resolve().then(() => this.fetchEntryHistory(repo, sha, missing));
+      return batch.then(commits => commits[index]);
+    })));
+  }
+
+  private async fetchEntryHistory(repo: string, sha: string, paths: string[]) {
+    if (Date.now() < this.graphqlRetryAt) throw new RequestError('limited');
+    const {query, variables} = historyQuery(repo, sha, paths);
+    const response = await this.auth.graphql(query, variables);
+    const error = githubRequestError(response);
+    const body = await response.json().catch(() => null);
+    const errors: {type?: string; message?: string}[] = body?.errors ?? [];
+    const limited = errors.some(item => item.type === 'RATE_LIMITED' || /rate limit/i.test(item.message ?? ''));
+    if (error === 'limited' || limited || (errors.length && response.headers.get('x-ratelimit-remaining') === '0')) {
+      this.graphqlRetryAt = retryTime(response);
+      throw new RequestError('limited');
+    }
+    if (error) throw new RequestError(error);
+    if (errors.some(item => item.type === 'FORBIDDEN' || item.type === 'NOT_FOUND')) {
+      throw new RequestError('inaccessible');
+    }
+    const commit = body?.data?.repository?.object;
+    if (errors.length || !commit) throw new RequestError('offline');
+    return paths.map((_, i) => {
+      const nodes = commit['row' + i]?.nodes;
+      if (!Array.isArray(nodes)) throw new RequestError('offline');
+      if (!nodes.length) return null;
+      const item = nodes[0];
+      if (typeof item?.messageHeadline !== 'string' || typeof item?.committedDate !== 'string') {
+        throw new RequestError('offline');
+      }
+      return {message: item.messageHeadline, date: item.committedDate};
+    });
   }
 
   async branches(repo: string) {

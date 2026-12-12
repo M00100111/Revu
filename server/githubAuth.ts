@@ -57,7 +57,15 @@ export class GitHubAuth {
     clearTimeout(this.renewal);
   }
 
-  async get(path: string) {
+  get(path: string) {
+    return this.apiRequest(path);
+  }
+
+  graphql(query: string, variables: Record<string, string>) {
+    return this.apiRequest('/graphql', JSON.stringify({query, variables}));
+  }
+
+  private async apiRequest(path: string, body?: string) {
     const url = new URL(path, 'https://api.github.com');
     if (url.origin !== 'https://api.github.com') throw new Error('Invalid GitHub API URL.');
     const signal = this.operation?.signal;
@@ -67,10 +75,12 @@ export class GitHubAuth {
       throw new Error('Refreshing GitHub credentials.');
     }
     const response = await this.host.request(url.href, {
+      method: body ? 'POST' : 'GET',
+      body,
       headers: {
-        Accept: 'application/vnd.github+json',
+        ...(body ? {'Content-Type': 'application/json', Accept: 'application/json'} :
+          {Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2026-03-10'}),
         Authorization: 'Bearer ' + this.session.accessToken,
-        'X-GitHub-Api-Version': '2026-03-10'
       },
       credentials: 'omit',
       signal: AbortSignal.any([signal, AbortSignal.timeout(20000)])

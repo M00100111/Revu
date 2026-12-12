@@ -1,5 +1,6 @@
-import {Fragment, useEffect, useRef, useState, type ReactNode} from 'react';
-import {githubPreviewLimit, type GitHubBranch, type GitHubCodeError, type GitHubCommit, type GitHubDirectory,
+import {Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
+import {githubHistoryBatchSize, githubPreviewLimit, githubTreeUrl, sortGitHubBranches,
+  type GitHubBranch, type GitHubCodeError, type GitHubCommit, type GitHubDirectory, type GitHubEntryCommit,
   type GitHubEntry, type GitHubFile, type GitHubRepository} from '../shared/github';
 import Icon from './Icon';
 import ProjectDropdown from './ProjectDropdown';
@@ -7,6 +8,18 @@ import {usePanelWindow} from './PanelPortal';
 import './GitHubCodeView.css';
 
 const refreshInterval = 5 * 60_000;
+const scrollPositions = new Map<string, number>();
+
+function readLocation(key: string, defaultBranch: string): {branch: string; path: string} {
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) ?? 'null');
+    if (typeof saved?.branch === 'string' && typeof saved.path === 'string') {
+      return {branch: saved.branch, path: saved.path};
+    }
+  } catch { /* Ignore invalid or unavailable local storage. */ }
+  return {branch: defaultBranch, path: ''};
+}
+
 const errors: Record<GitHubCodeError, string> = {
   inaccessible: 'Unable to access repository',
   offline: 'Unable to load GitHub data. Try refreshing.',
@@ -45,6 +58,7 @@ function CommitHeader({commit, now}: {commit: GitHubCommit; now: number}) {
 }
 
 interface ListingProps {
+  scrollKey: string;
   repo: string;
   branch: GitHubBranch;
   directory: GitHubDirectory;
@@ -54,10 +68,10 @@ interface ListingProps {
   onInaccessible: () => void;
 }
 
-function Listing({repo, branch, directory, revision, onNavigate, onOpen, onInaccessible}: ListingProps) {
+function Listing({scrollKey, repo, branch, directory, revision, onNavigate, onOpen, onInaccessible}: ListingProps) {
   const panel = usePanelWindow();
   const list = useRef<HTMLDivElement>(null);
-  const [commits, setCommits] = useState(new Map<string, GitHubCommit | null>());
+  const [commits, setCommits] = useState(new Map<string, GitHubEntryCommit | null>());
   const [error, setError] = useState<GitHubCodeError>();
   const [opening, setOpening] = useState('');
   const [now, setNow] = useState(Date.now);
@@ -66,6 +80,17 @@ function Listing({repo, branch, directory, revision, onNavigate, onOpen, onInacc
   const openInEditor = useRef(onOpen);
   openInEditor.current = onOpen;
   const {entries, path, commit} = directory;
+  // Restore before observing visible rows, including when a refresh changes the SHA.
+  useLayoutEffect(() => {
+    list.current!.scrollTop = scrollPositions.get(scrollKey) ?? 0;
+  }, [scrollKey]);
+
+  // PanelPortal detaches its host before child cleanup, so record while mounted.
+  function rememberScroll(root: HTMLDivElement) {
+    if (root.scrollTop) scrollPositions.set(scrollKey, root.scrollTop);
+    else scrollPositions.delete(scrollKey);
+  }
+
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60000);
     return () => { clearInterval(timer); fileRequest.current++; };
@@ -78,26 +103,36 @@ function Listing({repo, branch, directory, revision, onNavigate, onOpen, onInacc
     const pending = new Set<string>();
     const seen = new Set<string>();
     let stopped = false;
-    let running = 0;
+    let running = false;
+    let timer: number | undefined;
     setError(undefined);
-    function next() {
-      while (!stopped && running < 2 && pending.size) {
-        const item = pending.values().next().value!;
-        pending.delete(item);
-        seen.add(item);
-        running++;
-        void window.revu.github.latestCommit(repo, branch.sha, item).then(response => {
-          if (stopped) return;
-          if ('error' in response) {
-            setError(response.error);
-            stopped = true;
-          } else {
-            setCommits(current => new Map(current).set(item, response.data));
-          }
-        }).catch(() => {
-          if (!stopped) setError('offline');
+    async function next() {
+      if (stopped || running || !pending.size) return;
+      running = true;
+      const paths = [...pending].slice(0, githubHistoryBatchSize);
+      for (const path of paths) {
+        pending.delete(path);
+        seen.add(path);
+      }
+      try {
+        const response = await window.revu.github.entryCommits(repo, branch.sha, paths);
+        if (stopped) return;
+        if ('error' in response) {
+          setError(response.error);
           stopped = true;
-        }).finally(() => { running--; next(); });
+          return;
+        }
+        setCommits(current => {
+          const updated = new Map(current);
+          paths.forEach((path, index) => updated.set(path, response.data[index]));
+          return updated;
+        });
+      } catch {
+        if (!stopped) setError('offline');
+        stopped = true;
+      } finally {
+        running = false;
+        if (!stopped && pending.size) void next();
       }
     }
     const observer = new panel.IntersectionObserver(changes => {
@@ -106,10 +141,11 @@ function Listing({repo, branch, directory, revision, onNavigate, onOpen, onInacc
         if (change.isIntersecting && !seen.has(item)) pending.add(item);
         else pending.delete(item);
       }
-      next();
+      panel.clearTimeout(timer);
+      if (pending.size && !running) timer = panel.setTimeout(next, 60);
     }, {root});
     root.querySelectorAll('[data-path]').forEach(row => observer.observe(row));
-    return () => { stopped = true; observer.disconnect(); };
+    return () => { stopped = true; panel.clearTimeout(timer); observer.disconnect(); };
   }, [panel, repo, branch.sha, revision]);
 
   async function open(entry: GitHubEntry, keep: boolean) {
@@ -137,7 +173,7 @@ function Listing({repo, branch, directory, revision, onNavigate, onOpen, onInacc
 
   return <>
     {error && <div className="github-code-notice" role="alert">{errors[error]}</div>}
-    <div className="github-list" ref={list} data-panel-scroll>
+    <div className="github-list" ref={list} data-panel-scroll onScroll={event => rememberScroll(event.currentTarget)}>
       <div className="github-table">
         {commit && <CommitHeader commit={commit} now={now}/>}
         {entries.map(entry => {
@@ -164,17 +200,20 @@ function Listing({repo, branch, directory, revision, onNavigate, onOpen, onInacc
 }
 
 interface ViewProps {
+  projectRoot: string;
   repository: GitHubRepository;
-  remoteMenu: ReactNode;
+  renderActions: (url: string) => ReactNode;
   onOpen: ListingProps['onOpen'];
   onInaccessible: () => void;
 }
 
-export default function GitHubCodeView({repository, remoteMenu, onOpen, onInaccessible}: ViewProps) {
+export default function GitHubCodeView({projectRoot, repository, renderActions, onOpen, onInaccessible}: ViewProps) {
   const repo = repository.fullName;
+  const storageKey = 'revu-github-code:' + JSON.stringify([projectRoot, repository.id]);
+  const [initial] = useState(() => readLocation(storageKey, repository.defaultBranch));
   const [branches, setBranches] = useState<GitHubBranch[]>([]);
-  const [name, setName] = useState(repository.defaultBranch);
-  const [path, setPath] = useState('');
+  const [name, setName] = useState(initial.branch);
+  const [path, setPath] = useState(initial.path);
   const [snapshot, setSnapshot] = useState<{sha: string; directory: GitHubDirectory}>();
   const [error, setError] = useState<GitHubCodeError>();
   const [refresh, setRefresh] = useState(0);
@@ -184,6 +223,13 @@ export default function GitHubCodeView({repository, remoteMenu, onOpen, onInacce
   const directory = snapshot && snapshot.sha === branch?.sha && snapshot.directory.path === path ? snapshot.directory : undefined;
   const inaccessible = useRef(onInaccessible);
   inaccessible.current = onInaccessible;
+
+  useEffect(() => {
+    if (!branch || !directory) return;
+    try {
+      localStorage.setItem(storageKey, JSON.stringify({branch: branch.name, path: directory.path}));
+    } catch { /* Browsing still works if storage is full. */ }
+  }, [storageKey, branch?.name, directory?.path]);
 
   useEffect(() => {
     const timer = setInterval(() => setRefresh(value => value + 1), refreshInterval);
@@ -202,7 +248,7 @@ export default function GitHubCodeView({repository, remoteMenu, onOpen, onInacce
         return;
       }
       const list = response.data;
-      setBranches(list);
+      setBranches(sortGitHubBranches(list, repository.defaultBranch));
       setName(previous => list.some(b => b.name === previous) ? previous
         : list.find(b => b.name === repository.defaultBranch)?.name ?? list[0]?.name ?? repository.defaultBranch);
       setRevision(value => value + 1);
@@ -238,7 +284,9 @@ export default function GitHubCodeView({repository, remoteMenu, onOpen, onInacce
   return <>
     <div className="git-toolbar github-branch-bar">
       {branch && <>
-        <ProjectDropdown projects={branches.map(item => ({id: item.name, name: item.name}))}
+        <ProjectDropdown projects={branches.map(item => ({
+          id: item.name, name: item.name, badge: item.name === repository.defaultBranch ? 'Default' : undefined
+        }))}
           value={branch.name} allowAll={false} label="GitHub branch" icon="githubBranch"
           onChange={setName}/>
         <span className="github-branch-count" title={branches.length + ' branches'}>
@@ -246,7 +294,7 @@ export default function GitHubCodeView({repository, remoteMenu, onOpen, onInacce
           <span>{branches.length === 1 ? 'Branch' : 'Branches'}</span>
         </span>
       </>}
-      {remoteMenu}
+      {renderActions(githubTreeUrl(repository, branch?.name, path))}
       <button className="icon-button github-refresh" title="Refresh" aria-label="Refresh" disabled={busy}
         onClick={() => setRefresh(value => value + 1)}><Icon name="githubRefresh" size={16}/></button>
     </div>
@@ -259,6 +307,7 @@ export default function GitHubCodeView({repository, remoteMenu, onOpen, onInacce
     </nav>}
     {branch && directory
       ? <Listing key={JSON.stringify([branch.name, branch.sha, directory.path])} repo={repo} branch={branch}
+          scrollKey={JSON.stringify([storageKey, branch.name, directory.path])}
           directory={directory} revision={revision} onOpen={onOpen} onNavigate={navigate} onInaccessible={onInaccessible}/>
       : !error && <p className="sidebar-empty">{!refreshing && !branches.length ? 'This repository is empty' : 'Loading code…'}</p>}
   </>;

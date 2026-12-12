@@ -7,6 +7,7 @@ const repo = 'owner/Repo';
 const sha = (digit: string) => digit.repeat(40);
 const head = sha('1');
 const root = sha('2');
+const noGraphql = async () => assert.fail('Unexpected GraphQL request');
 const entry = (path: string, type = 'tree', id = '3') => ({path, type, sha: sha(id)});
 const commit = (id: string) => ({
   sha: id, author: {login: 'alice', avatar_url: 'https://avatars.githubusercontent.com/u/1'},
@@ -14,7 +15,7 @@ const commit = (id: string) => ({
 });
 
 test('branch listing follows pagination, including branch names containing slashes', async () => {
-  const api = new GitHubCode({get: async path => {
+  const api = new GitHubCode({graphql: noGraphql, get: async path => {
     const page = new URL(path, 'https://api.github.com').searchParams.get('page');
     assert.match(path, /\/branches\?per_page=100/);
     return Response.json([{name: page === '1' ? 'main' : 'fix/one', commit: {sha: head}}],
@@ -25,7 +26,7 @@ test('branch listing follows pagination, including branch names containing slash
 
 test('tree navigation collapses single directories, sorts folders first, and loads path-specific history', async () => {
   const calls: string[] = [];
-  const api = new GitHubCode({get: async path => {
+  const api = new GitHubCode({graphql: noGraphql, get: async path => {
     calls.push(path);
     if (path.endsWith('/git/trees/' + root + '?recursive=1')) return Response.json({tree: [
       entry('a.txt', 'blob'), entry('src'), entry('src/ui'), entry('src/ui/a.ts', 'blob'),
@@ -51,7 +52,7 @@ test('tree navigation collapses single directories, sorts folders first, and loa
 });
 
 test('truncated recursive trees fall back to walking tree SHAs and recover missing paths', async () => {
-  const api = new GitHubCode({get: async path => {
+  const api = new GitHubCode({graphql: noGraphql, get: async path => {
     if (path.includes('/commits?')) return Response.json([commit(head)]);
     if (path.includes('?recursive')) return Response.json({truncated: true, tree: []});
     if (path.endsWith(root)) return Response.json({tree: [entry('folder')]});
@@ -63,7 +64,7 @@ test('truncated recursive trees fall back to walking tree SHAs and recover missi
 
 test('blob previews deduplicate pending reads, isolate repositories and reject unsuitable files', async () => {
   let calls = 0;
-  const api = new GitHubCode({get: async path => {
+  const api = new GitHubCode({graphql: noGraphql, get: async path => {
     calls++;
     const bytes = path.endsWith(sha('5')) ? [0] : path.endsWith(sha('6')) ? [255] : Buffer.from('你好\n');
     return Response.json({encoding: 'base64', size: path.endsWith(sha('7')) ? githubPreviewLimit + 1 : bytes.length,
@@ -82,10 +83,58 @@ test('blob previews deduplicate pending reads, isolate repositories and reject u
 
 test('failed reads can be retried, while rate limits pause additional requests', async () => {
   let calls = 0;
-  const api = new GitHubCode({get: async () => new Response(null, {status: ++calls === 1 ? 403 : 429})});
+  const api = new GitHubCode({graphql: noGraphql, get: async () => new Response(null, {status: ++calls === 1 ? 403 : 429})});
   const load = () => api.run(repo, () => api.latestCommit(repo, head, 'file'));
   assert.deepEqual(await load(), {error: 'inaccessible'});
   assert.deepEqual(await load(), {error: 'limited'});
   assert.deepEqual(await load(), {error: 'limited'});
+  assert.equal(calls, 2);
+});
+
+test('GraphQL groups 20 histories, passes paths as variables, and shares overlapping in-flight queries', async () => {
+  const calls: string[][] = [];
+  const date = '2026-05-20T11:30:00Z';
+  const api = new GitHubCode({
+    get: async () => assert.fail('Unexpected REST request'),
+    graphql: async (query, variables) => {
+      const paths = Object.keys(variables).filter(key => key.startsWith('path')).map(key => variables[key]);
+      calls.push(paths);
+      assert.equal(variables.owner, 'owner');
+      assert.match(query, /object\(oid: \$sha\)/);
+      assert.equal(query.match(/history\(first: 1, path: \$path\d+\)/g)?.length, paths.length);
+      assert.ok(!query.includes('引号'));
+      const object = Object.fromEntries(paths.map((path, i) => ['row' + i, {
+        nodes: path === 'empty' ? [] : [{messageHeadline: path, committedDate: date}]
+      }]));
+      return Response.json({data: {repository: {object}}});
+    }
+  });
+  const paths = Array.from({length: 20}, (_, i) => 'src/引号" & # ' + i);
+  const [first, second] = await Promise.all([
+    api.entryCommits(repo, head, paths),
+    api.entryCommits(repo, head, [paths[3], 'empty', paths[0], 'empty'])
+  ]);
+  assert.deepEqual(first, paths.map(message => ({message, date})));
+  assert.deepEqual(second, [first[3], null, first[0], null]);
+  assert.deepEqual(await api.entryCommits(repo, head, ['empty', paths[4]]), [null, first[4]]);
+  assert.deepEqual(calls, [paths, ['empty']]);
+  await api.entryCommits(repo, root, [paths[0]]);
+  await api.entryCommits('owner/Other', head, [paths[0]]);
+  assert.equal(calls.length, 4);
+  await assert.rejects(api.entryCommits(repo, head, [...paths, 'extra']));
+  await assert.rejects(api.entryCommits(repo, 'bad', paths));
+});
+
+test('GraphQL errors are retriable and HTTP 200 rate limits do not block REST', async () => {
+  let calls = 0;
+  const api = new GitHubCode({
+    get: async () => Response.json([]),
+    graphql: async () => Response.json({errors: [{type: ++calls === 1 ? 'FORBIDDEN' : 'RATE_LIMITED'}]})
+  });
+  const load = () => api.run(repo, () => api.entryCommits(repo, head, ['src']));
+  assert.deepEqual(await load(), {error: 'inaccessible'});
+  assert.deepEqual(await load(), {error: 'limited'});
+  assert.deepEqual(await load(), {error: 'limited'});
+  assert.deepEqual(await api.branches(repo), []);
   assert.equal(calls, 2);
 });

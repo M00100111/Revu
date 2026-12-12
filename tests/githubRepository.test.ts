@@ -2,7 +2,26 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {getGitHubRepository} from '../server/githubApi';
 import {githubRemotes} from '../server/githubRepository';
-import {selectGitHubRemote} from '../shared/github';
+import {githubTreeUrl, selectGitHubRemote, sortGitHubBranches} from '../shared/github';
+
+test('only the repository default branch is pinned, followed by natural name order', () => {
+  const names = ['release/10', 'master', 'release/2', 'main', 'dev', 'trunk'];
+  const branches = names.map(name => ({name, sha: 'abc'}));
+  assert.deepEqual(sortGitHubBranches(branches, 'trunk').map(item => item.name),
+    ['trunk', 'dev', 'main', 'master', 'release/2', 'release/10']);
+  assert.deepEqual(branches.map(item => item.name), names);
+  assert.deepEqual(sortGitHubBranches([], 'main'), []);
+});
+
+test('GitHub web links follow the selected branch and encode individual path segments', () => {
+  const htmlUrl = 'https://github.com/owner/Repo';
+  const repository = {htmlUrl, defaultBranch: 'trunk'};
+  assert.equal(githubTreeUrl(repository, undefined, ''), htmlUrl);
+  assert.equal(githubTreeUrl(repository, 'trunk', ''), htmlUrl);
+  assert.equal(githubTreeUrl(repository, 'trunk', 'assets/icons'), htmlUrl + '/tree/trunk/assets/icons');
+  assert.equal(githubTreeUrl(repository, 'main', ''), htmlUrl + '/tree/main');
+  assert.equal(githubTreeUrl(repository, 'feat/a#1', 'src/示例 ?%'), htmlUrl + '/tree/feat/a%231/src/%E7%A4%BA%E4%BE%8B%20%3F%25');
+});
 
 test('GitHub remotes accept HTTPS, SCP and SSH, strip credentials and group aliases by repository', () => {
   const remotes = githubRemotes({userName: '', email: '', remotes: [

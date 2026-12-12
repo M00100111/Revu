@@ -118,6 +118,16 @@ function Repository({projects, project, onProjectChange, onOpenGit, onGitHubFile
       projects={remotes.map(item => ({id: item.fullName, name: item.name, description: item.fullName}))}/>
   </div>;
 
+  function renderActions(url: string) {
+    return <>
+      {remoteMenu}
+      <button className="icon-button github-open" title="Open on GitHub" aria-label="Open on GitHub"
+        onClick={() => void window.revu.openExternal(url).then(opened => setAccessError(!opened)).catch(() => setAccessError(true))}>
+        <Icon name="githubOpen" size={16}/>
+      </button>
+    </>;
+  }
+
   return <>
     <div className="git-toolbar github-toolbar">
       <ProjectDropdown projects={projects} value={project.id} allowAll={false} label="GitHub project"
@@ -138,10 +148,12 @@ function Repository({projects, project, onProjectChange, onOpenGit, onGitHubFile
       </>}
     </div>
     {repository && view === 'Code'
-      ? <GitHubCodeView key={repository.id} repository={repository} remoteMenu={remoteMenu}
+      ? <GitHubCodeView key={repository.id} projectRoot={project.root} repository={repository} renderActions={renderActions}
           onInaccessible={() => setResult({status: 'inaccessible'})}
           onOpen={(file, keep) => onGitHubFile(project, file, keep)}/>
-      : remoteMenu && <div className="git-toolbar">{remoteMenu}</div>}
+      : repository ? <div className="git-toolbar">{renderActions(repository.htmlUrl + '/pulls')}</div>
+        : remoteMenu && <div className="git-toolbar">{remoteMenu}</div>}
+    {repository && accessError && <div className="github-code-notice" role="alert">Could not open GitHub in your browser.</div>}
     {!repository && <div className="github-account" aria-live="polite">
       {(localError || remotes === null || remotes?.length === 0 || result) && <Icon name="github" size={64}/>}
       {content()}

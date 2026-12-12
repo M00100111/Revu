@@ -13,6 +13,7 @@ const assets={
   githubFolder:new URL('../assets/icons/github/code/folder.svg',import.meta.url).href,
   githubFile:new URL('../assets/icons/github/code/file.svg',import.meta.url).href,
   githubRefresh:new URL('../assets/icons/github/refresh.svg',import.meta.url).href,
+  githubOpen:new URL('../assets/icons/github/github.svg',import.meta.url).href,
   githubPullRequests:new URL('../assets/icons/github/pr.svg',import.meta.url).href,
   gitWorktree:new URL('../assets/icons/git/worktree.svg',import.meta.url).href,
   gitFetch:new URL('../assets/icons/git/fetch.svg',import.meta.url).href,

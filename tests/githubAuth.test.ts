@@ -61,6 +61,27 @@ test('GitHub connects once, keeps credentials in the main process and rotates th
   assert.equal(await host.read(), null);
 });
 
+test('GraphQL reuses the GitHub session and rejects requests after sign out', async t => {
+  const {host, waitFor} = fixture([device, tokens, user]);
+  const auth = new GitHubAuth(host);
+  t.after(() => auth.dispose());
+  await auth.run('status');
+  await waitFor('signedOut');
+  await auth.run('connect');
+  await waitFor('connected');
+  const query = 'query Test { viewer { login } }';
+  host.request = async (url, options) => {
+    assert.equal(url, 'https://api.github.com/graphql');
+    assert.equal(options.method, 'POST');
+    assert.equal(new Headers(options.headers).get('authorization'), 'Bearer ' + tokens.access_token);
+    assert.deepEqual(JSON.parse(String(options.body)), {query, variables: {}});
+    return Response.json({data: {}});
+  };
+  await auth.graphql(query, {});
+  await auth.run('signOut');
+  await assert.rejects(auth.graphql(query, {}), /disconnected/);
+});
+
 test('cancelling a GitHub connection discards a late profile response', async () => {
   let finish!: (profile: typeof user) => void;
   const pending = new Promise<typeof user>(resolve => { finish = resolve; });

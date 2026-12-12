@@ -49,8 +49,8 @@ export function attachGitHub(main: BrowserWindow, git: GitPageService, projectRo
       main.webContents.send('revu:github-changed', state);
     }
   });
-  type Action = GitHubAuthAction | 'remotes' | 'repository' | 'manageAccess' | 'branches' | 'directory' | 'latestCommit' | 'blob';
-  ipcMain.handle('revu:github', async (event, action: Action, value: string, sha: string, path: string) => {
+  type Action = GitHubAuthAction | 'remotes' | 'repository' | 'manageAccess' | 'branches' | 'directory' | 'entryCommits' | 'blob';
+  ipcMain.handle('revu:github', async (event, action: Action, value: string, sha: string, path: string | string[]) => {
     if (event.sender !== main.webContents || event.senderFrame !== main.webContents.mainFrame) {
       throw new Error('Invalid GitHub request.');
     }
@@ -62,8 +62,12 @@ export function attachGitHub(main: BrowserWindow, git: GitPageService, projectRo
       }
       case 'repository': return getGitHubRepository(auth, value);
       case 'branches': return api.run(value, () => api.branches(value));
-      case 'directory': return api.run(value, () => api.directory(value, sha, path));
-      case 'latestCommit': return api.run(value, () => api.latestCommit(value, sha, path));
+      case 'directory':
+        if (typeof path !== 'string') throw new Error('Invalid directory.');
+        return api.run(value, () => api.directory(value, sha, path));
+      case 'entryCommits':
+        if (!Array.isArray(path)) throw new Error('Invalid paths.');
+        return api.run(value, () => api.entryCommits(value, sha, path));
       case 'blob': return api.run(value, () => api.blob(value, sha));
       case 'manageAccess': return shell.openExternal('https://github.com/settings/installations');
       default: return auth.run(action);
