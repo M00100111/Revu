@@ -43,6 +43,7 @@ const assets={
   dock:new URL('../assets/icons/activity-bar/dock.svg',import.meta.url).href,
   panelSeparate:new URL('../assets/icons/common/separate.svg',import.meta.url).href,
   newChat:new URL('../assets/icons/chat/newChat.svg',import.meta.url).href,
+  chatHistory:new URL('../assets/icons/chat/chatHistory.svg',import.meta.url).href,
   sessionSidebar:new URL('../assets/icons/chat/sessionSidebar.svg',import.meta.url).href,
   minimize:new URL('../assets/icons/application/minimize.svg',import.meta.url).href,
   maximize:new URL('../assets/icons/application/maximize.svg',import.meta.url).href,

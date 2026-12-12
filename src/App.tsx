@@ -7,7 +7,7 @@ import type { Entry, Snapshot } from '../shared/types';
 import {stashPreviewLabels,type GitStashPreview} from '../shared/gitStash';
 import {commitPreviewLabels,type GitCommitFilePreview} from '../shared/gitCommitPreview';
 import { useWorkspace } from './useWorkspace';
-import EditorArea from './EditorArea';
+import EditorArea, {type ReviewRevealMode} from './EditorArea';
 import FileSidebar from './FileSidebar';
 import {moveFileSidebarItem,reconcileFileSidebarOrder} from './fileSidebarOrder';
 
@@ -266,6 +266,12 @@ export default function App(){
     setReviewSelected(file.id);
     setReviewReveal(current=>({fileId:file.id,itemId,token:(current?.token??0)+1}));
   },[]);
+  function revealFromEditor(itemId:string,mode:ReviewRevealMode){
+    if(!activeReviewFile)return;
+    if(mode==='show')showReview();
+    else setReveal(null);
+    focusReviewChunk(activeReviewFile,itemId);
+  }
   useEffect(()=>{
     if(!reviewVisible)return;
     for(const {projectId,path} of pins.requiredFiles){
@@ -819,10 +825,8 @@ export default function App(){
             signalGitIndexChange(file.project.id);
             if(error)notify('warning',error);
           }}
-          tick={tick} onAction={workspace.act} onReviewReveal={itemId=>{
-            showReview();
-            focusReviewChunk(activeFile,itemId);
-          }} expandedRecords={expandedReviewRecords} onToggleReviewPreview={toggleReviewPreview}
+          tick={tick} onAction={workspace.act} onReviewReveal={revealFromEditor}
+          expandedRecords={expandedReviewRecords} onToggleReviewPreview={toggleReviewPreview}
           reveal={reveal?.id===activeFile.id?reveal:undefined} pins={pins.byFile.get(activeFile.id)} keptIds={pins.keptIds}
           onPinAction={pins.updatePiece} onPinSource={openPinSource}
           fontSize={fontSize}/></div>
@@ -834,9 +838,8 @@ export default function App(){
         <div className="breadcrumb"><span>{activeToolDocument.snapshotFile?.project.name??'Other'}</span><span>/</span><span>{activeToolDocument.gitSnapshot?.path??activeToolDocument.stagedPath??activeToolDocument.snapshotFile?.path??activeToolDocument.name}</span></div>
         <div className="editor-container">{activeToolDocument.snapshotFile
           ?<EditorArea selectedChunkId={reviewReveal?.fileId===activeToolDocument.id?reviewReveal.itemId:undefined} file={activeToolDocument.snapshotFile} dark={dark} editorRef={editorRef} fontSize={fontSize} tick={tick}
-            onAction={workspace.act} onReviewReveal={itemId=>{
-              if(activeToolDocument.snapshotFile){showReview();focusReviewChunk(activeToolDocument.snapshotFile,itemId);}
-            }} expandedRecords={expandedReviewRecords} onToggleReviewPreview={toggleReviewPreview}
+            onAction={workspace.act} onReviewReveal={revealFromEditor}
+            expandedRecords={expandedReviewRecords} onToggleReviewPreview={toggleReviewPreview}
             readOnly reveal={reveal?.id===activeToolDocument.id?reveal:undefined} pins={pins.byFile.get(activeToolDocument.id)} keptIds={pins.keptIds}
             onPinAction={pins.updatePiece} onPinSource={openPinSource}/>
           :activeToolDocument.gitSnapshot

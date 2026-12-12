@@ -16,10 +16,11 @@ import ConflictEditor from './ConflictEditor';
 const EDITOR_FONT="'Cascadia Code', Consolas, 'Courier New', monospace";
 const noPins:PinPlacement[]=[];
 type Portal={toolbarNode:HTMLElement;previewNode?:HTMLElement;item:Chunk|ReviewRecord|PinPlacement};
+export type ReviewRevealMode='show'|'sync';
 
 export default function EditorArea({selectedChunkId,file,dark,editorRef,tick,onAction,onReviewReveal,expandedRecords,onToggleReviewPreview,reveal,fontSize,pins=noPins,keptIds,onPinAction,onPinSource,readOnly=false,onCite,onStageFinished}:{
   file:OpenFile;dark:boolean;editorRef:MutableRefObject<monaco.editor.IStandaloneCodeEditor|null>;
-  tick:number;onAction:ActionHandler;onReviewReveal:(itemId:string)=>void;
+  tick:number;onAction:ActionHandler;onReviewReveal:(itemId:string,mode:ReviewRevealMode)=>void;
   expandedRecords:ReadonlySet<string>;onToggleReviewPreview:(itemId:string)=>void;
   selectedChunkId?:string;
   reveal?:{line:number;lastLine?:number;href?:string;pinId?:string;diff?:DiffSnapshot};fontSize:number;pins?:PinPlacement[];keptIds:ReadonlySet<string>;readOnly?:boolean;onCite?:(request:CiteRequest)=>void;
@@ -200,11 +201,11 @@ export default function EditorArea({selectedChunkId,file,dark,editorRef,tick,onA
     const changed=editor.onDidChangeModel(go);go();
     return()=>changed.dispose();
   },[editor,file.id,reveal,requestedPin,portals,tick,editorLineHeight]);
-  const revealItem=(itemId:string,line:number)=>{
+  const revealItem=(itemId:string,line:number,mode:ReviewRevealMode='show')=>{
     if(!editor)return;
     editor.revealLineInCenter(line);editor.setPosition({lineNumber:line,column:1});editor.focus();
     for(const portal of portals)portal.toolbarNode.parentElement?.classList.toggle('active',portal.item.id===itemId);
-    onReviewReveal(itemId);
+    onReviewReveal(itemId,mode);
   };
   function citeChunk(item:Chunk|ReviewRecord){
     if(!onCite||stageUnavailable(file)||!reviewItems(file).includes(item))return;
@@ -240,11 +241,11 @@ export default function EditorArea({selectedChunkId,file,dark,editorRef,tick,onA
         detailsExpanded={'decision' in item&&expandedRecords.has(item.id)}
         onToggleDetails={'decision' in item?()=>onToggleReviewPreview(item.id):undefined}
         navigationDisabled={file.chunks.length+file.records.length<=1} onNavigate={direction=>{
-          if(!editor)return;const items=reviewItems(file);const index=items.findIndex(entry=>entry.id===item.id);
-          const target=items[(index+direction+items.length)%items.length];if(!target)return;
-          const position=file.model.getPositionAt(target.start);editor.revealLineInCenter(position.lineNumber);
-          editor.setPosition({lineNumber:position.lineNumber,column:1});editor.focus();
-          for(const portal of portals)portal.toolbarNode.parentElement?.classList.toggle('active',portal.item.id===target.id);
+          const items=reviewItems(file);
+          const index=items.findIndex(entry=>entry.id===item.id);
+          if(index<0)return;
+          const target=items[(index+direction+items.length)%items.length];
+          revealItem(target.id,file.model.getPositionAt(target.start).lineNumber,'sync');
         }}/>,toolbarNode)}
       {previewNode&&createPortal(<DiffPreview oldText={item.oldText} newText={item.newText}
         showAfter={'decision' in item} highlightChanges={item.kind==='modify'}/>,previewNode)}
