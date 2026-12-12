@@ -1,0 +1,99 @@
+.github-pull-count, .github-pr-states span {
+  border-radius: 10px;
+  padding: 0 4px;
+  background: color-mix(in srgb, currentColor 13%, transparent);
+  font-variant-numeric: tabular-nums;
+  line-height: 14px;
+}
+.github-pr-filters {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 162px;
+  gap: 4px;
+  container: pr-filters / inline-size;
+}
+.github-pr-filters .project-dropdown { flex: none; }
+.github-pr-filters .project-dropdown-trigger {
+  height: 26px;
+  font-size: 12px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+.github-pr-filters .project-dropdown-trigger:hover { background: var(--hover); }
+.github-pr-filters .project-dropdown-menu button { display: flex; align-items: center; gap: 8px; }
+@container pr-filters (max-width: 260px) {
+  .github-pr-filters .project-dropdown-trigger span:not(.app-icon) { display: none; }
+}
+.github-pr-tools .github-pr-states { display: flex; flex: none; width: 114px; height: 24px; }
+.github-pr-states button { display: flex; flex: 1 0 auto; gap: 2px; padding: 0 2px; align-items: center; justify-content: center; }
+.github-pr-states span { padding: 0 2px; }
+.github-pr-tools .github-remote { min-width: 17px; max-width: 30%; margin-inline: 2px; }
+.github-pr-tools .github-remote .project-dropdown-trigger { padding-inline: 3px; }
+@container (max-width: 270px) {
+  .github-pr-tools .github-remote .project-dropdown-trigger span:not(.app-icon) { display: none; }
+}
+.github-pr-tools .github-remote .project-dropdown-menu { max-width: calc(100cqi - 78px); }
+.github-pr-tools .project-dropdown-trigger { font-size: 12px; }
+.github-pr-access { margin-left: 6px; text-decoration: underline; }
+.github-pr-list { flex: 1; min-height: 0; overflow: auto; padding: 8px; font-size: 12px; }
+.github-pr-list > p {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--muted);
+  text-align: center;
+  margin: 0;
+}
+.github-pr-list .github-table { display: block; }
+.github-pr-row {
+  --pr-gap: 6px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--pr-gap);
+  padding: 0 9px;
+  height: 33px;
+  white-space: nowrap;
+  text-align: left;
+  color: color-mix(in srgb, var(--text) 35%, var(--muted));
+}
+.github-pr-row + .github-pr-row { border-top: 1px solid var(--border); }
+.github-pr-row:hover { background: var(--hover); }
+.github-pr-row > * { flex: none; }
+.github-pr-icon, .github-pr-avatar { display: flex; }
+.github-pr-icon[data-status="Open"] { color: #1a7f37; }
+.github-pr-icon[data-status="Closed"] { color: #cf222e; }
+.github-pr-icon[data-status="Merged"] { color: #8250df; }
+.github-pr-icon[data-status="Draft"] { color: var(--muted); }
+:root[data-theme="dark"] .github-pr-icon[data-status="Open"] { color: #3fb950; }
+:root[data-theme="dark"] .github-pr-icon[data-status="Closed"] { color: #f85149; }
+:root[data-theme="dark"] .github-pr-icon[data-status="Merged"] { color: #bc8cff; }
+/* Only the first line is visible. Owner and author move off it as whole units,
+   while the title and number stay together even when the title is truncated. */
+.github-pr-row .github-pr-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  align-items: center;
+  column-gap: var(--pr-gap);
+  height: 22px;
+  overflow: clip;
+}
+.github-pr-info > *, .github-pr-number { flex: none; }
+.github-pr-primary {
+  display: flex;
+  align-items: center;
+  gap: var(--pr-gap);
+  height: 100%;
+  max-width: 100%;
+}
+.github-pr-title { color: var(--text); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.github-pr-owner { font-size: 10px; font-weight: 600; border: 1px solid var(--border); border-radius: 10px; padding: 1px 5px; }
+.github-pr-comments { display: flex; align-items: center; gap: 4px; margin-left: auto; font-size: 11px; }
+.github-pr-row img { border-radius: 50%; }
+.github-pr-more { min-height: 1px; color: var(--muted); text-align: center; }

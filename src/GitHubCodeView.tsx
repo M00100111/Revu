@@ -1,5 +1,5 @@
 import {Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
-import {githubHistoryBatchSize, githubPreviewLimit, githubTreeUrl, sortGitHubBranches,
+import {githubHistoryBatchSize, githubPreviewLimit, githubRefreshInterval, githubTreeUrl, sortGitHubBranches,
   type GitHubBranch, type GitHubCodeError, type GitHubCommit, type GitHubDirectory, type GitHubEntryCommit,
   type GitHubEntry, type GitHubFile, type GitHubRepository} from '../shared/github';
 import Icon from './Icon';
@@ -7,7 +7,6 @@ import ProjectDropdown from './ProjectDropdown';
 import {usePanelWindow} from './PanelPortal';
 import './GitHubCodeView.css';
 
-const refreshInterval = 5 * 60_000;
 const scrollPositions = new Map<string, number>();
 
 function readLocation(key: string, defaultBranch: string): {branch: string; path: string} {
@@ -201,13 +200,14 @@ function Listing({scrollKey, repo, branch, directory, revision, onNavigate, onOp
 
 interface ViewProps {
   projectRoot: string;
+  onOpenCount: (count: number) => void;
   repository: GitHubRepository;
   renderActions: (url: string) => ReactNode;
   onOpen: ListingProps['onOpen'];
   onInaccessible: () => void;
 }
 
-export default function GitHubCodeView({projectRoot, repository, renderActions, onOpen, onInaccessible}: ViewProps) {
+export default function GitHubCodeView({projectRoot, repository, renderActions, onOpen, onInaccessible, onOpenCount}: ViewProps) {
   const repo = repository.fullName;
   const storageKey = 'revu-github-code:' + JSON.stringify([projectRoot, repository.id]);
   const [initial] = useState(() => readLocation(storageKey, repository.defaultBranch));
@@ -232,9 +232,18 @@ export default function GitHubCodeView({projectRoot, repository, renderActions, 
   }, [storageKey, branch?.name, directory?.path]);
 
   useEffect(() => {
-    const timer = setInterval(() => setRefresh(value => value + 1), refreshInterval);
+    const timer = setInterval(() => setRefresh(value => value + 1), githubRefreshInterval);
     return () => clearInterval(timer);
   }, []);
+
+  // A missing PR permission must not prevent browsing code.
+  useEffect(() => {
+    let active = true;
+    void window.revu.github.openPullCount(repo).then(result => {
+      if (active && 'data' in result) onOpenCount(result.data);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [repo, refresh, onOpenCount]);
 
   useEffect(() => {
     let active = true;

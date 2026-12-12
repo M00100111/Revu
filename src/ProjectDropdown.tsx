@@ -3,9 +3,10 @@ import type { Project } from './editor';
 import Icon, {type IconName} from './Icon';
 import { usePanelWindow } from './PanelPortal';
 
-export default function ProjectDropdown({projects,value,onChange,allowAll=true,label='Review project',icon}:{
+export default function ProjectDropdown({projects,value,onChange,allowAll=true,label='Review project',icon,title}:{
   icon?:IconName;
-  projects:(Pick<Project,'id'|'name'> & {description?:string;badge?:string})[];value:string;onChange:(value:string)=>void;allowAll?:boolean;label?:string;
+  title?:string;
+  projects:(Pick<Project,'id'|'name'> & {description?:string;badge?:string;icon?:IconName})[];value:string;onChange:(value:string)=>void;allowAll?:boolean;label?:string;
 }){
   const [open,setOpen]=useState(false);
   const root=useRef<HTMLDivElement>(null);
@@ -20,7 +21,7 @@ export default function ProjectDropdown({projects,value,onChange,allowAll=true,l
   const selected=projects.find(project=>project.id===value)?.name??(allowAll?'All Projects':'Select project');
   const choose=(next:string)=>{onChange(next);setOpen(false);};
   return <div className="project-dropdown" ref={root}>
-    <button className="project-dropdown-trigger" aria-label={label+' · '+selected} aria-haspopup="listbox" aria-expanded={open} onClick={()=>setOpen(!open)}>
+    <button className="project-dropdown-trigger" title={title} aria-label={label+' · '+selected} aria-haspopup="listbox" aria-expanded={open} onClick={()=>setOpen(!open)}>
       {icon&&<Icon name={icon} size={14}/>}
       <span title={selected}>{selected}</span><Icon name="down" size={11}/>
     </button>
@@ -28,6 +29,7 @@ export default function ProjectDropdown({projects,value,onChange,allowAll=true,l
       {allowAll&&<button className={value==='all'?'selected':''} role="option" aria-selected={value==='all'} onClick={()=>choose('all')}>All Projects</button>}
       {projects.map(project=><button key={project.id} className={value===project.id?'selected':''}
         role="option" aria-selected={value===project.id} onClick={()=>choose(project.id)}>
+        {project.icon && <Icon name={project.icon} size={14}/>}
         {project.description ? <>
           {value===project.id&&<Icon name="check" size={12}/>}
           <span title={project.name}>{project.name}</span>

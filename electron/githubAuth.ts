@@ -7,6 +7,7 @@ import {getGitHubRepository} from '../server/githubApi';
 import {githubRemotes} from '../server/githubRepository';
 import {gitWorktree, type GitPageService} from '../server/gitPage';
 import type {GitHubAuthAction} from '../shared/githubAuth';
+import type {PullFilter} from '../shared/githubPullRequests';
 
 export function attachGitHub(main: BrowserWindow, git: GitPageService, projectRoot: (id: string) => string) {
   const file = join(app.getPath('userData'), 'github-auth.bin');
@@ -49,18 +50,24 @@ export function attachGitHub(main: BrowserWindow, git: GitPageService, projectRo
       main.webContents.send('revu:github-changed', state);
     }
   });
-  type Action = GitHubAuthAction | 'remotes' | 'repository' | 'manageAccess' | 'branches' | 'directory' | 'entryCommits' | 'blob';
-  ipcMain.handle('revu:github', async (event, action: Action, value: string, sha: string, path: string | string[]) => {
+  type Action = GitHubAuthAction | 'remotes' | 'repository' | 'manageAccess' | 'branches' | 'directory' | 'entryCommits' | 'blob'
+    | 'openPullCount' | 'pullRequests';
+  ipcMain.handle('revu:github', async (event, action: Action, value: string, arg?: string | PullFilter, path?: string | string[]) => {
     if (event.sender !== main.webContents || event.senderFrame !== main.webContents.mainFrame) {
       throw new Error('Invalid GitHub request.');
     }
     const api = code ??= new GitHubCode(auth);
+    const sha = typeof arg === 'string' ? arg : '';
     switch (action) {
       case 'remotes': {
         const root = await gitWorktree(projectRoot(value));
         return root ? githubRemotes(await git.config(root)) : null;
       }
       case 'repository': return getGitHubRepository(auth, value);
+      case 'openPullCount': return api.run(value, () => api.openPullCount(value));
+      case 'pullRequests':
+        if (!arg || typeof arg !== 'object' || Array.isArray(path)) throw new Error('Invalid pull request query.');
+        return api.run(value, () => api.pullRequests(value, arg, path));
       case 'branches': return api.run(value, () => api.branches(value));
       case 'directory':
         if (typeof path !== 'string') throw new Error('Invalid directory.');

@@ -2,6 +2,7 @@ import {useEffect, useState} from 'react';
 import type {GitHubAuthAction, GitHubAuthState} from '../shared/githubAuth';
 import GitDialog from './GitDialog';
 import GitHubRepositoryPanel, {type GitHubProjectProps} from './GitHubRepositoryPanel';
+import {clearPullSessions} from './githubPullSession';
 import Icon from './Icon';
 import {PanelPortal} from './PanelPortal';
 import ResizeHandle from './ResizeHandle';
@@ -51,6 +52,10 @@ export default function GitHubPage({width, onResize, detachedWindow, onToggleWin
   const [copied, setCopied] = useState<{code: string} | null>(null);
 
   useEffect(() => {
+    if (state.status === 'signedOut') clearPullSessions();
+  }, [state.status]);
+
+  useEffect(() => {
     if (!copied) return;
     const timer = window.setTimeout(() => setCopied(null), 1500);
     return () => window.clearTimeout(timer);
@@ -98,7 +103,7 @@ export default function GitHubPage({width, onResize, detachedWindow, onToggleWin
           </button>}
         </div>
       </header>
-      {state.status === 'connected' ? <GitHubRepositoryPanel {...projectProps}/> : <div className="github-account" aria-live="polite">
+      {state.status === 'connected' ? <GitHubRepositoryPanel {...projectProps} login={state.login}/> : <div className="github-account" aria-live="polite">
         <Icon name="github" size={64}/>
         {state.status === 'signedOut' && <>
           {state.message && <p role="alert">{state.message}</p>}

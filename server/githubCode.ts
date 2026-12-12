@@ -4,6 +4,8 @@ import {githubHistoryBatchSize, githubPreviewLimit, type GitHubEntryCommit, type
 import {githubRequestError} from './githubApi';
 import type {GitHubAuth} from './githubAuth';
 import {isGitHubRepositoryName} from './githubRepository';
+import {getOpenPullCount, getPullRequests} from './githubPullRequests';
+import type {PullFilter} from '../shared/githubPullRequests';
 
 class RequestError extends Error {
   constructor(readonly code: GitHubCodeError) { super(code); }
@@ -93,6 +95,7 @@ export class GitHubCode {
   private files = cache<string>(8);
   private retryAt = 0;
   private graphqlRetryAt = 0;
+  private pendingQueries = new Map<string, Promise<unknown>>();
 
   constructor(private auth: Pick<GitHubAuth, 'get' | 'graphql'>) {}
 
@@ -130,9 +133,25 @@ export class GitHubCode {
     })));
   }
 
-  private async fetchEntryHistory(repo: string, sha: string, paths: string[]) {
+  private graphql = <T>(query: string, variables: Record<string, string>): Promise<T> => {
+    const key = JSON.stringify([query, variables]);
+    const pending = this.pendingQueries.get(key);
+    if (pending) return pending as Promise<T>;
+    const request = this.requestGraphQL(query, variables).finally(() => this.pendingQueries.delete(key));
+    this.pendingQueries.set(key, request);
+    return request;
+  };
+
+  openPullCount(repo: string) {
+    return getOpenPullCount(this.graphql, repo);
+  }
+
+  pullRequests(repo: string, filter: PullFilter, after?: string) {
+    return getPullRequests(this.graphql, repo, filter, after);
+  }
+
+  private async requestGraphQL(query: string, variables: Record<string, string>) {
     if (Date.now() < this.graphqlRetryAt) throw new RequestError('limited');
-    const {query, variables} = historyQuery(repo, sha, paths);
     const response = await this.auth.graphql(query, variables);
     const error = githubRequestError(response);
     const body = await response.json().catch(() => null);
@@ -146,8 +165,15 @@ export class GitHubCode {
     if (errors.some(item => item.type === 'FORBIDDEN' || item.type === 'NOT_FOUND')) {
       throw new RequestError('inaccessible');
     }
-    const commit = body?.data?.repository?.object;
-    if (errors.length || !commit) throw new RequestError('offline');
+    if (errors.length || !body?.data) throw new RequestError('offline');
+    return body.data;
+  }
+
+  private async fetchEntryHistory(repo: string, sha: string, paths: string[]) {
+    const {query, variables} = historyQuery(repo, sha, paths);
+    const data = await this.graphql<{repository: {object: Record<string, {nodes: {messageHeadline: string; committedDate: string}[]}>}}>(query, variables);
+    const commit = data.repository?.object;
+    if (!commit) throw new RequestError('offline');
     return paths.map((_, i) => {
       const nodes = commit['row' + i]?.nodes;
       if (!Array.isArray(nodes)) throw new RequestError('offline');

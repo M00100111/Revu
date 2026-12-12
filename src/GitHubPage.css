@@ -63,6 +63,11 @@
   margin-left: auto;
 }
 .github-views button { display: flex; align-items: center; gap: 4px; padding: 0 7px; white-space: nowrap; }
+.github-page :is(.github-branch-bar, .github-pr-tools) { flex: none; gap: 0; }
+.github-page :is(.github-open, .github-refresh) { flex: none; height: 24px; width: 24px; }
+.git-toolbar:not(:has(.github-remote)) .github-open { margin-left: auto; }
+.github-refresh { margin-left: 2px; }
+.github-refresh:disabled { opacity: .48; }
 .github-remote { min-width: 0; margin-left: auto; }
 .github-remote .project-dropdown-menu { left: auto; right: 0; }
 .github-remote .project-dropdown-menu button { display: grid; align-items: center; grid-template-columns: 18px 1fr; gap: 3px; }

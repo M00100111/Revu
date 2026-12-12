@@ -1,7 +1,8 @@
-import {useEffect, useState} from 'react';
+import {useCallback, useEffect, useState} from 'react';
 import type {Project} from '../shared/types';
 import {selectGitHubRemote, type GitHubFile, type GitHubRemote, type GitHubRepositoryResult} from '../shared/github';
 import GitHubCodeView from './GitHubCodeView';
+import GitHubPullRequestsView from './GitHubPullRequestsView';
 import GitRepositorySettings from './GitRepositorySettings';
 import ProjectDropdown from './ProjectDropdown';
 import Icon from './Icon';
@@ -14,23 +15,32 @@ export interface GitHubProjectProps {
   onGitHubFile: (project: Project, file: GitHubFile, keep: boolean) => void;
 }
 
-export default function GitHubRepositoryPanel({project, ...props}: GitHubProjectProps) {
+type View = 'Code' | 'Pull requests';
+type PanelProps = GitHubProjectProps & {login: string};
+
+export default function GitHubRepositoryPanel({project, ...props}: PanelProps) {
+  const [view, setView] = useState<View>('Code');
   if (!project) return <p className="sidebar-empty">Open a project to begin</p>;
-  return <Repository key={project.id} {...props} project={project}/>;
+  return <Repository key={project.id} {...props} project={project} view={view} setView={setView}/>;
 }
 
-function Repository({projects, project, onProjectChange, onOpenGit, onGitHubFile}: GitHubProjectProps & {project: Project}) {
+function Repository({projects, project, onProjectChange, onOpenGit, onGitHubFile, login, view, setView}:
+  PanelProps & {project: Project; view: View; setView: (view: View) => void}) {
   const storageKey = 'revu-github-remote:' + project.root;
   const [preferred, setPreferred] = useState(() => localStorage.getItem(storageKey));
   const [remotes, setRemotes] = useState<GitHubRemote[] | null>();
   const [result, setResult] = useState<GitHubRepositoryResult>();
   const [revision, setRevision] = useState(0);
   const [settings, setSettings] = useState(false);
-  const [view, setView] = useState<'Code' | 'Pull requests'>('Code');
+  const [openCounts, setOpenCounts] = useState<Record<number, number>>({});
   const [localError, setLocalError] = useState(false);
   const [accessError, setAccessError] = useState(false);
   const remote = remotes && selectGitHubRemote(remotes, preferred);
   const repository = result?.status === 'ready' ? result.repository : null;
+  const repositoryId = repository?.id;
+  const onOpenCount = useCallback((count: number) => {
+    if (repositoryId !== undefined) setOpenCounts(current => ({...current, [repositoryId]: count}));
+  }, [repositoryId]);
 
   function reload() {
     setAccessError(false);
@@ -118,11 +128,15 @@ function Repository({projects, project, onProjectChange, onOpenGit, onGitHubFile
       projects={remotes.map(item => ({id: item.fullName, name: item.name, description: item.fullName}))}/>
   </div>;
 
+  function openUrl(url: string) {
+    void window.revu.openExternal(url).then(opened => setAccessError(!opened)).catch(() => setAccessError(true));
+  }
+
   function renderActions(url: string) {
     return <>
       {remoteMenu}
       <button className="icon-button github-open" title="Open on GitHub" aria-label="Open on GitHub"
-        onClick={() => void window.revu.openExternal(url).then(opened => setAccessError(!opened)).catch(() => setAccessError(true))}>
+        onClick={() => openUrl(url)}>
         <Icon name="githubOpen" size={16}/>
       </button>
     </>;
@@ -143,22 +157,26 @@ function Repository({projects, project, onProjectChange, onOpenGit, onGitHubFile
               onClick={() => setView(name)}>
               <Icon name={name === 'Code' ? 'githubCode' : 'githubPullRequests'} size={14}/>
               {name}
+              {name === 'Pull requests' && openCounts[repository.id] > 0 &&
+                <span className="github-pull-count">{openCounts[repository.id]}</span>}
             </button>)}
         </div>
       </>}
     </div>
     {repository && view === 'Code'
       ? <GitHubCodeView key={repository.id} projectRoot={project.root} repository={repository} renderActions={renderActions}
+          onOpenCount={onOpenCount}
           onInaccessible={() => setResult({status: 'inaccessible'})}
           onOpen={(file, keep) => onGitHubFile(project, file, keep)}/>
-      : repository ? <div className="git-toolbar">{renderActions(repository.htmlUrl + '/pulls')}</div>
+      : repository ? <GitHubPullRequestsView key={repository.id} projectRoot={project.root} repository={repository}
+          login={login} renderActions={renderActions} openUrl={openUrl} onOpenCount={onOpenCount}
+          manageAccess={manageAccess}/>
         : remoteMenu && <div className="git-toolbar">{remoteMenu}</div>}
     {repository && accessError && <div className="github-code-notice" role="alert">Could not open GitHub in your browser.</div>}
     {!repository && <div className="github-account" aria-live="polite">
       {(localError || remotes === null || remotes?.length === 0 || result) && <Icon name="github" size={64}/>}
       {content()}
     </div>}
-    {repository && view === 'Pull requests' && <div className="github-account"><p>Coming soon</p></div>}
     {settings && <GitRepositorySettings projectId={project.id} onClose={() => setSettings(false)}/>}
   </>;
 }

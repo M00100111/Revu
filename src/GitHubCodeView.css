@@ -1,4 +1,3 @@
-.github-branch-bar { flex: none; gap: 7px; }
 .github-branch-bar > .project-dropdown { max-width: 48%; }
 .github-branch-bar .project-dropdown-trigger { font-size: 12px; }
 .github-branch-bar > .project-dropdown > button {
@@ -18,6 +17,7 @@
 .github-branch-count {
   display: flex;
   flex: none;
+  margin-inline: 7px;
   align-items: center;
   gap: 4px;
   font-size: 11px;
@@ -25,11 +25,8 @@
   color: var(--text);
 }
 .github-branch-count .app-icon, .github-branch-count span { color: var(--muted); }
-.github-branch-bar .github-remote { max-width: 34%; }
+.github-branch-bar .github-remote { max-width: 34%; margin-right: 7px; }
 .github-branch-bar .github-remote .project-dropdown-menu { max-width: calc(100cqi - 78px); }
-.github-open, .github-refresh { flex: none; height: 24px; width: 24px; }
-.git-toolbar:not(:has(.github-remote)) .github-open { margin-left: auto; }
-.github-refresh:disabled { opacity: .48; }
 .github-breadcrumb {
   display: flex;
   align-items: center;
@@ -115,8 +112,6 @@
 }
 @container (max-width: 355px) {
   .github-branch-count span:not(.app-icon) { display: none; }
-  .github-branch-bar { gap: 4px; }
   .github-branch-bar:has(.github-remote) > .project-dropdown { max-width: 40%; }
-  .github-last-commit, .github-entry { gap: 5px; padding-inline: 7px; }
   .github-entry time { min-width: auto; }
 }

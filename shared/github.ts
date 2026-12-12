@@ -1,4 +1,5 @@
 import type {GitHubAuthApi} from './githubAuth';
+import type {PullFilter, PullRequestPage} from './githubPullRequests';
 
 export interface GitHubRemote {
   name: string;
@@ -47,6 +48,7 @@ export interface GitHubFile {
 }
 export const githubPreviewLimit = 2 * 1024 * 1024;
 export const githubHistoryBatchSize = 20;
+export const githubRefreshInterval = 5 * 60_000;
 export type GitHubEntryCommit = Pick<GitHubCommit, 'message' | 'date'>;
 export type GitHubCodeError = 'inaccessible' | 'offline' | 'limited' | 'binary' | 'large' | 'encoding' | 'truncated';
 export type GitHubCodeResult<T> = {data: T} | {error: GitHubCodeError};
@@ -54,6 +56,8 @@ export type GitHubCodeResult<T> = {data: T} | {error: GitHubCodeError};
 export interface GitHubApi extends GitHubAuthApi {
   remotes(projectId: string): Promise<GitHubRemote[] | null>;
   repository(fullName: string): Promise<GitHubRepositoryResult>;
+  openPullCount(fullName: string): Promise<GitHubCodeResult<number>>;
+  pullRequests(fullName: string, filter: PullFilter, after?: string): Promise<GitHubCodeResult<PullRequestPage>>;
   branches(fullName: string): Promise<GitHubCodeResult<GitHubBranch[]>>;
   directory(fullName: string, sha: string, path: string): Promise<GitHubCodeResult<GitHubDirectory>>;
   entryCommits(fullName: string, sha: string, paths: string[]): Promise<GitHubCodeResult<(GitHubEntryCommit | null)[]>>;
