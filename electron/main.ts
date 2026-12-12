@@ -31,7 +31,7 @@ import type { ChatFilePickerOptions } from '../shared/types';
 import { PiManager } from './piManager';
 import {attachSystemTray} from './systemTray';
 import {attachPanelWindows,chatWindow} from './panelWindows';
-import {attachGitHubAuth} from './githubAuth';
+import {attachGitHub} from './githubAuth';
 
 let mainWindow:BrowserWindow|null=null;
 let hasDirtyDrafts=false;
@@ -264,6 +264,7 @@ ipcMain.handle('revu:git',async(event,action:string,projectId:string,first?:unkn
     if (action === 'inspect' || action === 'initialize') {
       const root = action === 'inspect' ? await gitWorktree(project.root) : await gitPage.initialize(project.root);
       await workspace.syncRepository(project, root);
+      if (action === 'initialize') event.sender.send('revu:github-config-changed', projectId);
       return {ok:true,value:{root}};
     }
     const root = await gitPage.repository(project.root);
@@ -324,7 +325,11 @@ ipcMain.handle('revu:git',async(event,action:string,projectId:string,first?:unkn
         return {ok:true,value:owner};
       }
       case 'getConfig':return {ok:true,value:await gitPage.config(root)};
-      case 'saveConfig':return {ok:true,value:await gitPage.saveConfig(root,first as GitRepositoryConfig,second as GitRepositoryConfig)};
+      case 'saveConfig': {
+        const config = await gitPage.saveConfig(root,first as GitRepositoryConfig,second as GitRepositoryConfig);
+        event.sender.send('revu:github-config-changed', projectId);
+        return {ok:true,value:config};
+      }
       case 'fetch':return {ok:true,value:await gitPage.fetch(root,first as GitCommandSource,second as string | undefined)};
       case 'history':return {ok:true,value:await gitPage.commands.list(root)};
       case 'latestManual':return {ok:true,value:await gitPage.commands.latestManual(root)};
@@ -507,7 +512,7 @@ function createWindow(){
   });
   const systemTray=attachSystemTray(mainWindow,icon);
   const closePanelWindows=attachPanelWindows(mainWindow,icon,systemTray.deferFocus);
-  attachGitHubAuth(mainWindow);
+  attachGitHub(mainWindow, gitPage, id => workspace.get(id).root);
   mainWindow.webContents.on('before-input-event',(event,input)=>{
     if(input.type==='keyDown'&&input.key==='F12'){event.preventDefault();mainWindow?.webContents.toggleDevTools();}
   });

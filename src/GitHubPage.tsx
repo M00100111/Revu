@@ -1,13 +1,14 @@
 import {useEffect, useState} from 'react';
 import type {GitHubAuthAction, GitHubAuthState} from '../shared/githubAuth';
 import GitDialog from './GitDialog';
+import GitHubRepositoryPanel, {type GitHubProjectProps} from './GitHubRepositoryPanel';
 import Icon from './Icon';
 import {PanelPortal} from './PanelPortal';
 import ResizeHandle from './ResizeHandle';
 import ScrollbarScope from './ScrollbarScope';
 import './GitHubPage.css';
 
-interface GitHubPageProps {
+interface GitHubPageProps extends GitHubProjectProps {
   width: number;
   onResize: (width: number) => void;
   detachedWindow: Window | null;
@@ -44,7 +45,7 @@ function GitHubAccountSettings({account, onSignOut, notice}: {
   </>;
 }
 
-export default function GitHubPage({width, onResize, detachedWindow, onToggleWindow}: GitHubPageProps) {
+export default function GitHubPage({width, onResize, detachedWindow, onToggleWindow, ...projectProps}: GitHubPageProps) {
   const [state, setState] = useState<GitHubAuthState>({status: 'checking'});
   const [notice, setNotice] = useState('');
   const [copied, setCopied] = useState<{code: string} | null>(null);
@@ -97,7 +98,7 @@ export default function GitHubPage({width, onResize, detachedWindow, onToggleWin
           </button>}
         </div>
       </header>
-      {state.status !== 'connected' && <div className="github-account" aria-live="polite">
+      {state.status === 'connected' ? <GitHubRepositoryPanel {...projectProps}/> : <div className="github-account" aria-live="polite">
         <Icon name="github" size={64}/>
         {state.status === 'signedOut' && <>
           {state.message && <p role="alert">{state.message}</p>}

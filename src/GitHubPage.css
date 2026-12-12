@@ -43,3 +43,38 @@
 .panel-window-body .github-page { border-right: 0; }
 .panel-window-body .github-page > .explorer-header { padding-right: 100px; }
 .panel-window-body:has(.github-page) .panel-window-controls { top: calc((var(--sidebar-header-height) - 22px)/2); }
+
+.github-page { container-type: inline-size; --git-toolbar-height: 38px; }
+.github-page .project-dropdown-menu { max-width: calc(100cqi - 16px); max-height: 50vh; overflow: auto; }
+.github-visibility {
+  flex: none;
+  padding: 1px 7px;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 11px;
+  text-transform: capitalize;
+}
+.github-toolbar .github-views {
+  display: flex;
+  flex: none;
+  width: auto;
+  height: 24px;
+  margin-left: auto;
+}
+.github-views button { display: flex; align-items: center; gap: 4px; padding: 0 7px; white-space: nowrap; }
+.github-remote { justify-content: flex-end; }
+.github-remote .project-dropdown-menu { left: auto; right: 0; }
+.github-remote .project-dropdown-menu button { display: grid; align-items: center; grid-template-columns: 18px 1fr; gap: 3px; }
+.github-remote .project-dropdown-menu :is(span:not(.app-icon), small) {
+  grid-column: 2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.github-remote .project-dropdown-menu small { font-size: 11px; color: var(--muted); }
+@container (max-width: 345px) {
+  .github-visibility { display: none; }
+}
+@container (max-width: 285px) {
+  .github-views .app-icon { display: none !important; }
+}

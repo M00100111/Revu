@@ -2,7 +2,8 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { GitCommandRecord, GitPageApi } from '../shared/gitPage';
 import type { Project } from '../shared/types';
 import type {PanelWindow,PanelWindowApi} from '../shared/panelWindows';
-import type {GitHubAuthApi, GitHubAuthState} from '../shared/githubAuth';
+import type {GitHubAuthState} from '../shared/githubAuth';
+import type {GitHubApi} from '../shared/github';
 import type {PiExtensionPending,PiExtensionReply} from '../shared/piTypes';
 import type { PiRuntimeConfig,PiRuntimeInfo,PiRuntimeChange, PiTrustSaveResponse, PiProjectTrust, PiSlashCommand, PiTrustChoice, PiAgentRequest, PiCompactionConfiguration, PiCompactionResponse, PiContextProjection, PiDirectBashState, PiDiscoveredSessionResponse, PiEntriesResponse, PiForkResponse, PiModelDefaults, PiModelSummary, PiProviderStatus, PiQueueState, PiSessionCatalog, PiSessionFolderResult, PiSessionHistoryResponse, PiSessionInfo, PiSessionScope, PiSessionSearchResult, PiSessionSnapshot, PiSessionSort, PiSessionTreeResponse, PiThinkingLevel, PiTreeNavigationResponse, RevuPiEvent } from '../shared/piTypes';
 
@@ -69,7 +70,15 @@ const git:GitPageApi={
   },
 };
 
-const github:GitHubAuthApi={
+const github:GitHubApi={
+  remotes:id=>ipcRenderer.invoke('revu:github','remotes',id),
+  repository:fullName=>ipcRenderer.invoke('revu:github','repository',fullName),
+  manageAccess:()=>ipcRenderer.invoke('revu:github','manageAccess'),
+  onConfigChanged:listener=>{
+    const receive=(_event:Electron.IpcRendererEvent,id:string)=>listener(id);
+    ipcRenderer.on('revu:github-config-changed',receive);
+    return ()=>ipcRenderer.removeListener('revu:github-config-changed',receive);
+  },
   run:action=>ipcRenderer.invoke('revu:github',action),
   onChange:listener=>{
     const receive=(_event:Electron.IpcRendererEvent,state:GitHubAuthState)=>listener(state);

@@ -2,9 +2,12 @@ import {app, clipboard, ipcMain, net, safeStorage, shell, type BrowserWindow} fr
 import {readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {GitHubAuth} from '../server/githubAuth';
+import {getGitHubRepository} from '../server/githubApi';
+import {githubRemotes} from '../server/githubRepository';
+import {gitWorktree, type GitPageService} from '../server/gitPage';
 import type {GitHubAuthAction} from '../shared/githubAuth';
 
-export function attachGitHubAuth(main: BrowserWindow) {
+export function attachGitHub(main: BrowserWindow, git: GitPageService, projectRoot: (id: string) => string) {
   const file = join(app.getPath('userData'), 'github-auth.bin');
   const auth = new GitHubAuth({
     request: (url, options) => net.fetch(url, options),
@@ -41,11 +44,19 @@ export function attachGitHubAuth(main: BrowserWindow) {
     openBrowser: () => shell.openExternal('https://github.com/login/device'),
     changed: state => main.webContents.send('revu:github-changed', state)
   });
-  ipcMain.handle('revu:github', (event, action: GitHubAuthAction) => {
+  ipcMain.handle('revu:github', async (event, action: GitHubAuthAction | 'remotes' | 'repository' | 'manageAccess', value: string) => {
     if (event.sender !== main.webContents || event.senderFrame !== main.webContents.mainFrame) {
       throw new Error('Invalid GitHub request.');
     }
-    return auth.run(action);
+    switch (action) {
+      case 'remotes': {
+        const root = await gitWorktree(projectRoot(value));
+        return root ? githubRemotes(await git.config(root)) : null;
+      }
+      case 'repository': return getGitHubRepository(auth, value);
+      case 'manageAccess': return shell.openExternal('https://github.com/settings/installations');
+      default: return auth.run(action);
+    }
   });
   main.on('closed', () => {
     auth.dispose();

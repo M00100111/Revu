@@ -4,7 +4,7 @@ import Icon from './Icon';
 import { usePanelWindow } from './PanelPortal';
 
 export default function ProjectDropdown({projects,value,onChange,allowAll=true,label='Review project'}:{
-  projects:Project[];value:string;onChange:(value:string)=>void;allowAll?:boolean;label?:string;
+  projects:(Pick<Project,'id'|'name'> & {description?:string})[];value:string;onChange:(value:string)=>void;allowAll?:boolean;label?:string;
 }){
   const [open,setOpen]=useState(false);
   const root=useRef<HTMLDivElement>(null);
@@ -20,12 +20,18 @@ export default function ProjectDropdown({projects,value,onChange,allowAll=true,l
   const choose=(next:string)=>{onChange(next);setOpen(false);};
   return <div className="project-dropdown" ref={root}>
     <button className="project-dropdown-trigger" aria-haspopup="listbox" aria-expanded={open} onClick={()=>setOpen(!open)}>
-      <span>{selected}</span><Icon name="down" size={11}/>
+      <span title={selected}>{selected}</span><Icon name="down" size={11}/>
     </button>
     {open&&<div className="project-dropdown-menu" role="listbox" aria-label={label}>
       {allowAll&&<button className={value==='all'?'selected':''} role="option" aria-selected={value==='all'} onClick={()=>choose('all')}>All Projects</button>}
       {projects.map(project=><button key={project.id} className={value===project.id?'selected':''}
-        role="option" aria-selected={value===project.id} onClick={()=>choose(project.id)}>{project.name}</button>)}
+        role="option" aria-selected={value===project.id} onClick={()=>choose(project.id)}>
+        {project.description ? <>
+          {value===project.id&&<Icon name="check" size={12}/>}
+          <span title={project.name}>{project.name}</span>
+          <small title={project.description}>{project.description}</small>
+        </> : project.name}
+      </button>)}
     </div>}
   </div>;
 }

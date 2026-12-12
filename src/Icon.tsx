@@ -8,6 +8,8 @@ const assets={
   review:new URL('../assets/icons/activity-bar/review.svg',import.meta.url).href,
   git:new URL('../assets/icons/activity-bar/git.svg',import.meta.url).href,
   github:new URL('../assets/icons/activity-bar/github.svg',import.meta.url).href,
+  githubCode:new URL('../assets/icons/github/code.svg',import.meta.url).href,
+  githubPullRequests:new URL('../assets/icons/github/pr.svg',import.meta.url).href,
   gitWorktree:new URL('../assets/icons/git/worktree.svg',import.meta.url).href,
   gitFetch:new URL('../assets/icons/git/fetch.svg',import.meta.url).href,
   gitPull:new URL('../assets/icons/git/pull.svg',import.meta.url).href,

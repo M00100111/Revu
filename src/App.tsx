@@ -84,6 +84,7 @@ export default function App(){
   const [panel,setPanel]=useState<Panel>('files');
   const {commandHistoryLimit}=useGitPreferences();
   const [gitProjectRoot,setGitProjectRoot]=useState(()=>localStorage.getItem('revu-git-project'));
+  const [githubProjectRoot,setGithubProjectRoot]=useState(()=>localStorage.getItem('revu-github-project'));
   const [gitDetailWidths,setGitDetailWidths]=useState(()=>{
     const previous=savedWidth('revu-git-detail-width',320);
     return {Status:savedWidth('revu-git-status-width',previous),History:savedWidth('revu-git-history-width',previous)};
@@ -230,6 +231,17 @@ export default function App(){
   const projectByRoot=new Map(projects.map(project=>[project.root,project]));
   const displayProjects=displayOrder.map(key=>projectByRoot.get(key)).filter((project):project is Project=>!!project);
   const selectedGitProject=projects.find(project=>project.root===gitProjectRoot)??projects[0];
+  const githubVisible=panel==='github'||!!windows.github;
+  const githubProject=githubProjectRoot
+    ? projects.find(project=>project.root===githubProjectRoot)??projects[0]
+    : selectedGitProject;
+  useEffect(()=>{
+    if(!projectsLoaded||(!githubVisible&&!githubProjectRoot))return;
+    const root=githubProject?.root??null;
+    if(root)localStorage.setItem('revu-github-project',root);
+    else localStorage.removeItem('revu-github-project');
+    setGithubProjectRoot(root);
+  },[projectsLoaded,githubVisible,githubProjectRoot,githubProject?.root]);
   useEffect(()=>{
     if(!projectsLoaded)return;
     const root=selectedGitProject?.root??null;
@@ -711,6 +723,8 @@ export default function App(){
     }
     const gitReplacement=restored.find(item=>item.previousId===selectedGitProject?.id);
     if(gitReplacement)setGitProjectRoot(gitReplacement.project.root);
+    const githubReplacement=restored.find(item=>item.previousId===githubProject?.id);
+    if(githubReplacement&&githubProjectRoot)setGithubProjectRoot(githubReplacement.project.root);
   }
   const sidebarWidth=panel?(syncWidths?widths.shared:widths[panel]):0;
   const resizeSidebar=(width:number)=>{
@@ -784,7 +798,13 @@ export default function App(){
       width={syncWidths?widths.shared:widths.git} onResize={width=>setWidths(current=>syncWidths?{...current,shared:width}:{...current,git:width})}
       detailWidths={gitDetailWidths} onDetailResize={(view,width)=>setGitDetailWidths(current=>({...current,[view]:width}))}
       detachedWindow={windows.git} onToggleWindow={()=>void toggleWindow('git')} notify={notify}/>}
-    {(panel==='github'||windows.github)&&<GitHubPage width={sidebarWidth} onResize={resizeSidebar}
+    {githubVisible&&<GitHubPage width={sidebarWidth} onResize={resizeSidebar}
+      projects={projects} project={githubProject} onProjectChange={setGithubProjectRoot}
+      onOpenGit={id=>{
+        selectGitProject(id);
+        if(isDetached('git'))focusWindow('git');
+        else {setPanel('git');focusWindow('main');}
+      }}
       detachedWindow={windows.github} onToggleWindow={()=>void toggleWindow('github')}/>}
     {panel==='settings'&&<SettingsSidebar width={sidebarWidth} onResize={resizeSidebar}
       category={settingsCategory} onCategoryChange={setSettingsCategory}/>}

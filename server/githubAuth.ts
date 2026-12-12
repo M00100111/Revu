@@ -42,6 +42,7 @@ export class GitHubAuth {
   private state: GitHubAuthState = {status: 'checking'};
   private operation?: AbortController;
   private renewal?: NodeJS.Timeout;
+  private session?: Pick<Credentials, 'accessToken' | 'expiresAt'>;
 
   constructor(private host: GitHubHost) {}
 
@@ -51,8 +52,32 @@ export class GitHubAuth {
   }
 
   dispose() {
+    this.session = undefined;
     this.operation?.abort();
     clearTimeout(this.renewal);
+  }
+
+  async get(path: string) {
+    const url = new URL(path, 'https://api.github.com');
+    if (url.origin !== 'https://api.github.com') throw new Error('Invalid GitHub API URL.');
+    const signal = this.operation?.signal;
+    if (!this.session || !signal || this.state.status !== 'connected') throw new Error('GitHub is disconnected.');
+    if (this.session.expiresAt <= Date.now()) {
+      this.start(false);
+      throw new Error('Refreshing GitHub credentials.');
+    }
+    const response = await this.host.request(url.href, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: 'Bearer ' + this.session.accessToken,
+        'X-GitHub-Api-Version': '2026-03-10'
+      },
+      credentials: 'omit',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(20000)])
+    });
+    signal.throwIfAborted();
+    if (response.status === 401) this.clear(reconnect);
+    return response;
   }
 
   async run(action: GitHubAuthAction) {
@@ -173,6 +198,7 @@ export class GitHubAuth {
     if (typeof user.login !== 'string') throw new AuthError('Could not load your GitHub profile. Try again.');
     if (connect) await this.host.save(session, signal);
     signal.throwIfAborted();
+    this.session = {accessToken: session.accessToken, expiresAt: session.expiresAt};
     this.update({
       status: 'connected', login: user.login, name: typeof user.name === 'string' ? user.name : null,
       avatarUrl: typeof user.avatar_url === 'string' && user.avatar_url.startsWith('https://avatars.githubusercontent.com/')

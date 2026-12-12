@@ -1,0 +1,28 @@
+import type {GitHubRepositoryResult} from '../shared/github';
+import type {GitHubAuth} from './githubAuth';
+import {isGitHubRepositoryName} from './githubRepository';
+
+export async function getGitHubRepository(auth: Pick<GitHubAuth, 'get'>, fullName: string): Promise<GitHubRepositoryResult> {
+  if (!isGitHubRepositoryName(fullName)) throw new Error('Invalid GitHub repository.');
+  try {
+    const response = await auth.get('/repos/' + fullName);
+    if (response.status === 429 || (response.status === 403 &&
+        (response.headers.get('x-ratelimit-remaining') === '0' || response.headers.has('retry-after')))) {
+      return {status: 'limited'};
+    }
+    if (response.status === 404 || response.status === 403) return {status: 'inaccessible'};
+    if (!response.ok) return {status: 'offline'};
+    const repo = await response.json();
+    if (!Number.isSafeInteger(repo.id) || !isGitHubRepositoryName(repo.full_name) ||
+        !['public', 'private', 'internal'].includes(repo.visibility) || typeof repo.default_branch !== 'string') {
+      return {status: 'offline'};
+    }
+    const [owner, name] = repo.full_name.split('/');
+    return {status: 'ready', repository: {
+      id: repo.id, name, fullName: repo.full_name, owner, visibility: repo.visibility,
+      defaultBranch: repo.default_branch, htmlUrl: 'https://github.com/' + repo.full_name
+    }};
+  } catch {
+    return {status: 'offline'};
+  }
+}
