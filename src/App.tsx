@@ -17,6 +17,7 @@ import TabBar, { type EditorTabItem, type TabContextAction } from './TabBar';
 import ReviewDashboard from './ReviewDashboard';
 import GitPage from './GitPage';
 import GitHubPage from './GitHubPage';
+import type {GitHubFile} from '../shared/github';
 import type {WorktreeProjectChanges} from '../shared/gitPage';
 import {signalGitIndexChange} from './useGitRefresh';
 import {useGitPreferences} from './gitPreferences';
@@ -45,6 +46,8 @@ interface ToolDocument {
   snapshotFile?:OpenFile;
   stagedPath?:string;
   gitSnapshot?:GitSnapshot;
+  github?:Omit<GitHubFile,'text'>;
+  preview?:boolean;
 }
 type AppEditorTab=(EditorTabItem&{kind:'file';file:OpenFile})|(EditorTabItem&{kind:'tool';toolDocument:ToolDocument});
 
@@ -99,7 +102,11 @@ export default function App(){
     settings:savedWidth('revu-settings-sidebar-width',250),
   }));
   const [{ids:tabs,previews},dispatchTabs]=useReducer(updateFileTabs,{ids:[],previews:[]});
-  const keepTab=useCallback((id:string)=>dispatchTabs({type:'keep',id}),[]);
+  const keepTab=useCallback((id:string)=>{
+    if(id.startsWith('revu-github:')){
+      setToolDocuments(current=>current.map(doc=>doc.id===id?{...doc,preview:false}:doc));
+    }else dispatchTabs({type:'keep',id});
+  },[]);
   const [previewMode,setPreviewMode]=useState(()=>localStorage.getItem('revu-file-open-mode')==='preview');
   const treeOpens=useRef(Promise.resolve());
   const [toolDocuments,setToolDocuments]=useState<ToolDocument[]>([]);
@@ -305,7 +312,9 @@ export default function App(){
   const fileEditorTabs:AppEditorTab[]=openFiles.map(file=>({kind:'file',file,id:file.id,name:file.name,
     title:file.project.name+'/'+file.path,projectName:file.project.name,groupId:file.project.id,dirty:file.dirty,preview:previews.includes(file.id)}));
   const toolEditorTabs:AppEditorTab[]=toolDocuments.map(toolDocument=>({kind:'tool',toolDocument,id:toolDocument.id,name:toolDocument.name,
-    title:toolDocument.gitSnapshot?snapshotLabels(toolDocument.gitSnapshot).title:
+    preview:toolDocument.preview,
+    title:toolDocument.github?toolDocument.github.repository+' @ '+toolDocument.github.branch+' / '+toolDocument.github.path:
+      toolDocument.gitSnapshot?snapshotLabels(toolDocument.gitSnapshot).title:
       toolDocument.stagedPath?toolDocument.stagedPath+' · Staged':'Other/'+toolDocument.name,projectName:'Other',groupId:null,dirty:false}));
   const editorTabs:AppEditorTab[]=[...fileEditorTabs,...toolEditorTabs];
   const visibleEditorTabs=mixed?editorTabs:otherSelected?toolEditorTabs:fileEditorTabs.filter(tab=>tab.kind==='file'&&tab.file.project.id===projectId);
@@ -511,6 +520,24 @@ export default function App(){
   function showGitPreview(id:string){
     setPreviewRevealId(id);
     lastToolDocument.current=id;setActiveId(id);setOtherSelected(!mixed);setReveal(null);showEditor();
+  }
+  function openGitHubFile(project:Project,{text,...github}:GitHubFile,keep:boolean){
+    const {repository,branch,path,sha}=github;
+    const uri=monaco.Uri.from({scheme:'revu-github',path:'/'+project.id+'/'+repository+'/'+sha+'/'+path,query:branch});
+    const id=uri.toString();
+    const existing=toolDocuments.find(doc=>doc.id===id);
+    if(existing){
+      if(keep)keepTab(id);
+      selectToolDocument(existing);
+    }else{
+      const model=monaco.editor.getModel(uri)??monaco.editor.createModel(text,undefined,uri);
+      const document={id,projectId:project.id,name:path.split('/').at(-1)!,model,github,preview:!keep};
+      const previous=toolDocuments.find(doc=>doc.github&&doc.preview);
+      setToolDocuments(current=>previous?current.map(doc=>doc===previous?document:doc):[...current,document]);
+      previous?.model.dispose();
+      selectToolDocument(document);
+    }
+    showEditor();
   }
   function openStagedPreview(project:Project,root:string,path:string){
     const uri=monaco.Uri.from({scheme:'revu-staged',path:'/'+root.replaceAll('\\','/').replace(/\/$/,'')+'/'+path});
@@ -799,7 +826,7 @@ export default function App(){
       detailWidths={gitDetailWidths} onDetailResize={(view,width)=>setGitDetailWidths(current=>({...current,[view]:width}))}
       detachedWindow={windows.git} onToggleWindow={()=>void toggleWindow('git')} notify={notify}/>}
     {githubVisible&&<GitHubPage width={sidebarWidth} onResize={resizeSidebar}
-      projects={projects} project={githubProject} onProjectChange={setGithubProjectRoot}
+      projects={projects} project={githubProject} onProjectChange={setGithubProjectRoot} onGitHubFile={openGitHubFile}
       onOpenGit={id=>{
         selectGitProject(id);
         if(isDetached('git'))focusWindow('git');
@@ -863,7 +890,15 @@ export default function App(){
           {activeFile.computing?' · Updating diff…':''}</span>
           <span>{activeFile.model.getLanguageId()}<span className="status-divider">UTF-8{activeFile.synced.bom?' BOM':''}</span></span></footer>
       </>:activeToolDocument?<>
-        <div className="breadcrumb"><span>{activeToolDocument.snapshotFile?.project.name??'Other'}</span><span>/</span><span>{activeToolDocument.gitSnapshot?.path??activeToolDocument.stagedPath??activeToolDocument.snapshotFile?.path??activeToolDocument.name}</span></div>
+        <div className="breadcrumb">{activeToolDocument.github ? <>
+          <span>{activeToolDocument.github.repository.split('/').at(-1)}@{activeToolDocument.github.branch}</span>
+          {activeToolDocument.github.path.split('/').flatMap((part,index)=>[
+            <span key={'separator-'+index}>/</span>,<span key={index}>{part}</span>
+          ])}
+        </> : <>
+          <span>{activeToolDocument.snapshotFile?.project.name??'Other'}</span><span>/</span>
+          <span>{activeToolDocument.gitSnapshot?.path??activeToolDocument.stagedPath??activeToolDocument.snapshotFile?.path??activeToolDocument.name}</span>
+        </>}</div>
         <div className="editor-container">{activeToolDocument.snapshotFile
           ?<EditorArea selectedChunkId={reviewReveal?.fileId===activeToolDocument.id?reviewReveal.itemId:undefined} file={activeToolDocument.snapshotFile} dark={dark} editorRef={editorRef} fontSize={fontSize} tick={tick}
             onAction={workspace.act} onReviewReveal={revealFromEditor}
@@ -876,8 +911,15 @@ export default function App(){
           :activeToolDocument.stagedPath
             ?<StagedFileEditor key={activeToolDocument.id} projectId={activeToolDocument.projectId} path={activeToolDocument.stagedPath} model={activeToolDocument.model} dark={dark} editorRef={editorRef} fontSize={fontSize}
               onRevealFirst={previewRevealId===activeToolDocument.id?finishPreviewReveal:undefined}/>
-            :<ReadonlyEditor model={activeToolDocument.model} dark={dark} editorRef={editorRef} fontSize={fontSize}/>}</div>
-        <footer className="status-bar"><span>Read-only</span><span>{activeToolDocument.gitSnapshot||activeToolDocument.stagedPath?activeToolDocument.model.getLanguageId():activeToolDocument.snapshotFile?.model.getLanguageId()??'JSON'}<span className="status-divider">{activeToolDocument.gitSnapshot?('entry' in activeToolDocument.gitSnapshot?'Stash '+activeToolDocument.gitSnapshot.entry.index:activeToolDocument.gitSnapshot.shortSha):(activeToolDocument.stagedPath?'Staged':(activeToolDocument.snapshotFile?.synced.encoding??'utf-8').toUpperCase())}</span></span></footer>
+            :<ReadonlyEditor model={activeToolDocument.model} dark={dark} editorRef={editorRef} fontSize={fontSize}
+              readOnlyMessage={activeToolDocument.github?'GitHub files are read-only.':undefined}/>}</div>
+        <footer className="status-bar"><span>Read-only</span><span>
+          {activeToolDocument.github||activeToolDocument.gitSnapshot||activeToolDocument.stagedPath
+            ?activeToolDocument.model.getLanguageId():activeToolDocument.snapshotFile?.model.getLanguageId()??'JSON'}
+          <span className="status-divider">{activeToolDocument.github?'GitHub · '+activeToolDocument.github.sha.slice(0,7)
+            :activeToolDocument.gitSnapshot?('entry' in activeToolDocument.gitSnapshot?'Stash '+activeToolDocument.gitSnapshot.entry.index:activeToolDocument.gitSnapshot.shortSha)
+            :(activeToolDocument.stagedPath?'Staged':(activeToolDocument.snapshotFile?.synced.encoding??'utf-8').toUpperCase())}</span>
+        </span></footer>
       </>:<div className="empty-state">
         {projects.length?<span className="empty-project-hint">Select a file from the sidebar</span>
           :<button className="open-folder-button" onClick={()=>void addFolder()} disabled={picking}><Icon name="openFolder" size={19}/>{picking?'Opening…':'Open Folder'}</button>}

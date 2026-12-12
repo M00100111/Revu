@@ -1,6 +1,7 @@
 import {useEffect, useState} from 'react';
 import type {Project} from '../shared/types';
-import {selectGitHubRemote, type GitHubRemote, type GitHubRepositoryResult} from '../shared/github';
+import {selectGitHubRemote, type GitHubFile, type GitHubRemote, type GitHubRepositoryResult} from '../shared/github';
+import GitHubCodeView from './GitHubCodeView';
 import GitRepositorySettings from './GitRepositorySettings';
 import ProjectDropdown from './ProjectDropdown';
 import Icon from './Icon';
@@ -10,6 +11,7 @@ export interface GitHubProjectProps {
   project?: Project;
   onProjectChange: (root: string) => void;
   onOpenGit: (id: string) => void;
+  onGitHubFile: (project: Project, file: GitHubFile, keep: boolean) => void;
 }
 
 export default function GitHubRepositoryPanel({project, ...props}: GitHubProjectProps) {
@@ -17,7 +19,7 @@ export default function GitHubRepositoryPanel({project, ...props}: GitHubProject
   return <Repository key={project.id} {...props} project={project}/>;
 }
 
-function Repository({projects, project, onProjectChange, onOpenGit}: GitHubProjectProps & {project: Project}) {
+function Repository({projects, project, onProjectChange, onOpenGit, onGitHubFile}: GitHubProjectProps & {project: Project}) {
   const storageKey = 'revu-github-remote:' + project.root;
   const [preferred, setPreferred] = useState(() => localStorage.getItem(storageKey));
   const [remotes, setRemotes] = useState<GitHubRemote[] | null>();
@@ -111,6 +113,11 @@ function Repository({projects, project, onProjectChange, onOpenGit}: GitHubProje
     return <p>Loading repository…</p>;
   }
 
+  const remoteMenu = remotes && remotes.length > 1 && remote && <div className="github-remote">
+    <ProjectDropdown label="GitHub remote" allowAll={false} value={remote.fullName} onChange={chooseRemote}
+      projects={remotes.map(item => ({id: item.fullName, name: item.name, description: item.fullName}))}/>
+  </div>;
+
   return <>
     <div className="git-toolbar github-toolbar">
       <ProjectDropdown projects={projects} value={project.id} allowAll={false} label="GitHub project"
@@ -130,10 +137,11 @@ function Repository({projects, project, onProjectChange, onOpenGit}: GitHubProje
         </div>
       </>}
     </div>
-    {remotes && remotes.length > 1 && remote && <div className="git-toolbar github-remote">
-      <ProjectDropdown label="GitHub remote" allowAll={false} value={remote.fullName} onChange={chooseRemote}
-        projects={remotes.map(item => ({id: item.fullName, name: item.name, description: item.fullName}))}/>
-    </div>}
+    {repository && view === 'Code'
+      ? <GitHubCodeView key={repository.id} repository={repository} remoteMenu={remoteMenu}
+          onInaccessible={() => setResult({status: 'inaccessible'})}
+          onOpen={(file, keep) => onGitHubFile(project, file, keep)}/>
+      : remoteMenu && <div className="git-toolbar">{remoteMenu}</div>}
     {!repository && <div className="github-account" aria-live="polite">
       {(localError || remotes === null || remotes?.length === 0 || result) && <Icon name="github" size={64}/>}
       {content()}

@@ -63,7 +63,7 @@
   margin-left: auto;
 }
 .github-views button { display: flex; align-items: center; gap: 4px; padding: 0 7px; white-space: nowrap; }
-.github-remote { justify-content: flex-end; }
+.github-remote { min-width: 0; margin-left: auto; }
 .github-remote .project-dropdown-menu { left: auto; right: 0; }
 .github-remote .project-dropdown-menu button { display: grid; align-items: center; grid-template-columns: 18px 1fr; gap: 3px; }
 .github-remote .project-dropdown-menu :is(span:not(.app-icon), small) {

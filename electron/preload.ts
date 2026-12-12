@@ -73,6 +73,10 @@ const git:GitPageApi={
 const github:GitHubApi={
   remotes:id=>ipcRenderer.invoke('revu:github','remotes',id),
   repository:fullName=>ipcRenderer.invoke('revu:github','repository',fullName),
+  branches:name=>ipcRenderer.invoke('revu:github','branches',name),
+  directory:(name,sha,path)=>ipcRenderer.invoke('revu:github','directory',name,sha,path),
+  latestCommit:(name,sha,path)=>ipcRenderer.invoke('revu:github','latestCommit',name,sha,path),
+  blob:(name,sha)=>ipcRenderer.invoke('revu:github','blob',name,sha),
   manageAccess:()=>ipcRenderer.invoke('revu:github','manageAccess'),
   onConfigChanged:listener=>{
     const receive=(_event:Electron.IpcRendererEvent,id:string)=>listener(id);
