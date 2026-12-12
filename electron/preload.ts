@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { GitCommandRecord, GitPageApi } from '../shared/gitPage';
 import type { Project } from '../shared/types';
 import type {PanelWindow,PanelWindowApi} from '../shared/panelWindows';
+import type {GitHubAuthState} from '../shared/githubAuth';
+import type {GitHubApi} from '../shared/github';
 import type {PiExtensionPending,PiExtensionReply} from '../shared/piTypes';
 import type { PiRuntimeConfig,PiRuntimeInfo,PiRuntimeChange, PiTrustSaveResponse, PiProjectTrust, PiSlashCommand, PiTrustChoice, PiAgentRequest, PiCompactionConfiguration, PiCompactionResponse, PiContextProjection, PiDirectBashState, PiDiscoveredSessionResponse, PiEntriesResponse, PiForkResponse, PiModelDefaults, PiModelSummary, PiProviderStatus, PiQueueState, PiSessionCatalog, PiSessionFolderResult, PiSessionHistoryResponse, PiSessionInfo, PiSessionScope, PiSessionSearchResult, PiSessionSnapshot, PiSessionSort, PiSessionTreeResponse, PiThinkingLevel, PiTreeNavigationResponse, RevuPiEvent } from '../shared/piTypes';
 
@@ -68,6 +70,27 @@ const git:GitPageApi={
   },
 };
 
+const github:GitHubApi={
+  remotes:id=>ipcRenderer.invoke('revu:github','remotes',id),
+  repository:fullName=>ipcRenderer.invoke('revu:github','repository',fullName),
+  branches:name=>ipcRenderer.invoke('revu:github','branches',name),
+  directory:(name,sha,path)=>ipcRenderer.invoke('revu:github','directory',name,sha,path),
+  latestCommit:(name,sha,path)=>ipcRenderer.invoke('revu:github','latestCommit',name,sha,path),
+  blob:(name,sha)=>ipcRenderer.invoke('revu:github','blob',name,sha),
+  manageAccess:()=>ipcRenderer.invoke('revu:github','manageAccess'),
+  onConfigChanged:listener=>{
+    const receive=(_event:Electron.IpcRendererEvent,id:string)=>listener(id);
+    ipcRenderer.on('revu:github-config-changed',receive);
+    return ()=>ipcRenderer.removeListener('revu:github-config-changed',receive);
+  },
+  run:action=>ipcRenderer.invoke('revu:github',action),
+  onChange:listener=>{
+    const receive=(_event:Electron.IpcRendererEvent,state:GitHubAuthState)=>listener(state);
+    ipcRenderer.on('revu:github-changed',receive);
+    return ()=>ipcRenderer.removeListener('revu:github-changed',receive);
+  }
+};
+
 const panels:PanelWindowApi={
   focus:target=>ipcRenderer.invoke('revu:panel-focus',target),
   close:panel=>ipcRenderer.invoke('revu:panel-close',panel),
@@ -85,6 +108,7 @@ const panels:PanelWindowApi={
 };
 
 contextBridge.exposeInMainWorld('revu',{
+  github,
   panels,
   git,
   invoke:(body:Record<string,unknown>)=>ipcRenderer.invoke('revu:invoke',body),

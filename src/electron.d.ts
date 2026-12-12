@@ -71,6 +71,7 @@ declare global {
   interface Window{
     revu:{
       git:import('../shared/gitPage').GitPageApi;
+      github:import('../shared/github').GitHubApi;
       panels:import('../shared/panelWindows').PanelWindowApi;
       invoke<T>(body:Record<string,unknown>):Promise<RevuResponse<T>>;
       copyText(text:string):Promise<boolean>;

@@ -11,11 +11,18 @@ const checkStartup=process.argv.includes('--startup');
 const checkChatPath=process.argv.includes('--workspace-path');
 const checkChatNavigation=process.argv.includes('--chat-navigation');
 const checkBranchNavigation=process.argv.includes('--branch-navigation');
+const checkChunkNavigation=process.argv.includes('--chunk-navigation');
 const profile=mkdtempSync(join(tmpdir(),'revu-panels-'));
 const project=join(profile,'project');
 mkdirSync(project);
 execFileSync('git',['init','-q'],{cwd:project,windowsHide:true});
 writeFileSync(join(project,'sample.txt'),'First line\nSecond line\n');
+if(checkChunkNavigation){
+  const fixture=version=>Array.from({length:16},(_,i)=>version+' '+i+'\n'+'context\n'.repeat(8)).join('');
+  writeFileSync(join(project,'review.txt'),fixture('before'));
+  execFileSync('git',['add','--','review.txt'],{cwd:project,windowsHide:true});
+  writeFileSync(join(project,'review.txt'),fixture('after'));
+}
 if(checkChatNavigation)writeFileSync(join(project,'another.txt'),'Navigation fixture\n');
 const otherProject=join(profile,'project-c'),closedProject=join(profile,'project-a');
 if(checkStartup){
@@ -98,7 +105,7 @@ const label=name=>'[aria-label="'+name+'"]';
 const byTitle=title=>'[title="'+title+'"]';
 const panelWindow=name=>BrowserWindow.getAllWindows().find(win=>win.getTitle()===name+' · Revu');
 const textOf=(win,selector)=>evaluate(win,'return document.querySelector('+JSON.stringify(selector)+')?.textContent;');
-const dockAll=label('Merge all windows');
+const dockAll='button'+label('Merge all windows');
 
 async function checkWorkspacePath(win){
   const selector='.agent-project-path';
@@ -137,16 +144,19 @@ async function checkComposerLayout(win,detached){
   await until(async()=>Math.abs((await measure()).body-initial.body)<1,'original input height');
 }
 
-async function checkMenuBounds(win,wide=false){
+async function checkMenuBounds(win){
   const bounds=await evaluate(win,`
     const rect=selector=>document.querySelector(selector).getBoundingClientRect();
     const menu=rect('.agent-session-more-menu'),panel=rect('.agent-chat'),trigger=rect('.agent-session-more');
-    return {width:menu.width,leftMargin:menu.left-panel.left,rightMargin:panel.right-menu.right,anchor:menu.right-trigger.right};
+    const icon=document.querySelector('.agent-session-more .app-icon'),style=getComputedStyle(icon);
+    return {width:menu.width,available:panel.width-24,leftMargin:menu.left-panel.left,rightMargin:panel.right-menu.right,
+      anchor:menu.right-trigger.right,icon:[style.width,style.height,style.maskImage!=='none',style.backgroundColor===style.color]};
   `);
-  assert.ok(bounds.width>0&&bounds.width<=361);
-  if(wide)assert.ok(Math.abs(bounds.width-360)<1);
-  assert.ok(bounds.leftMargin>=15&&bounds.rightMargin>=15,'Open Chats respects panel margins: '+JSON.stringify(bounds));
-  assert.ok(Math.abs(bounds.anchor)<1,'Open Chats aligns with its button');
+  assert.deepEqual(bounds.icon,['15px','15px',true,true]);
+  const expectedWidth=bounds.available<=480?bounds.available:Math.min(640,480+(bounds.available-480)*0.15);
+  assert.ok(Math.abs(bounds.width-expectedWidth)<1,'Open Chats fits the panel: '+JSON.stringify(bounds));
+  assert.ok(bounds.leftMargin>=11&&bounds.rightMargin>=11,'Open Chats respects panel margins: '+JSON.stringify(bounds));
+  assert.ok(Math.abs(bounds.anchor)<1||Math.abs(bounds.leftMargin-12)<1,'Open Chats aligns with its button or the panel inset');
 }
 
 async function checkSearchFocus(win,selector,color){
@@ -163,7 +173,8 @@ async function checkSearchFocus(win,selector,color){
 }
 
 async function scrollbarThumb(win,selector){
-  win.webContents.sendInputEvent({type:'mouseMove',x:20,y:80});
+  // Keep the pointer in the header, outside the scrollable panel and Open Chats menu.
+  win.webContents.sendInputEvent({type:'mouseMove',x:20,y:15});
   return evaluate(win,`
     return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>{
       resolve(getComputedStyle(document.querySelector(${JSON.stringify(selector)}),'::-webkit-scrollbar-thumb').backgroundColor);
@@ -229,7 +240,7 @@ async function checkSessionSidebar(chat){
 
   await evaluate(chat,"const trigger=document.querySelector('.agent-session-more');trigger.focus();trigger.click();");
   await until(()=>has(chat,'.agent-session-more-menu'),'wide Open Chats menu');
-  await checkMenuBounds(chat,true);
+  await checkMenuBounds(chat);
   await click(chat,'.agent-session-more');
   const input=side+' input[aria-label="Search conversations"]';
   await checkSearchFocus(chat,input,'rgb(222, 222, 222)');
@@ -308,9 +319,66 @@ async function checkStartupInteractions(main){
   await until(()=>shown().then(text=>text==='folder/nested.txt'),'relative path at full width');
   assert.equal((await textOf(main,'.agent-project-trigger')).trim(),'project');
 }
+async function checkReviewNavigation(main){
+  const file='.review-file-name[title="review.txt"]';
+  const active='.main .inline-review.active[data-chunk-id]';
+  const navigate=direction=>evaluate(main,`
+    const buttons=document.querySelectorAll('${active} .action-nav');
+    [...buttons].find(button=>button.textContent==='${direction}').click();
+  `);
+  const checkSelection=async(win,index)=>{
+    await until(()=>evaluate(main,`
+      const zones=document.querySelectorAll('.main .inline-review[data-chunk-id]');
+      return document.querySelectorAll('${active}').length===1&&zones[${index}]?.matches('${active}');
+    `),'Editor highlights chunk '+index);
+    const id=await evaluate(main,"return document.querySelector('"+active+"').dataset.chunkId;");
+    await until(()=>evaluate(win,`
+      const selected=document.querySelectorAll('.dashboard-chunk.active');
+      if(selected.length!==1||selected[0].dataset.panelAnchor!==${JSON.stringify(id)})return false;
+      const chunk=selected[0].getBoundingClientRect(),list=document.querySelector('.review-detail').getBoundingClientRect();
+      return chunk.top>=list.top&&chunk.bottom<=list.bottom;
+    `),'Review shows the selected chunk '+index);
+  };
+  await click(main,label('Review'));
+  await until(()=>has(main,file),'multi-chunk file');
+  await click(main,file);
+  await until(async()=>await has(main,'.chunk-preview')&&await has(main,'.main .inline-review .action-nav'),'chunk controls');
+  await click(main,'.chunk-preview');
+  await checkSelection(main,0);
+  await navigate('Prev');
+  await checkSelection(main,15);
+  await navigate('Next');
+  await checkSelection(main,0);
+
+  await click(main,'.review-file-name[title="sample.txt"]');
+  await until(()=>has(main,'.tab.active .tab-select[title="project/sample.txt"]'),'second file in Editor');
+  await click(main,'.tab-select[title="project/review.txt"]');
+  await until(()=>has(main,active+' .action-nav'),'first file back in Editor');
+  assert.equal(await has(main,'.review-file-row.active '+file),false);
+  await navigate('Next');
+  await checkSelection(main,1);
+  assert.equal(await has(main,'.review-file-row.active '+file),true);
+
+  await click(main,label('Review'));
+  await until(async()=>!await has(main,'.review-dashboard'),'hidden Review');
+  await navigate('Next');
+  assert.equal(await has(main,'.review-dashboard'),false);
+  await click(main,label('Review'));
+  await checkSelection(main,2);
+  await click(main,byTitle('Separate Review window'));
+  await until(()=>panelWindow('Review')?.isVisible(),'detached Review');
+  main.focus();
+  await until(()=>main.isFocused(),'main window focus');
+  await navigate('Prev');
+  await checkSelection(panelWindow('Review'),1);
+  assert.equal(main.isFocused(),true);
+  assert.equal(await evaluate(main,"return !!document.activeElement.closest('.monaco-editor');"),true);
+}
+
 async function run(main){
   if(checkStartup){await checkStartupInteractions(main);return;}
   await until(()=>has(main,'.project-tab'),'test project');
+  if(checkChunkNavigation){await checkReviewNavigation(main);return;}
   await click(main,label('Chat'));
   await until(()=>textOf(main,'.agent-session-tab.active').then(text=>text?.includes('Window test')),'session');
   if(checkBranchNavigation){
@@ -450,7 +518,7 @@ async function run(main){
   await click(main,label('Settings'));
   assert.notEqual(await scrollbarThumb(main,'.settings-main'),'rgb(48, 48, 48)');
   await evaluate(main,"[...document.querySelectorAll('.settings-categories button')].find(button=>button.textContent==='Activity Bar').click();");
-  const switchDock=()=>evaluate(main,"[...document.querySelectorAll('label.setting-row')].find(row=>row.textContent.includes('Merge all windows')).querySelector('input').click();");
+  const switchDock=()=>click(main,'[role="group"]'+label('Merge all windows')+' button[aria-pressed="false"]');
   await switchDock();
   assert.equal(await has(main,dockAll),false);
   await switchDock();
@@ -501,7 +569,7 @@ app.on('web-contents-created',(_event,web)=>{
 app.once('browser-window-created',(_event,main)=>{
   main.once('show',()=>run(main).then(()=>{
     console.log('Panel window integration checks passed.');
-    if(checkStartup||checkChatPath||checkChatNavigation||checkBranchNavigation)app.exit(0);else main.close();
+    if(checkStartup||checkChatPath||checkChatNavigation||checkBranchNavigation||checkChunkNavigation)app.exit(0);else main.close();
   }).catch(error=>{console.error(error);app.exit(1);}));
 });
 require('../dist-electron/main.cjs');

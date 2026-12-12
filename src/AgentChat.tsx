@@ -2053,7 +2053,7 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
         </div>
         <button className="agent-icon-button agent-new-chat" title="New Chat" disabled={!selectedProjectId||loading} onClick={startNewChat}><Icon name="newChat" size={15}/></button>
         <button ref={sessionMoreRef} className="agent-icon-button agent-session-more" title="Open Chats" aria-label="Open chats" aria-haspopup="listbox" aria-expanded={sessionMenuOpen}
-          disabled={!projectsWithChats.length} onClick={()=>setSessionMenuOpen(value=>!value)}><Icon name="more" size={15}/></button>
+          disabled={!projectsWithChats.length} onClick={()=>setSessionMenuOpen(value=>!value)}><Icon name="chatHistory" size={15}/></button>
         {!detachedWindow&&onToggleWindow&&<button className="agent-icon-button" title="Separate Chat window" aria-label="Separate Chat window"
           onClick={onToggleWindow}><Icon name="panelSeparate" size={15}/></button>}</header>
       <div className="agent-chat-layout">

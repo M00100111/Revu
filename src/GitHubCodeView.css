@@ -1,0 +1,115 @@
+.github-branch-bar { flex: none; gap: 7px; }
+.github-branch-bar > .project-dropdown { max-width: 48%; }
+.github-branch-bar .project-dropdown-trigger { font-size: 12px; }
+.github-branch-bar > .project-dropdown > button {
+  padding: 4px 6px;
+  border-radius: 5px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+.github-branch-bar > .project-dropdown > button:hover { background: var(--hover); }
+.github-branch-count {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  white-space: nowrap;
+  color: var(--text);
+}
+.github-branch-count .app-icon, .github-branch-count span { color: var(--muted); }
+.github-branch-bar .github-remote { max-width: 34%; }
+.github-branch-bar .github-remote .project-dropdown-menu { max-width: calc(100cqi - 52px); }
+.github-refresh { flex: none; height: 24px; width: 24px; }
+.github-branch-bar:not(:has(.github-remote)) .github-refresh { margin-left: auto; }
+.github-refresh:disabled { opacity: .48; }
+.github-breadcrumb {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 9px 11px;
+  color: var(--muted);
+  font-size: 12px;
+  max-height: 28%;
+  overflow: auto;
+  flex: none;
+}
+.github-breadcrumb button { max-width: 100%; overflow-wrap: anywhere; }
+.github-breadcrumb button:enabled:hover { color: var(--text); text-decoration: underline; }
+.github-breadcrumb button:disabled { color: var(--text); font-weight: 600; opacity: 1; cursor: default; }
+.github-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 8px 10px;
+  font-size: 12px;
+  --github-secondary: color-mix(in srgb, var(--text) 35%, var(--muted));
+}
+.github-table {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg);
+}
+.github-code-notice { color: var(--text); font-size: 12px; padding: 8px 12px; background: var(--hover); }
+.github-last-commit, .github-entry {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 8px;
+  min-height: 33px;
+  padding: 5px 9px;
+  text-align: left;
+  white-space: nowrap;
+}
+.github-last-commit { background: var(--rail); min-height: 40px; gap: 6px; }
+.github-last-commit img { border-radius: 50%; flex: none; }
+.github-last-commit strong { max-width: 28%; font-weight: 600; }
+.github-commit-meta {
+  display: flex;
+  align-items: baseline;
+  flex: none;
+  gap: 6px;
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--github-secondary);
+}
+.github-commit-meta code { font-size: inherit; }
+.github-entry { border-top: 1px solid var(--border); }
+.github-entry:first-child { border-top: 0; }
+.github-entry:hover:enabled { background: var(--hover); }
+.github-entry[aria-busy="true"] { cursor: progress; }
+.github-entry-name { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.github-entry-name .app-icon { color: var(--github-secondary); }
+.github-entry-name.github-folder .app-icon { color: #54a5f8; }
+.github-message, .github-entry-name span, .github-last-commit strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.github-message { color: var(--github-secondary); flex: 1; min-width: 0; }
+.github-list time { color: var(--github-secondary); font-size: 11px; flex: none; text-align: right; }
+.github-entry time { min-width: 80px; }
+@container (width > 410px) {
+  .github-table {
+    display: grid;
+    grid-template-columns: fit-content(40%) minmax(0, 1fr) max-content;
+    column-gap: 8px;
+  }
+  .github-table > * { grid-column: 1 / -1; min-width: 0; }
+  .github-entry { display: grid; grid-template-columns: subgrid; }
+  .github-entry .github-message { margin-left: 12px; }
+}
+@container (max-width: 410px) {
+  .github-message { display: none; }
+  .github-entry-name { flex: 1; }
+  .github-last-commit strong { max-width: none; }
+}
+@container (max-width: 355px) {
+  .github-branch-count span:not(.app-icon) { display: none; }
+  .github-branch-bar { gap: 4px; }
+  .github-branch-bar:has(.github-remote) > .project-dropdown { max-width: 40%; }
+  .github-last-commit, .github-entry { gap: 5px; padding-inline: 7px; }
+  .github-entry time { min-width: auto; }
+}

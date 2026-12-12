@@ -7,7 +7,7 @@ import type { Entry, Snapshot } from '../shared/types';
 import {stashPreviewLabels,type GitStashPreview} from '../shared/gitStash';
 import {commitPreviewLabels,type GitCommitFilePreview} from '../shared/gitCommitPreview';
 import { useWorkspace } from './useWorkspace';
-import EditorArea from './EditorArea';
+import EditorArea, {type ReviewRevealMode} from './EditorArea';
 import FileSidebar from './FileSidebar';
 import {moveFileSidebarItem,reconcileFileSidebarOrder} from './fileSidebarOrder';
 
@@ -16,6 +16,8 @@ import Sidebar, { type Panel } from './Sidebar';
 import TabBar, { type EditorTabItem, type TabContextAction } from './TabBar';
 import ReviewDashboard from './ReviewDashboard';
 import GitPage from './GitPage';
+import GitHubPage from './GitHubPage';
+import type {GitHubFile} from '../shared/github';
 import type {WorktreeProjectChanges} from '../shared/gitPage';
 import {signalGitIndexChange} from './useGitRefresh';
 import {useGitPreferences} from './gitPreferences';
@@ -44,6 +46,8 @@ interface ToolDocument {
   snapshotFile?:OpenFile;
   stagedPath?:string;
   gitSnapshot?:GitSnapshot;
+  github?:Omit<GitHubFile,'text'>;
+  preview?:boolean;
 }
 type AppEditorTab=(EditorTabItem&{kind:'file';file:OpenFile})|(EditorTabItem&{kind:'tool';toolDocument:ToolDocument});
 
@@ -83,6 +87,7 @@ export default function App(){
   const [panel,setPanel]=useState<Panel>('files');
   const {commandHistoryLimit}=useGitPreferences();
   const [gitProjectRoot,setGitProjectRoot]=useState(()=>localStorage.getItem('revu-git-project'));
+  const [githubProjectRoot,setGithubProjectRoot]=useState(()=>localStorage.getItem('revu-github-project'));
   const [gitDetailWidths,setGitDetailWidths]=useState(()=>{
     const previous=savedWidth('revu-git-detail-width',320);
     return {Status:savedWidth('revu-git-status-width',previous),History:savedWidth('revu-git-history-width',previous)};
@@ -93,10 +98,15 @@ export default function App(){
     files:savedWidth('revu-file-sidebar-width',250),
     review:savedWidth('revu-review-sidebar-width',250),
     git:savedWidth('revu-git-sidebar-width',250),
+    github:savedWidth('revu-github-sidebar-width',250),
     settings:savedWidth('revu-settings-sidebar-width',250),
   }));
   const [{ids:tabs,previews},dispatchTabs]=useReducer(updateFileTabs,{ids:[],previews:[]});
-  const keepTab=useCallback((id:string)=>dispatchTabs({type:'keep',id}),[]);
+  const keepTab=useCallback((id:string)=>{
+    if(id.startsWith('revu-github:')){
+      setToolDocuments(current=>current.map(doc=>doc.id===id?{...doc,preview:false}:doc));
+    }else dispatchTabs({type:'keep',id});
+  },[]);
   const [previewMode,setPreviewMode]=useState(()=>localStorage.getItem('revu-file-open-mode')==='preview');
   const treeOpens=useRef(Promise.resolve());
   const [toolDocuments,setToolDocuments]=useState<ToolDocument[]>([]);
@@ -173,6 +183,7 @@ export default function App(){
   const reviewVisible=panel==='review'||!!windows.review;
   const gitMaximized=usePanelMaximized('git',windows.git);
   const gitVisible=panel==='git'||!!windows.git;
+  const githubMaximized=usePanelMaximized('github',windows.github);
   const showChat=useCallback(()=>{
     setAgentOpen(true);
     focusWindow('chat');
@@ -227,6 +238,17 @@ export default function App(){
   const projectByRoot=new Map(projects.map(project=>[project.root,project]));
   const displayProjects=displayOrder.map(key=>projectByRoot.get(key)).filter((project):project is Project=>!!project);
   const selectedGitProject=projects.find(project=>project.root===gitProjectRoot)??projects[0];
+  const githubVisible=panel==='github'||!!windows.github;
+  const githubProject=githubProjectRoot
+    ? projects.find(project=>project.root===githubProjectRoot)??projects[0]
+    : selectedGitProject;
+  useEffect(()=>{
+    if(!projectsLoaded||(!githubVisible&&!githubProjectRoot))return;
+    const root=githubProject?.root??null;
+    if(root)localStorage.setItem('revu-github-project',root);
+    else localStorage.removeItem('revu-github-project');
+    setGithubProjectRoot(root);
+  },[projectsLoaded,githubVisible,githubProjectRoot,githubProject?.root]);
   useEffect(()=>{
     if(!projectsLoaded)return;
     const root=selectedGitProject?.root??null;
@@ -266,6 +288,12 @@ export default function App(){
     setReviewSelected(file.id);
     setReviewReveal(current=>({fileId:file.id,itemId,token:(current?.token??0)+1}));
   },[]);
+  function revealFromEditor(itemId:string,mode:ReviewRevealMode){
+    if(!activeReviewFile)return;
+    if(mode==='show')showReview();
+    else setReveal(null);
+    focusReviewChunk(activeReviewFile,itemId);
+  }
   useEffect(()=>{
     if(!reviewVisible)return;
     for(const {projectId,path} of pins.requiredFiles){
@@ -284,7 +312,9 @@ export default function App(){
   const fileEditorTabs:AppEditorTab[]=openFiles.map(file=>({kind:'file',file,id:file.id,name:file.name,
     title:file.project.name+'/'+file.path,projectName:file.project.name,groupId:file.project.id,dirty:file.dirty,preview:previews.includes(file.id)}));
   const toolEditorTabs:AppEditorTab[]=toolDocuments.map(toolDocument=>({kind:'tool',toolDocument,id:toolDocument.id,name:toolDocument.name,
-    title:toolDocument.gitSnapshot?snapshotLabels(toolDocument.gitSnapshot).title:
+    preview:toolDocument.preview,
+    title:toolDocument.github?toolDocument.github.repository+' @ '+toolDocument.github.branch+' / '+toolDocument.github.path:
+      toolDocument.gitSnapshot?snapshotLabels(toolDocument.gitSnapshot).title:
       toolDocument.stagedPath?toolDocument.stagedPath+' · Staged':'Other/'+toolDocument.name,projectName:'Other',groupId:null,dirty:false}));
   const editorTabs:AppEditorTab[]=[...fileEditorTabs,...toolEditorTabs];
   const visibleEditorTabs=mixed?editorTabs:otherSelected?toolEditorTabs:fileEditorTabs.filter(tab=>tab.kind==='file'&&tab.file.project.id===projectId);
@@ -324,6 +354,7 @@ export default function App(){
     localStorage.setItem('revu-file-sidebar-width',String(widths.files));
     localStorage.setItem('revu-review-sidebar-width',String(widths.review));
     localStorage.setItem('revu-git-sidebar-width',String(widths.git));
+    localStorage.setItem('revu-github-sidebar-width',String(widths.github));
     localStorage.setItem('revu-settings-sidebar-width',String(widths.settings));
   },[syncWidths,widths]);
   useEffect(()=>{
@@ -489,6 +520,24 @@ export default function App(){
   function showGitPreview(id:string){
     setPreviewRevealId(id);
     lastToolDocument.current=id;setActiveId(id);setOtherSelected(!mixed);setReveal(null);showEditor();
+  }
+  function openGitHubFile(project:Project,{text,...github}:GitHubFile,keep:boolean){
+    const {repository,branch,path,sha}=github;
+    const uri=monaco.Uri.from({scheme:'revu-github',path:'/'+project.id+'/'+repository+'/'+sha+'/'+path,query:branch});
+    const id=uri.toString();
+    const existing=toolDocuments.find(doc=>doc.id===id);
+    if(existing){
+      if(keep)keepTab(id);
+      selectToolDocument(existing);
+    }else{
+      const model=monaco.editor.getModel(uri)??monaco.editor.createModel(text,undefined,uri);
+      const document={id,projectId:project.id,name:path.split('/').at(-1)!,model,github,preview:!keep};
+      const previous=toolDocuments.find(doc=>doc.github&&doc.preview);
+      setToolDocuments(current=>previous?current.map(doc=>doc===previous?document:doc):[...current,document]);
+      previous?.model.dispose();
+      selectToolDocument(document);
+    }
+    showEditor();
   }
   function openStagedPreview(project:Project,root:string,path:string){
     const uri=monaco.Uri.from({scheme:'revu-staged',path:'/'+root.replaceAll('\\','/').replace(/\/$/,'')+'/'+path});
@@ -701,6 +750,8 @@ export default function App(){
     }
     const gitReplacement=restored.find(item=>item.previousId===selectedGitProject?.id);
     if(gitReplacement)setGitProjectRoot(gitReplacement.project.root);
+    const githubReplacement=restored.find(item=>item.previousId===githubProject?.id);
+    if(githubReplacement&&githubProjectRoot)setGithubProjectRoot(githubReplacement.project.root);
   }
   const sidebarWidth=panel?(syncWidths?widths.shared:widths[panel]):0;
   const resizeSidebar=(width:number)=>{
@@ -710,7 +761,7 @@ export default function App(){
   const changeWidthSync=(value:boolean)=>{
     setWidths(current=>value
       ? {...current,shared:panel?current[panel]:current.shared}
-      : {...current,files:current.shared,review:current.shared,git:current.shared,settings:current.shared});
+      : {...current,files:current.shared,review:current.shared,git:current.shared,github:current.shared,settings:current.shared});
     setSyncWidths(value);
   };
   const showProjectBar=!mixed&&(!hideSingleProjectTabs||projects.length>1||toolDocuments.length>0);
@@ -721,13 +772,15 @@ export default function App(){
       onClose={()=>setSaveCandidates(null)} onApply={workspace.applyFileChanges}/>}
     {windows.review&&<PanelWindowControls panel="review" maximized={reviewMaximized} targetWindow={windows.review}/>}
     {windows.git&&<PanelWindowControls panel="git" maximized={gitMaximized} targetWindow={windows.git}/>}
+    {windows.github&&<PanelWindowControls panel="github" maximized={githubMaximized} targetWindow={windows.github}/>}
     {windows.chat&&<PanelWindowControls panel="chat" maximized={chatMaximized} targetWindow={windows.chat}/>}
     <Sidebar chatAtTop={chatAtTop} panel={panel} setPanel={setPanel} dark={dark} toggleTheme={()=>setDark(!dark)}
       showThemeSwitcher={showThemeSwitcher}
-      showDock={showDockButton&&!!(windows.review||windows.chat||windows.git)} onDockAll={dockAll}
+      showDock={showDockButton&&!!(windows.review||windows.chat||windows.git||windows.github)} onDockAll={dockAll}
       reviewDetached={!!windows.review} chatDetached={!!windows.chat}
       onFocusReview={()=>focusWindow('review')} onFocusChat={()=>focusWindow('chat')}
       gitDetached={!!windows.git} onFocusGit={()=>focusWindow('git')}
+      githubDetached={!!windows.github} onFocusGitHub={()=>focusWindow('github')}
       agentOpen={agentOpen} toggleAgent={()=>setAgentOpen(open=>!open)}
       notificationCount={notifications.filter(item=>!item.read).length} notificationsOpen={notificationsOpen}
       toggleNotifications={()=>setNotificationsOpen(open=>!open)}/>
@@ -772,6 +825,14 @@ export default function App(){
       width={syncWidths?widths.shared:widths.git} onResize={width=>setWidths(current=>syncWidths?{...current,shared:width}:{...current,git:width})}
       detailWidths={gitDetailWidths} onDetailResize={(view,width)=>setGitDetailWidths(current=>({...current,[view]:width}))}
       detachedWindow={windows.git} onToggleWindow={()=>void toggleWindow('git')} notify={notify}/>}
+    {githubVisible&&<GitHubPage width={sidebarWidth} onResize={resizeSidebar}
+      projects={projects} project={githubProject} onProjectChange={setGithubProjectRoot} onGitHubFile={openGitHubFile}
+      onOpenGit={id=>{
+        selectGitProject(id);
+        if(isDetached('git'))focusWindow('git');
+        else {setPanel('git');focusWindow('main');}
+      }}
+      detachedWindow={windows.github} onToggleWindow={()=>void toggleWindow('github')}/>}
     {panel==='settings'&&<SettingsSidebar width={sidebarWidth} onResize={resizeSidebar}
       category={settingsCategory} onCategoryChange={setSettingsCategory}/>}
     {panel==='settings'?<SettingsPage closeToTray={closeToTray} onCloseToTrayChange={changeCloseToTray} chatAtTop={chatAtTop} onChatAtTopChange={setChatAtTop} chatToolbar={chatToolbar} category={settingsCategory} syncWidths={syncWidths} onChange={changeWidthSync}
@@ -819,10 +880,8 @@ export default function App(){
             signalGitIndexChange(file.project.id);
             if(error)notify('warning',error);
           }}
-          tick={tick} onAction={workspace.act} onReviewReveal={itemId=>{
-            showReview();
-            focusReviewChunk(activeFile,itemId);
-          }} expandedRecords={expandedReviewRecords} onToggleReviewPreview={toggleReviewPreview}
+          tick={tick} onAction={workspace.act} onReviewReveal={revealFromEditor}
+          expandedRecords={expandedReviewRecords} onToggleReviewPreview={toggleReviewPreview}
           reveal={reveal?.id===activeFile.id?reveal:undefined} pins={pins.byFile.get(activeFile.id)} keptIds={pins.keptIds}
           onPinAction={pins.updatePiece} onPinSource={openPinSource}
           fontSize={fontSize}/></div>
@@ -831,12 +890,19 @@ export default function App(){
           {activeFile.computing?' · Updating diff…':''}</span>
           <span>{activeFile.model.getLanguageId()}<span className="status-divider">UTF-8{activeFile.synced.bom?' BOM':''}</span></span></footer>
       </>:activeToolDocument?<>
-        <div className="breadcrumb"><span>{activeToolDocument.snapshotFile?.project.name??'Other'}</span><span>/</span><span>{activeToolDocument.gitSnapshot?.path??activeToolDocument.stagedPath??activeToolDocument.snapshotFile?.path??activeToolDocument.name}</span></div>
+        <div className="breadcrumb">{activeToolDocument.github ? <>
+          <span>{activeToolDocument.github.repository.split('/').at(-1)}@{activeToolDocument.github.branch}</span>
+          {activeToolDocument.github.path.split('/').flatMap((part,index)=>[
+            <span key={'separator-'+index}>/</span>,<span key={index}>{part}</span>
+          ])}
+        </> : <>
+          <span>{activeToolDocument.snapshotFile?.project.name??'Other'}</span><span>/</span>
+          <span>{activeToolDocument.gitSnapshot?.path??activeToolDocument.stagedPath??activeToolDocument.snapshotFile?.path??activeToolDocument.name}</span>
+        </>}</div>
         <div className="editor-container">{activeToolDocument.snapshotFile
           ?<EditorArea selectedChunkId={reviewReveal?.fileId===activeToolDocument.id?reviewReveal.itemId:undefined} file={activeToolDocument.snapshotFile} dark={dark} editorRef={editorRef} fontSize={fontSize} tick={tick}
-            onAction={workspace.act} onReviewReveal={itemId=>{
-              if(activeToolDocument.snapshotFile){showReview();focusReviewChunk(activeToolDocument.snapshotFile,itemId);}
-            }} expandedRecords={expandedReviewRecords} onToggleReviewPreview={toggleReviewPreview}
+            onAction={workspace.act} onReviewReveal={revealFromEditor}
+            expandedRecords={expandedReviewRecords} onToggleReviewPreview={toggleReviewPreview}
             readOnly reveal={reveal?.id===activeToolDocument.id?reveal:undefined} pins={pins.byFile.get(activeToolDocument.id)} keptIds={pins.keptIds}
             onPinAction={pins.updatePiece} onPinSource={openPinSource}/>
           :activeToolDocument.gitSnapshot
@@ -845,8 +911,15 @@ export default function App(){
           :activeToolDocument.stagedPath
             ?<StagedFileEditor key={activeToolDocument.id} projectId={activeToolDocument.projectId} path={activeToolDocument.stagedPath} model={activeToolDocument.model} dark={dark} editorRef={editorRef} fontSize={fontSize}
               onRevealFirst={previewRevealId===activeToolDocument.id?finishPreviewReveal:undefined}/>
-            :<ReadonlyEditor model={activeToolDocument.model} dark={dark} editorRef={editorRef} fontSize={fontSize}/>}</div>
-        <footer className="status-bar"><span>Read-only</span><span>{activeToolDocument.gitSnapshot||activeToolDocument.stagedPath?activeToolDocument.model.getLanguageId():activeToolDocument.snapshotFile?.model.getLanguageId()??'JSON'}<span className="status-divider">{activeToolDocument.gitSnapshot?('entry' in activeToolDocument.gitSnapshot?'Stash '+activeToolDocument.gitSnapshot.entry.index:activeToolDocument.gitSnapshot.shortSha):(activeToolDocument.stagedPath?'Staged':(activeToolDocument.snapshotFile?.synced.encoding??'utf-8').toUpperCase())}</span></span></footer>
+            :<ReadonlyEditor model={activeToolDocument.model} dark={dark} editorRef={editorRef} fontSize={fontSize}
+              readOnlyMessage={activeToolDocument.github?'GitHub files are read-only.':undefined}/>}</div>
+        <footer className="status-bar"><span>Read-only</span><span>
+          {activeToolDocument.github||activeToolDocument.gitSnapshot||activeToolDocument.stagedPath
+            ?activeToolDocument.model.getLanguageId():activeToolDocument.snapshotFile?.model.getLanguageId()??'JSON'}
+          <span className="status-divider">{activeToolDocument.github?'GitHub · '+activeToolDocument.github.sha.slice(0,7)
+            :activeToolDocument.gitSnapshot?('entry' in activeToolDocument.gitSnapshot?'Stash '+activeToolDocument.gitSnapshot.entry.index:activeToolDocument.gitSnapshot.shortSha)
+            :(activeToolDocument.stagedPath?'Staged':(activeToolDocument.snapshotFile?.synced.encoding??'utf-8').toUpperCase())}</span>
+        </span></footer>
       </>:<div className="empty-state">
         {projects.length?<span className="empty-project-hint">Select a file from the sidebar</span>
           :<button className="open-folder-button" onClick={()=>void addFolder()} disabled={picking}><Icon name="openFolder" size={19}/>{picking?'Opening…':'Open Folder'}</button>}
