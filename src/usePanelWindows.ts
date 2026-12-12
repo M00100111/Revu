@@ -36,7 +36,7 @@ function prepareDocument(child:Window,panel:PanelWindow){
 }
 
 export function usePanelWindows(onDetach:(panel:PanelWindow)=>void,onDock:(panel:PanelWindow)=>void,onError:(message:string)=>void){
-  const [windows,setWindows]=useState<PanelWindows>({review:null,chat:null,git:null});
+  const [windows,setWindows]=useState<PanelWindows>({review:null,chat:null,git:null,github:null});
   const active=useRef<Partial<Record<PanelWindow,{window:Window;ready:boolean;dispose:()=>void}>>>({});
   const closing=useRef(new Set<PanelWindow>());
   const report=useCallback((error:unknown)=>onError(errorMessage(error)),[onError]);

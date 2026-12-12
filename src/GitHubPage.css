@@ -1,0 +1,45 @@
+.github-account {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: 14px;
+  padding: 16px;
+  overflow: auto;
+  font-size: 12px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.github-account > * { flex: none; max-width: 100%; }
+.github-account > .app-icon { margin-bottom: 6px; }
+.github-account p { margin: 0; max-width: 220px; line-height: 1.55; color: var(--muted); }
+.github-account p[role="alert"] { color: var(--danger, #d44); }
+.github-account .agent-primary { font: 12px var(--editor-font-family); padding: 7px 12px; }
+.github-code {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 6px 10px;
+  font: 16px var(--editor-font-family);
+  letter-spacing: 1px;
+}
+.github-code:hover { background: var(--hover); }
+.github-approval { display: flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; }
+.github-secondary, .github-identity span { color: var(--muted); }
+.github-secondary:hover { color: var(--text); }
+.github-page .review-header-actions { min-width: 0; margin-left: 12px; }
+.github-page .review-header-actions .icon-button { flex: none; }
+.github-login, .github-identity > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.github-login { margin-right: 4px; color: var(--muted); font-size: 12px; font-weight: 400; -webkit-app-region: no-drag; }
+.github-profile { display: flex; align-items: center; gap: 12px; padding: 20px; }
+.github-profile > img { border-radius: 50%; }
+.github-identity { display: grid; flex: 1; min-width: 0; gap: 4px; font-size: 12px; }
+.github-identity strong { font-size: 14px; font-weight: 600; }
+.github-sign-out { flex: none; padding: 6px 10px; border: 1px solid var(--border); border-radius: 5px; font-size: 12px; }
+.github-sign-out:hover { background: var(--button); color: var(--button-text); border-color: var(--button); }
+.panel-window-body .github-page { border-right: 0; }
+.panel-window-body .github-page > .explorer-header { padding-right: 100px; }
+.panel-window-body:has(.github-page) .panel-window-controls { top: calc((var(--sidebar-header-height) - 22px)/2); }

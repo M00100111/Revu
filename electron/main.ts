@@ -31,6 +31,7 @@ import type { ChatFilePickerOptions } from '../shared/types';
 import { PiManager } from './piManager';
 import {attachSystemTray} from './systemTray';
 import {attachPanelWindows,chatWindow} from './panelWindows';
+import {attachGitHubAuth} from './githubAuth';
 
 let mainWindow:BrowserWindow|null=null;
 let hasDirtyDrafts=false;
@@ -506,6 +507,7 @@ function createWindow(){
   });
   const systemTray=attachSystemTray(mainWindow,icon);
   const closePanelWindows=attachPanelWindows(mainWindow,icon,systemTray.deferFocus);
+  attachGitHubAuth(mainWindow);
   mainWindow.webContents.on('before-input-event',(event,input)=>{
     if(input.type==='keyDown'&&input.key==='F12'){event.preventDefault();mainWindow?.webContents.toggleDevTools();}
   });

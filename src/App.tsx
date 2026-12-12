@@ -16,6 +16,7 @@ import Sidebar, { type Panel } from './Sidebar';
 import TabBar, { type EditorTabItem, type TabContextAction } from './TabBar';
 import ReviewDashboard from './ReviewDashboard';
 import GitPage from './GitPage';
+import GitHubPage from './GitHubPage';
 import type {WorktreeProjectChanges} from '../shared/gitPage';
 import {signalGitIndexChange} from './useGitRefresh';
 import {useGitPreferences} from './gitPreferences';
@@ -93,6 +94,7 @@ export default function App(){
     files:savedWidth('revu-file-sidebar-width',250),
     review:savedWidth('revu-review-sidebar-width',250),
     git:savedWidth('revu-git-sidebar-width',250),
+    github:savedWidth('revu-github-sidebar-width',250),
     settings:savedWidth('revu-settings-sidebar-width',250),
   }));
   const [{ids:tabs,previews},dispatchTabs]=useReducer(updateFileTabs,{ids:[],previews:[]});
@@ -173,6 +175,7 @@ export default function App(){
   const reviewVisible=panel==='review'||!!windows.review;
   const gitMaximized=usePanelMaximized('git',windows.git);
   const gitVisible=panel==='git'||!!windows.git;
+  const githubMaximized=usePanelMaximized('github',windows.github);
   const showChat=useCallback(()=>{
     setAgentOpen(true);
     focusWindow('chat');
@@ -330,6 +333,7 @@ export default function App(){
     localStorage.setItem('revu-file-sidebar-width',String(widths.files));
     localStorage.setItem('revu-review-sidebar-width',String(widths.review));
     localStorage.setItem('revu-git-sidebar-width',String(widths.git));
+    localStorage.setItem('revu-github-sidebar-width',String(widths.github));
     localStorage.setItem('revu-settings-sidebar-width',String(widths.settings));
   },[syncWidths,widths]);
   useEffect(()=>{
@@ -716,7 +720,7 @@ export default function App(){
   const changeWidthSync=(value:boolean)=>{
     setWidths(current=>value
       ? {...current,shared:panel?current[panel]:current.shared}
-      : {...current,files:current.shared,review:current.shared,git:current.shared,settings:current.shared});
+      : {...current,files:current.shared,review:current.shared,git:current.shared,github:current.shared,settings:current.shared});
     setSyncWidths(value);
   };
   const showProjectBar=!mixed&&(!hideSingleProjectTabs||projects.length>1||toolDocuments.length>0);
@@ -727,13 +731,15 @@ export default function App(){
       onClose={()=>setSaveCandidates(null)} onApply={workspace.applyFileChanges}/>}
     {windows.review&&<PanelWindowControls panel="review" maximized={reviewMaximized} targetWindow={windows.review}/>}
     {windows.git&&<PanelWindowControls panel="git" maximized={gitMaximized} targetWindow={windows.git}/>}
+    {windows.github&&<PanelWindowControls panel="github" maximized={githubMaximized} targetWindow={windows.github}/>}
     {windows.chat&&<PanelWindowControls panel="chat" maximized={chatMaximized} targetWindow={windows.chat}/>}
     <Sidebar chatAtTop={chatAtTop} panel={panel} setPanel={setPanel} dark={dark} toggleTheme={()=>setDark(!dark)}
       showThemeSwitcher={showThemeSwitcher}
-      showDock={showDockButton&&!!(windows.review||windows.chat||windows.git)} onDockAll={dockAll}
+      showDock={showDockButton&&!!(windows.review||windows.chat||windows.git||windows.github)} onDockAll={dockAll}
       reviewDetached={!!windows.review} chatDetached={!!windows.chat}
       onFocusReview={()=>focusWindow('review')} onFocusChat={()=>focusWindow('chat')}
       gitDetached={!!windows.git} onFocusGit={()=>focusWindow('git')}
+      githubDetached={!!windows.github} onFocusGitHub={()=>focusWindow('github')}
       agentOpen={agentOpen} toggleAgent={()=>setAgentOpen(open=>!open)}
       notificationCount={notifications.filter(item=>!item.read).length} notificationsOpen={notificationsOpen}
       toggleNotifications={()=>setNotificationsOpen(open=>!open)}/>
@@ -778,6 +784,8 @@ export default function App(){
       width={syncWidths?widths.shared:widths.git} onResize={width=>setWidths(current=>syncWidths?{...current,shared:width}:{...current,git:width})}
       detailWidths={gitDetailWidths} onDetailResize={(view,width)=>setGitDetailWidths(current=>({...current,[view]:width}))}
       detachedWindow={windows.git} onToggleWindow={()=>void toggleWindow('git')} notify={notify}/>}
+    {(panel==='github'||windows.github)&&<GitHubPage width={sidebarWidth} onResize={resizeSidebar}
+      detachedWindow={windows.github} onToggleWindow={()=>void toggleWindow('github')}/>}
     {panel==='settings'&&<SettingsSidebar width={sidebarWidth} onResize={resizeSidebar}
       category={settingsCategory} onCategoryChange={setSettingsCategory}/>}
     {panel==='settings'?<SettingsPage closeToTray={closeToTray} onCloseToTrayChange={changeCloseToTray} chatAtTop={chatAtTop} onChatAtTopChange={setChatAtTop} chatToolbar={chatToolbar} category={settingsCategory} syncWidths={syncWidths} onChange={changeWidthSync}

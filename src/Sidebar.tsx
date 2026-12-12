@@ -1,13 +1,14 @@
 import Icon from './Icon';
-export type Panel='files'|'review'|'git'|'settings'|null;
+export type Panel='files'|'review'|'git'|'github'|'settings'|null;
 export default function Sidebar({ panel, setPanel, dark, toggleTheme,showThemeSwitcher,agentOpen,toggleAgent,notificationCount,notificationsOpen,toggleNotifications,
-  chatAtTop,showDock,onDockAll,reviewDetached,chatDetached,gitDetached,onFocusReview,onFocusChat,onFocusGit }: {
+  chatAtTop,showDock,onDockAll,reviewDetached,chatDetached,gitDetached,githubDetached,onFocusReview,onFocusChat,onFocusGit,onFocusGitHub }: {
   panel:Panel; setPanel:(panel:Panel)=>void;
   dark:boolean;toggleTheme:()=>void;showThemeSwitcher:boolean;
   chatAtTop:boolean;agentOpen:boolean;toggleAgent:()=>void;
   notificationCount:number;notificationsOpen:boolean;toggleNotifications:()=>void;
   showDock?:boolean;onDockAll?:()=>void;reviewDetached?:boolean;chatDetached?:boolean;onFocusReview?:()=>void;onFocusChat?:()=>void;
   gitDetached?:boolean;onFocusGit:()=>void;
+  githubDetached?:boolean;onFocusGitHub:()=>void;
 }) {
   const chat=<button className="activity-button activity-chat" title="Chat" aria-label="Chat"
     aria-pressed={chatDetached?undefined:agentOpen} onClick={chatDetached?onFocusChat:toggleAgent}>
@@ -24,6 +25,9 @@ export default function Sidebar({ panel, setPanel, dark, toggleTheme,showThemeSw
       <button className={'activity-button '+(panel==='git'?'selected':'')} title="Git"
         aria-label="Git" aria-pressed={gitDetached?undefined:panel==='git'} onClick={gitDetached?onFocusGit:()=>setPanel(panel==='git'?null:'git')}>
         <Icon name="git" size={24}/></button>
+      <button className={'activity-button '+(panel==='github'?'selected':'')} title="GitHub"
+        aria-label="GitHub" aria-pressed={githubDetached?undefined:panel==='github'} onClick={githubDetached?onFocusGitHub:()=>setPanel(panel==='github'?null:'github')}>
+        <Icon name="github" size={22}/></button>
     </div>
     <div className="activity-footer">
       {showDock&&<button className="activity-button" title="Merge all windows" aria-label="Merge all windows" onClick={onDockAll}>
