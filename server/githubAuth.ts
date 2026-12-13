@@ -46,6 +46,10 @@ export class GitHubAuth {
 
   constructor(private host: GitHubHost) {}
 
+  get viewerLogin() {
+    return this.state.status === 'connected' ? this.state.login : undefined;
+  }
+
   private update(state: GitHubAuthState) {
     this.state = state;
     this.host.changed(state);

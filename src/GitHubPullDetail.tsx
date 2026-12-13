@@ -1,7 +1,9 @@
 import {useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
 import {githubRefreshInterval, type GitHubCodeError, type GitHubRepository} from '../shared/github';
 import {diffBlocks, type PullDetail, type PullRequestItem} from '../shared/githubPullRequests';
-import {appendCommits, pullDetail, pullSession, sameHistory} from './githubPullSession';
+import {appendCommits, clearPullDetails, pullDetail, pullSession, sameHistory} from './githubPullSession';
+import GitHubFilesChanged, {changesMemory} from './GitHubFilesChanged';
+import {commitSelection} from './githubChangeRanges';
 import GitHubCommitTimeline from './GitHubCommitTimeline';
 import Icon from './Icon';
 import ProjectDropdown from './ProjectDropdown';
@@ -100,6 +102,9 @@ export default function GitHubPullDetail({login, projectRoot, repository, item, 
   const session = pullSession(login, projectRoot, repository.id);
   const [cache] = useState(() => pullDetail(session, number));
   const [data, setData] = useState(cache.data);
+  const [section, setSection] = useState(cache.section ?? '/files');
+  const [revision, setRevision] = useState(0);
+  const files = section === '/files';
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState<GitHubCodeError>();
   const root = useRef<HTMLDivElement>(null);
@@ -122,7 +127,7 @@ export default function GitHubPullDetail({login, projectRoot, repository, item, 
         if (controller.signal.aborted) return;
         if ('error' in result) {
           if (result.error === 'inaccessible') {
-            for (const entry of session.details.values()) entry.data = undefined;
+            clearPullDetails(session);
             setData(undefined);
           }
           setError(result.error);
@@ -157,35 +162,57 @@ export default function GitHubPullDetail({login, projectRoot, repository, item, 
 
   useLayoutEffect(() => {
     if (root.current) root.current.scrollTop = cache.scrollTop;
-  }, [cache]);
+  }, [cache, files]);
+
+  const refresh = useCallback(() => {
+    setRevision(v => v + 1);
+    void load(false);
+  }, [load]);
 
   useEffect(() => {
     void load(false);
-    const timer = setInterval(() => void load(false), githubRefreshInterval);
+    const timer = setInterval(refresh, githubRefreshInterval);
     return () => {
       clearInterval(timer);
       request.current?.abort();
       request.current = null;
     };
-  }, [load]);
+  }, [load, refresh]);
 
   useEffect(() => {
-    if (!data?.next || busy || error || !bottom.current) return;
+    if (!data?.next || busy || error) return;
+    if (files) {
+      void load(true);
+      return;
+    }
+    if (!bottom.current) return;
     const observer = new panel.IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) void load(true);
     }, {root: root.current});
     observer.observe(bottom.current);
     return () => observer.disconnect();
-  }, [data, busy, error, panel, load]);
+  }, [data, busy, error, panel, load, files]);
+
+  function navigate(id: string, sha?: string) {
+    if (id !== '/commits' && id !== '/files') return openUrl(url + id);
+    if (sha) {
+      const memory = changesMemory(cache);
+      memory.selection = commitSelection(sha);
+      const tree = memory.trees.get(sha);
+      if (tree) tree.filter = '';
+    }
+    cache.section = id;
+    setSection(id);
+  }
 
   const choices = sections.map(section => ({...section, badge: data?.detail[section.count]?.toString()}));
   return <>
     <div className="git-toolbar github-pr-tools github-detail-tools">
-      <ProjectDropdown label="Pull request page" projects={choices} icon="prCommits" value="/commits"
-        allowAll={false} showBadge onChange={id => { if (id !== '/commits') openUrl(url + id); }}/>
-      {renderActions(url + '/commits')}
+      <ProjectDropdown label="Pull request page" projects={choices} icon={files ? 'prFilesChanged' : 'prCommits'} value={section}
+        allowAll={false} showBadge onChange={navigate}/>
+      {renderActions(url + section)}
       <button className="icon-button github-refresh" title="Refresh" aria-label="Refresh" disabled={busy}
-        onClick={() => void load(false)}><Icon name="githubRefresh" size={16}/></button>
+        onClick={refresh}><Icon name="githubRefresh" size={16}/></button>
     </div>
     <PullHeader item={item} detail={data?.detail}/>
     {error && <div className="github-code-notice" role="alert">
@@ -193,12 +220,14 @@ export default function GitHubPullDetail({login, projectRoot, repository, item, 
         : error === 'inaccessible' ? 'Unable to access pull request.' : 'Unable to load commits. Try refreshing.'}
       {error === 'inaccessible' && <button className="github-pr-access" onClick={manageAccess}>Manage access</button>}
     </div>}
-    <div className="github-commit-list" ref={root} data-panel-scroll aria-busy={busy}
+    {files && data ? <GitHubFilesChanged login={login} repo={repo} url={url} data={data}
+      memory={changesMemory(cache)} revision={revision} openUrl={openUrl} onReviewed={refresh} manageAccess={manageAccess}/>
+    : <div className="github-commit-list" ref={root} data-panel-scroll aria-busy={busy}
       onScroll={event => { cache.scrollTop = event.currentTarget.scrollTop; }}>
       {data?.commits.length
-        ? <GitHubCommitTimeline commits={data.commits} url={url} openUrl={openUrl} onBrowse={onBrowse}/>
-        : !error && <p className="sidebar-empty">{data ? 'No commits found' : 'Loading commits…'}</p>}
+        ? <GitHubCommitTimeline commits={data.commits} onSelect={sha => navigate('/files', sha)} onBrowse={onBrowse}/>
+        : !error && <p className="sidebar-empty">{files ? 'Loading changed files…' : data ? 'No commits found' : 'Loading commits…'}</p>}
       {data?.next && <div ref={bottom} className="github-pr-more">{busy && 'Loading…'}</div>}
-    </div>
+    </div>}
   </>;
 }

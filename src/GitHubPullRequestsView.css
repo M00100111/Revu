@@ -37,7 +37,13 @@
 }
 .github-pr-tools .github-remote .project-dropdown-menu { max-width: calc(100cqi - 78px); }
 .github-pr-tools .project-dropdown-trigger { font-size: 12px; }
-.github-pr-access { margin-left: 6px; text-decoration: underline; }
+.github-pr-access {
+  margin-left: 6px;
+  padding: 0;
+  color: light-dark(#0969da, #58a6ff);
+  white-space: nowrap;
+  text-decoration: underline;
+}
 .github-pr-list { flex: 1; min-height: 0; overflow: auto; padding: 8px; font-size: 12px; }
 .github-pr-list > p {
   display: grid;

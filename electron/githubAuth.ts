@@ -4,10 +4,12 @@ import {join} from 'node:path';
 import {GitHubAuth} from '../server/githubAuth';
 import {GitHubCode} from '../server/githubCode';
 import {getGitHubRepository} from '../server/githubApi';
+import {githubAccessUrl} from '../server/githubAccess';
 import {githubRemotes} from '../server/githubRepository';
 import {gitWorktree, type GitPageService} from '../server/gitPage';
 import type {GitHubAuthAction} from '../shared/githubAuth';
 import type {PullFilter} from '../shared/githubPullRequests';
+import type {FileComparison, GitHubChangesApi, ReviewInput} from '../shared/githubChanges';
 
 export function attachGitHub(main: BrowserWindow, git: GitPageService, projectRoot: (id: string) => string) {
   const file = join(app.getPath('userData'), 'github-auth.bin');
@@ -51,8 +53,9 @@ export function attachGitHub(main: BrowserWindow, git: GitPageService, projectRo
     }
   });
   type Action = GitHubAuthAction | 'remotes' | 'repository' | 'manageAccess' | 'branches' | 'directory' | 'entryCommits' | 'blob'
-    | 'openPullCount' | 'pullRequests' | 'pullCommits';
-  ipcMain.handle('revu:github', async (event, action: Action, value: string, arg?: string | number | PullFilter, path?: string | string[]) => {
+    | 'openPullCount' | 'pullRequests' | 'pullCommits' | keyof GitHubChangesApi;
+  ipcMain.handle('revu:github', async (event, action: Action, value: string,
+    arg?: string | number | PullFilter | FileComparison, path?: string | string[] | ReviewInput, viewed?: boolean) => {
     if (event.sender !== main.webContents || event.senderFrame !== main.webContents.mainFrame) {
       throw new Error('Invalid GitHub request.');
     }
@@ -66,11 +69,26 @@ export function attachGitHub(main: BrowserWindow, git: GitPageService, projectRo
       case 'repository': return getGitHubRepository(auth, value);
       case 'openPullCount': return api.run(value, () => api.openPullCount(value));
       case 'pullCommits':
-        if (typeof arg !== 'number' || Array.isArray(path)) throw new Error('Invalid pull request.');
+        if (typeof arg !== 'number' || (path !== undefined && typeof path !== 'string')) throw new Error('Invalid pull request.');
         return api.run(value, () => api.pullCommits(value, arg, path));
       case 'pullRequests':
-        if (!arg || typeof arg !== 'object' || Array.isArray(path)) throw new Error('Invalid pull request query.');
+        if (!arg || typeof arg !== 'object' || !('category' in arg) ||
+            (path !== undefined && typeof path !== 'string')) throw new Error('Invalid pull request query.');
         return api.run(value, () => api.pullRequests(value, arg, path));
+      case 'pullFiles':
+      case 'pullThreads':
+      case 'pendingReview':
+        if (typeof arg !== 'number') throw new Error('Invalid pull request.');
+        return api.run(value, async () => await api[action](value, arg));
+      case 'changedFiles':
+        if (!arg || typeof arg !== 'object' || !('kind' in arg)) throw new Error('Invalid comparison.');
+        return api.run(value, () => api.changedFiles(value, arg));
+      case 'setFileViewed':
+        if (typeof arg !== 'string' || typeof path !== 'string' || typeof viewed !== 'boolean') throw new Error('Invalid file.');
+        return api.run(value, () => api.setFileViewed(arg, path, viewed));
+      case 'submitReview':
+        if (typeof arg !== 'number' || !path || typeof path !== 'object' || Array.isArray(path)) throw new Error('Invalid review.');
+        return api.run(value, () => api.submitReview(value, arg, path));
       case 'branches': return api.run(value, () => api.branches(value));
       case 'directory':
         if (typeof path !== 'string') throw new Error('Invalid directory.');
@@ -79,7 +97,7 @@ export function attachGitHub(main: BrowserWindow, git: GitPageService, projectRo
         if (!Array.isArray(path)) throw new Error('Invalid paths.');
         return api.run(value, () => api.entryCommits(value, sha, path));
       case 'blob': return api.run(value, () => api.blob(value, sha));
-      case 'manageAccess': return shell.openExternal('https://github.com/settings/installations');
+      case 'manageAccess': return shell.openExternal(await githubAccessUrl(auth, value));
       default: return auth.run(action);
     }
   });

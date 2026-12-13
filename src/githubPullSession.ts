@@ -1,4 +1,5 @@
 import type {PullCommitPage, PullFilter, PullRequestItem, PullRequestPage} from '../shared/githubPullRequests';
+import type {ChangesMemory} from './GitHubFilesChanged';
 
 interface PullList {
   data?: PullRequestPage;
@@ -13,7 +14,16 @@ export interface PullSession {
 
 export interface PullDetailCache {
   data?: PullCommitPage;
+  section?: '/commits' | '/files';
+  changes?: ChangesMemory;
   scrollTop: number;
+}
+
+export function clearPullDetails(session: PullSession) {
+  for (const cache of session.details.values()) {
+    cache.data = undefined;
+    cache.changes = undefined;
+  }
 }
 
 // Only the latest detail tab survives hiding and reopening the GitHub panel.

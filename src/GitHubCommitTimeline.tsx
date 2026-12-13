@@ -4,8 +4,7 @@ import Icon from './Icon';
 
 interface TimelineProps {
   commits: GitHubCommit[];
-  url: string;
-  openUrl: (url: string) => void;
+  onSelect: (sha: string) => void;
   onBrowse: (sha: string) => void;
 }
 
@@ -31,11 +30,11 @@ function byDay(commits: GitHubCommit[]) {
   return [...groups];
 }
 
-function CommitRow({commit, openUrl, url, onBrowse}: Omit<TimelineProps, 'commits'> & {commit: GitHubCommit}) {
+function CommitRow({commit, onSelect, onBrowse}: Omit<TimelineProps, 'commits'> & {commit: GitHubCommit}) {
   const [failed, setFailed] = useState(false);
   const [copy, setCopy] = useState<{ok: boolean}>();
   const {sha, message, author, avatar, date} = commit;
-  const open = () => openUrl(url + '/commits/' + sha);
+  const open = () => onSelect(sha);
   useEffect(() => {
     if (!copy) return;
     const timer = setTimeout(() => setCopy(undefined), 1500);
@@ -59,8 +58,10 @@ function CommitRow({commit, openUrl, url, onBrowse}: Omit<TimelineProps, 'commit
       <Icon name={copy?.ok ? 'check' : 'prCopySha'} size={15}/>
     </button>
     {copy && !copy.ok && <span role="alert">Copy failed</span>}
-    <button className="icon-button" title="Browse repository at this point" aria-label="Browse repository at this point"
-      onClick={() => onBrowse(sha)}><Icon name="prBrowse" size={16}/></button>
+    <button className="icon-button" title="Browse changed files (Alt+click to browse the repository at this point)"
+      aria-label="Browse changed files" onClick={event => event.altKey ? onBrowse(sha) : open()}>
+      <Icon name="prBrowse" size={16}/>
+    </button>
   </div>;
 }
 

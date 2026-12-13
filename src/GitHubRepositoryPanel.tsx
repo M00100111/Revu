@@ -5,7 +5,7 @@ import GitHubCodeView from './GitHubCodeView';
 import GitHubPullRequestsView from './GitHubPullRequestsView';
 import GitHubPullDetail from './GitHubPullDetail';
 import type {PullRequestItem} from '../shared/githubPullRequests';
-import {recentPull, rememberPull} from './githubPullSession';
+import {pullSession, recentPull, rememberPull} from './githubPullSession';
 import {usePanelWindow} from './PanelPortal';
 import GitRepositorySettings from './GitRepositorySettings';
 import ProjectDropdown from './ProjectDropdown';
@@ -47,6 +47,7 @@ function Repository({projects, project, onProjectChange, onOpenGit, onGitHubFile
   const selected = tab.scope === scope ? tab.item : undefined;
   const [snapshotSha, setSnapshotSha] = useState<string>();
   const view = requestedView === 'Detail' && !selected ? 'Pull requests' : requestedView;
+  const beforeDetailClick = useRef<View>(view);
   const toolbar = useRef<HTMLDivElement>(null);
   const panel = usePanelWindow();
   const updatePull = useCallback((item: PullRequestItem) => setTab({scope, item}), [scope]);
@@ -129,7 +130,7 @@ function Repository({projects, project, onProjectChange, onOpenGit, onGitHubFile
 
   function manageAccess() {
     setAccessError(false);
-    void window.revu.github.manageAccess().catch(() => setAccessError(true));
+    void window.revu.github.manageAccess(repository?.fullName ?? remote?.fullName).catch(() => setAccessError(true));
   }
 
   function content() {
@@ -200,7 +201,15 @@ function Repository({projects, project, onProjectChange, onOpenGit, onGitHubFile
             </button>)}
           {selected && <button className={'github-detail-tab' + (view === 'Detail' ? ' active' : '')}
             aria-pressed={view === 'Detail'} title={'#' + selected.number + ' ' + selected.title}
-            onClick={() => { setSnapshotSha(undefined); setView('Detail'); }}>
+            onClick={event => {
+              // Both clicks run before dblclick. Keep the view from the first one.
+              if (event.detail < 2) beforeDetailClick.current = view;
+              setView('Detail');
+            }}
+            onDoubleClick={() => {
+              setTab({scope, item: undefined});
+              setView(beforeDetailClick.current === 'Code' ? 'Code' : 'Pull requests');
+            }}>
             <Icon name={`pr${selected.status}`} size={14}/>
             <span>{selected.title}</span>
             <span>Detail</span>
@@ -210,7 +219,7 @@ function Repository({projects, project, onProjectChange, onOpenGit, onGitHubFile
     </div>
     {repository && view === 'Code'
       ? <GitHubCodeView key={repository.id} projectRoot={project.root} repository={repository} renderActions={renderActions}
-          snapshotSha={selected ? snapshotSha : undefined} onExitSnapshot={() => setSnapshotSha(undefined)}
+          snapshotSha={tab.scope === scope ? snapshotSha : undefined} onExitSnapshot={() => setSnapshotSha(undefined)}
           onOpenCount={onOpenCount}
           onInaccessible={() => setResult({status: 'inaccessible'})}
           onOpen={(file, keep) => onGitHubFile(project, file, keep)}/>
@@ -220,7 +229,12 @@ function Repository({projects, project, onProjectChange, onOpenGit, onGitHubFile
             onUpdate={updatePull} onBrowse={sha => { setSnapshotSha(sha); setView('Code'); }} manageAccess={manageAccess}/>
       : repository ? <GitHubPullRequestsView key={repository.id} projectRoot={project.root} repository={repository}
           login={login} renderActions={renderActions} onOpenCount={onOpenCount}
-          onSelect={item => { updatePull(item); setView('Detail'); }}
+          onSelect={item => {
+            const cached = pullSession(login, project.root, repository.id).details.get(item.number);
+            if (cached) cached.section = '/files';
+            updatePull(item);
+            setView('Detail');
+          }}
           manageAccess={manageAccess}/>
         : remoteMenu && <div className="git-toolbar">{remoteMenu}</div>}
     {repository && accessError && <div className="github-code-notice" role="alert">Could not open GitHub in your browser.</div>}

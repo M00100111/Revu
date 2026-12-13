@@ -76,11 +76,17 @@ const github:GitHubApi={
   openPullCount:name=>ipcRenderer.invoke('revu:github','openPullCount',name),
   pullRequests:(name,filter,after)=>ipcRenderer.invoke('revu:github','pullRequests',name,filter,after),
   pullCommits:(name,number,after)=>ipcRenderer.invoke('revu:github','pullCommits',name,number,after),
+  pullFiles:(name,number)=>ipcRenderer.invoke('revu:github','pullFiles',name,number),
+  changedFiles:(name,range)=>ipcRenderer.invoke('revu:github','changedFiles',name,range),
+  pullThreads:(name,number)=>ipcRenderer.invoke('revu:github','pullThreads',name,number),
+  pendingReview:(name,number)=>ipcRenderer.invoke('revu:github','pendingReview',name,number),
+  setFileViewed:(name,pullId,path,viewed)=>ipcRenderer.invoke('revu:github','setFileViewed',name,pullId,path,viewed),
+  submitReview:(name,number,input)=>ipcRenderer.invoke('revu:github','submitReview',name,number,input),
   branches:name=>ipcRenderer.invoke('revu:github','branches',name),
   directory:(name,sha,path)=>ipcRenderer.invoke('revu:github','directory',name,sha,path),
   entryCommits:(name,sha,paths)=>ipcRenderer.invoke('revu:github','entryCommits',name,sha,paths),
   blob:(name,sha)=>ipcRenderer.invoke('revu:github','blob',name,sha),
-  manageAccess:()=>ipcRenderer.invoke('revu:github','manageAccess'),
+  manageAccess:repo=>ipcRenderer.invoke('revu:github','manageAccess',repo),
   onConfigChanged:listener=>{
     const receive=(_event:Electron.IpcRendererEvent,id:string)=>listener(id);
     ipcRenderer.on('revu:github-config-changed',receive);

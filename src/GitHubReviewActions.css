@@ -1,0 +1,105 @@
+.github-conversations.icon-button, .github-review-popover .icon-button {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+}
+.github-conversations[aria-expanded="true"] { color: var(--text); background: var(--hover); }
+.github-review-button {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 5px;
+  background: light-dark(#1f883d, #238636);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.github-review-button:hover:enabled, .github-review-button[aria-expanded="true"] { background: light-dark(#1a7f37, #2e9046); }
+.github-review-count {
+  padding: 0 5px;
+  border-radius: 10px;
+  background: #ffffff30;
+  line-height: 15px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.github-changes-tools:is([data-fit="short"], [data-fit="compact"]) .github-review-toggle > span > span { display: none; }
+
+.github-review-popover {
+  position: absolute;
+  z-index: 12;
+  top: 100%;
+  width: min(420px, 100% - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  box-shadow: 0 5px 18px #0002;
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.github-review-form { right: 8px; }
+.github-review-popover :is(header, summary, footer) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 12px;
+  font-weight: 600;
+}
+.github-review-popover header { background: var(--panel); }
+.github-review-form header .icon-button { margin: -3px -5px -3px auto; }
+.github-review-popover > * + *, .github-review-popover details > * + * { border-top: 1px solid var(--border); }
+.github-review-popover summary { cursor: pointer; user-select: none; }
+.github-review-popover summary:hover, .github-thread:hover { background: var(--hover); }
+.github-review-popover summary .app-icon:last-child:not(:first-child) { margin-left: auto; color: var(--muted); }
+.github-review-popover details[open] summary .app-icon:last-child:not(:first-child) { transform: rotate(180deg); }
+.github-review-popover [role="status"], .github-review-popover [role="alert"] { padding: 8px 12px; color: var(--muted); }
+.github-review-popover [role="alert"] { color: light-dark(#cf222e, #ff7b72); }
+
+.github-thread-list [data-resolved="false"] summary .app-icon:first-child { color: light-dark(#9a6700, #d29922); }
+.github-thread-list [data-resolved="true"] summary .app-icon:first-child { color: light-dark(#1a7f37, #3fb950); }
+.github-thread {
+  width: 100%;
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  padding: 8px 12px;
+  text-align: left;
+}
+.github-thread img { flex: none; border-radius: 50%; }
+.github-thread-info { display: grid; gap: 2px; min-width: 0; white-space: nowrap; }
+.github-thread-info > span, .github-thread-info strong { overflow: hidden; text-overflow: ellipsis; }
+.github-thread-info > span:first-child { display: flex; align-items: baseline; gap: 6px; }
+.github-thread-info time, .github-thread-info > span:last-child { font-size: 11px; color: var(--muted); }
+
+.github-pending-comment { padding: 8px 12px; white-space: pre-wrap; user-select: text; }
+.github-pending-comment strong { display: block; margin-bottom: 3px; }
+.github-review-fields { display: grid; gap: 8px; padding: 12px; }
+.github-review-fields textarea {
+  display: block;
+  width: 100%;
+  min-height: 64px;
+  resize: vertical;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  padding: 7px 9px;
+  background: var(--panel);
+  color: inherit;
+  font: inherit;
+}
+.github-review-fields textarea:focus { outline: 1px solid light-dark(#0969da, #58a6ff); }
+.github-review-fields label { display: flex; align-items: center; gap: 7px; cursor: pointer; font-weight: 500; }
+.github-review-fields input { cursor: inherit; margin: 0; }
+.github-review-fields label:has(:disabled) { color: var(--muted); cursor: default; }
+.github-review-fields small { color: var(--muted); font-size: 11px; }
+.github-review-form footer { justify-content: end; }

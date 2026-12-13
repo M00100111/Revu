@@ -1,6 +1,18 @@
-import type {GitHubRepositoryResult} from '../shared/github';
+import type {GitHubCodeError, GitHubRepositoryResult} from '../shared/github';
+import type {AccessRestriction} from '../shared/githubChanges';
 import type {GitHubAuth} from './githubAuth';
 import {isGitHubRepositoryName} from './githubRepository';
+
+export class RequestError extends Error {
+  constructor(readonly code: GitHubCodeError, readonly detail?: string, readonly reason?: AccessRestriction) {
+    super(detail || code);
+  }
+}
+
+export function checkSha(value: string) {
+  if (typeof value !== 'string' || !/^[a-f0-9]{40}$/i.test(value)) throw new Error('Invalid SHA');
+  return value;
+}
 
 export function githubRequestError(response: Response) {
   if (response.status === 429 || (response.status === 403 &&

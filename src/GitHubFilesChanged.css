@@ -1,0 +1,71 @@
+.github-changes-tools {
+  position: relative;
+  flex: none;
+  gap: 6px;
+}
+.github-changes-spacer { flex: 1; }
+.github-range-toggle {
+  display: flex;
+  align-items: center;
+  flex: none;
+  height: 26px;
+  gap: 6px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.github-range-toggle .app-icon { color: var(--muted); }
+.github-range-toggle:hover, .github-range-toggle[aria-expanded="true"] { background: var(--hover); }
+.github-view-progress {
+  flex: none;
+  min-width: 86px;
+  margin-right: 3px;
+  font-size: 11px;
+  text-align: center;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.github-view-progress [role="progressbar"] {
+  margin-top: 3px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--muted) 34%, transparent);
+}
+.github-view-progress [role="progressbar"] div { height: 4px; background: var(--status-running); }
+.github-view-progress[data-complete="true"] [role="progressbar"] div { background: var(--status-done); }
+.github-changes-tools:not([data-fit="full"]) .github-view-progress { display: none; }
+.github-changes-tools[data-fit="compact"] .github-range-toggle > span > span { display: none; }
+.github-changes-tools[data-fit="compact"] .github-range-toggle { flex: 0 1 auto; min-width: 0; }
+.github-range-toggle > span { text-overflow: ellipsis; overflow: hidden; }
+
+.github-range-menu { left: 8px; }
+.github-range-menu header { flex-wrap: wrap; }
+.github-range-menu header small { margin-left: auto; }
+.github-range-menu button {
+  display: block;
+  width: 100%;
+  padding: 7px 12px;
+  text-align: left;
+  user-select: none;
+}
+.github-range-menu button:hover:enabled { background: var(--hover); }
+.github-range-menu button[aria-pressed="true"] { background: light-dark(#ddf4ff, #163354); }
+.github-range-menu button[data-anchor="true"] { background: light-dark(#0969da, #1f6feb); color: white; }
+.github-range-menu button[data-preview="true"] { background: light-dark(#fff8c5, #544515); color: var(--text); }
+.github-range-menu small {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.github-range-menu button[data-anchor="true"] small, .github-range-menu button[data-preview="true"] small { color: inherit; }
+.github-range-menu strong { font-weight: 500; }
+.github-range-commit > span { display: flex; align-items: baseline; gap: 8px; justify-content: space-between; }
+.github-range-commit strong, .github-range-commit small span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.github-range-commit time, .github-range-commit code { flex: none; font-size: 11px; }

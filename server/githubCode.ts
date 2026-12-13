@@ -1,20 +1,13 @@
 import {decodeCodeText} from '../shared/codeSource';
-import {githubHistoryBatchSize, githubPreviewLimit, type GitHubEntryCommit, type GitHubBranch, type GitHubCodeError, type GitHubCodeResult,
+import {githubHistoryBatchSize, githubPreviewLimit, type GitHubEntryCommit, type GitHubBranch,
   type GitHubCommit, type GitHubDirectory, type GitHubEntry} from '../shared/github';
-import {githubRequestError} from './githubApi';
+import {checkSha, githubRequestError, RequestError} from './githubApi';
 import type {GitHubAuth} from './githubAuth';
 import {isGitHubRepositoryName} from './githubRepository';
 import {getOpenPullCount, getPullCommits, getPullRequests} from './githubPullRequests';
 import type {PullFilter} from '../shared/githubPullRequests';
-
-class RequestError extends Error {
-  constructor(readonly code: GitHubCodeError) { super(code); }
-}
-
-function checkSha(value: string) {
-  if (typeof value !== 'string' || !/^[a-f0-9]{40}$/i.test(value)) throw new Error('Invalid SHA');
-  return value;
-}
+import {getChangedFiles, getPullFiles, getPullThreads, getPendingReview, setFileViewed, submitReview} from './githubChanges';
+import type {ChangeResult, FileComparison, ReviewInput} from '../shared/githubChanges';
 
 function retryTime(response: Response) {
   const delay = Number(response.headers.get('retry-after')) * 1000;
@@ -97,14 +90,15 @@ export class GitHubCode {
   private graphqlRetryAt = 0;
   private pendingQueries = new Map<string, Promise<unknown>>();
 
-  constructor(private auth: Pick<GitHubAuth, 'get' | 'graphql'>) {}
+  constructor(private auth: Pick<GitHubAuth, 'get' | 'graphql'> & {viewerLogin?: string}) {}
 
-  async run<T>(fullName: string, load: () => Promise<T>): Promise<GitHubCodeResult<T>> {
+  async run<T>(fullName: string, load: () => Promise<T>): Promise<ChangeResult<T>> {
     if (!isGitHubRepositoryName(fullName)) throw new Error('Invalid GitHub repository.');
     try {
       return {data: await load()};
     } catch (error) {
-      return {error: error instanceof RequestError ? error.code : 'offline'};
+      if (!(error instanceof RequestError)) return {error: 'offline'};
+      return {error: error.code, ...(error.detail && {message: error.detail}), ...(error.reason && {reason: error.reason})};
     }
   }
 
@@ -113,7 +107,7 @@ export class GitHubCode {
     const response = await this.auth.get('/repos/' + repo + path);
     const error = githubRequestError(response);
     if (error === 'limited') this.retryAt = retryTime(response);
-    if (error) throw new RequestError(error);
+    if (error) throw new RequestError(error, undefined, response.status === 404 ? 'notFound' : undefined);
     return response;
   }
 
@@ -154,6 +148,30 @@ export class GitHubCode {
     return getPullCommits(this.graphql, repo, number, after);
   }
 
+  pullFiles(repo: string, number: number) {
+    return getPullFiles(this.graphql, path => this.request(repo, path), repo, number, this.auth.viewerLogin);
+  }
+
+  changedFiles(repo: string, range: FileComparison) {
+    return getChangedFiles(path => this.request(repo, path), range);
+  }
+
+  pullThreads(repo: string, number: number) {
+    return getPullThreads(this.graphql, repo, number);
+  }
+
+  pendingReview(repo: string, number: number) {
+    return getPendingReview(this.graphql, repo, number, this.auth.viewerLogin);
+  }
+
+  setFileViewed(pullId: string, path: string, viewed: boolean) {
+    return setFileViewed(this.graphql, pullId, path, viewed);
+  }
+
+  submitReview(repo: string, number: number, input: ReviewInput) {
+    return submitReview(this.graphql, repo, number, this.auth.viewerLogin, input);
+  }
+
   private async requestGraphQL(query: string, variables: Record<string, string | number>) {
     if (Date.now() < this.graphqlRetryAt) throw new RequestError('limited');
     const response = await this.auth.graphql(query, variables);
@@ -165,11 +183,14 @@ export class GitHubCode {
       this.graphqlRetryAt = retryTime(response);
       throw new RequestError('limited');
     }
-    if (error) throw new RequestError(error);
-    if (errors.some(item => item.type === 'FORBIDDEN' || item.type === 'NOT_FOUND')) {
-      throw new RequestError('inaccessible');
+    const message = query.trimStart().startsWith('mutation ') ? errors[0]?.message ?? body?.message : undefined;
+    const detail = typeof message === 'string' ? message.slice(0, 500) : undefined;
+    if (error) throw new RequestError(error, detail, response.status === 404 ? 'notFound' : undefined);
+    if (errors.some(item => item.type === 'FORBIDDEN')) {
+      throw new RequestError('inaccessible', detail);
     }
-    if (errors.length || !body?.data) throw new RequestError('offline');
+    if (errors.some(item => item.type === 'NOT_FOUND')) throw new RequestError('inaccessible', detail, 'notFound');
+    if (errors.length || !body?.data) throw new RequestError('offline', detail);
     return body.data;
   }
 

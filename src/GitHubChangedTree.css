@@ -1,0 +1,86 @@
+.github-changed-tree {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  font-size: 12px;
+}
+
+.github-changed-filter {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  height: 29px;
+  margin: 8px 8px 5px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--muted);
+  cursor: text;
+}
+.github-changed-filter:focus-within { border-color: var(--status-running); }
+.github-changed-filter input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+}
+
+.github-changed-tree ul {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0 8px 8px;
+  overflow: auto;
+  list-style: none;
+}
+.github-changed-tree li {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 30px;
+  padding: 0 3px 0 6px;
+  border-radius: 4px;
+  content-visibility: auto;
+}
+.github-changed-tree li:hover { background: var(--hover); }
+.github-changed-tree li[data-active="true"] { background: var(--active); }
+.github-changed-name {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+}
+.github-changed-indent {
+  flex: none;
+  max-width: 40%;
+  height: 100%;
+  background: repeating-linear-gradient(to right, transparent 0 6px, var(--border) 6px 7px, transparent 7px 16px);
+}
+.github-changed-name[aria-expanded] .app-icon { color: var(--muted); }
+.github-changed-name .app-icon + .app-icon { margin-left: 5px; color: #54a5f8; }
+.github-changed-name[data-status] .app-icon { margin-left: 17px; }
+.github-changed-label {
+  margin-left: 7px;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.github-changed-name:is([data-status="ADDED"], [data-status="COPIED"]),
+.github-changed-tree .icon-button[data-viewed="VIEWED"] { color: var(--status-done); }
+.github-changed-name:is([data-status="MODIFIED"], [data-status="CHANGED"]),
+.github-changed-tree .icon-button[data-viewed="DISMISSED"] { color: var(--status-question); }
+.github-changed-name[data-status="DELETED"] { color: var(--status-error); }
+.github-changed-name[data-status="RENAMED"] { color: var(--status-running); }
+
+.github-changed-tree .icon-button { flex: none; width: 24px; height: 24px; padding: 0; }
+.github-changed-tree .icon-button:enabled:hover { background: color-mix(in srgb, var(--text) 10%, transparent); }
+.github-changed-tree .icon-button:disabled { background: none; color: var(--muted); }

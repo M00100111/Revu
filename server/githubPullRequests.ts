@@ -1,6 +1,6 @@
 import {pullCategories, pullSearch, type PullCommitPage, type PullFilter, type PullRequestItem, type PullRequestPage} from '../shared/githubPullRequests';
 
-type GraphQL = <T>(query: string, variables: Record<string, string | number>) => Promise<T>;
+export type GraphQL = <T>(query: string, variables: Record<string, string | number>) => Promise<T>;
 interface Count { totalCount: number }
 interface PullNode {
   number: number;
@@ -101,6 +101,7 @@ export async function getPullRequests(graphql: GraphQL, repo: string, filter: Pu
 
 interface CommitNode {
   oid: string;
+  parents: {nodes: {oid: string}[]};
   committedDate: string;
   messageHeadline: string;
   author: {name: string | null; user: PullNode['author']} | null;
@@ -118,11 +119,13 @@ interface PullDetailNode extends PullNode {
 }
 
 function commitItem({commit}: {commit: CommitNode}) {
+  const firstParent = commit.parents?.nodes[0]?.oid;
   if (!/^[a-f0-9]{40}$/i.test(commit.oid) || !Number.isFinite(Date.parse(commit.committedDate)) ||
+      (firstParent !== undefined && !/^[a-f0-9]{40}$/i.test(firstParent)) ||
       typeof commit.messageHeadline !== 'string') throw new Error('Invalid pull request commit');
   const user = commit.author?.user;
   return {
-    sha: commit.oid, date: commit.committedDate, message: commit.messageHeadline,
+    sha: commit.oid, firstParent, date: commit.committedDate, message: commit.messageHeadline,
     author: user?.login || commit.author?.name || 'Unknown',
     avatar: user?.avatarUrl?.startsWith('https://avatars.githubusercontent.com/') ? user.avatarUrl : undefined
   };
@@ -156,7 +159,10 @@ export async function getPullCommits(graphql: GraphQL, repo: string, number: num
           baseRefName baseRefOid headRefName headRefOid additions deletions changedFiles
           commits(first: 50, after: $after) {
             totalCount pageInfo { hasNextPage endCursor }
-            nodes { commit { oid committedDate messageHeadline author { name user { login avatarUrl(size: 40) } } } }
+            nodes { commit {
+              oid committedDate messageHeadline parents(first: 1) { nodes { oid } }
+              author { name user { login avatarUrl(size: 40) } }
+            } }
           }
         }
       }

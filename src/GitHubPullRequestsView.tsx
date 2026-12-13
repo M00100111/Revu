@@ -2,7 +2,7 @@ import {useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNod
 import {githubRefreshInterval, type GitHubCodeError, type GitHubRepository} from '../shared/github';
 import {pullCategories, pullListUrl, type PullCategory, type PullFilter, type PullRequestItem,
   type PullRequestPage} from '../shared/githubPullRequests';
-import {appendPullPage, pullList, pullSession, type PullSession} from './githubPullSession';
+import {appendPullPage, clearPullDetails, pullList, pullSession, type PullSession} from './githubPullSession';
 import Icon, {type IconName} from './Icon';
 import ProjectDropdown from './ProjectDropdown';
 import {usePanelWindow} from './PanelPortal';
@@ -96,7 +96,7 @@ function PullListView({repository, login, session, filter, change, renderActions
         if ('error' in result) {
           if (result.error === 'inaccessible') {
             for (const list of session.lists.values()) list.data = undefined;
-            for (const detail of session.details.values()) detail.data = undefined;
+            clearPullDetails(session);
             onOpenCount(0);
             setData(undefined);
           }

@@ -1,4 +1,5 @@
 import type {GitHubAuthApi} from './githubAuth';
+import type {GitHubChangesApi} from './githubChanges';
 import type {PullCommitPage, PullFilter, PullRequestPage} from './githubPullRequests';
 
 export interface GitHubRemote {
@@ -23,6 +24,7 @@ export type GitHubRepositoryResult =
 export interface GitHubBranch { name: string; sha: string }
 export interface GitHubCommit {
   sha: string;
+  firstParent?: string;
   author: string;
   avatar?: string;
   message: string;
@@ -53,7 +55,7 @@ export type GitHubEntryCommit = Pick<GitHubCommit, 'message' | 'date'>;
 export type GitHubCodeError = 'inaccessible' | 'offline' | 'limited' | 'binary' | 'large' | 'encoding' | 'truncated';
 export type GitHubCodeResult<T> = {data: T} | {error: GitHubCodeError};
 
-export interface GitHubApi extends GitHubAuthApi {
+export interface GitHubApi extends GitHubAuthApi, GitHubChangesApi {
   remotes(projectId: string): Promise<GitHubRemote[] | null>;
   repository(fullName: string): Promise<GitHubRepositoryResult>;
   openPullCount(fullName: string): Promise<GitHubCodeResult<number>>;
@@ -63,7 +65,7 @@ export interface GitHubApi extends GitHubAuthApi {
   directory(fullName: string, sha: string, path: string): Promise<GitHubCodeResult<GitHubDirectory>>;
   entryCommits(fullName: string, sha: string, paths: string[]): Promise<GitHubCodeResult<(GitHubEntryCommit | null)[]>>;
   blob(fullName: string, sha: string): Promise<GitHubCodeResult<string>>;
-  manageAccess(): Promise<void>;
+  manageAccess(repo?: string): Promise<void>;
   onConfigChanged(listener: (projectId: string) => void): () => void;
 }
 
