@@ -63,6 +63,13 @@
   margin-left: auto;
 }
 .github-views button { display: flex; align-items: center; gap: 4px; padding: 0 7px; white-space: nowrap; }
+.github-detail-tab > span:last-child { display: none; }
+.github-toolbar[data-fit] > .project-dropdown { flex: none; max-width: 35%; }
+.github-toolbar[data-fit]:not([data-fit="full"]) .github-detail-tab > span:nth-last-child(2) { display: none; }
+.github-toolbar[data-fit]:not([data-fit="full"]) .github-detail-tab > span:last-child { display: inline; }
+.github-toolbar:is([data-fit="hide-visibility"], [data-fit="compact"]) .github-visibility { display: none; }
+.github-toolbar[data-fit="compact"] > .project-dropdown { flex-shrink: 1; }
+.github-toolbar[data-fit="compact"] .github-views .app-icon { display: none !important; }
 .github-page :is(.github-branch-bar, .github-pr-tools) { flex: none; gap: 0; }
 .github-page :is(.github-open, .github-refresh) { flex: none; height: 24px; width: 24px; padding: 0; }
 .git-toolbar:not(:has(.github-remote)) .github-open { margin-left: auto; }
@@ -78,8 +85,8 @@
 }
 .github-remote .project-dropdown-menu small { font-size: 11px; color: var(--muted); }
 @container (max-width: 345px) {
-  .github-visibility { display: none; }
+  .github-toolbar:not([data-fit]) .github-visibility { display: none; }
 }
 @container (max-width: 285px) {
-  .github-views .app-icon { display: none !important; }
+  .github-toolbar:not([data-fit]) .github-views .app-icon { display: none !important; }
 }

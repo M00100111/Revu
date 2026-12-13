@@ -1,3 +1,5 @@
+import type {GitHubCommit} from './github';
+
 export const pullCategories = {
   all: {label: 'All pull requests', qualifier: ''},
   authored: {label: 'Authored by me', qualifier: 'author'},
@@ -27,6 +29,33 @@ export interface PullRequestPage {
   open: number;
   closed: number;
   allOpen: number;
+}
+
+export interface PullDetail extends PullRequestItem {
+  base: string;
+  baseSha: string;
+  head: string;
+  headSha: string;
+  additions: number;
+  deletions: number;
+  changedFiles: number;
+  conversation?: number;
+  commitCount: number;
+  checks?: number;
+  allOpen: number;
+}
+
+export interface PullCommitPage {
+  detail: PullDetail;
+  commits: GitHubCommit[];
+  next: string | null;
+}
+
+export function diffBlocks(additions: number, deletions: number) {
+  const total = additions + deletions || 1;
+  const green = Math.floor(5 * additions / total);
+  const red = Math.floor(5 * deletions / total);
+  return Array.from({length: 5}, (_, i) => i < green ? 'added' : i < green + red ? 'deleted' : 'empty');
 }
 
 export function pullSearch({category, state}: PullFilter, login = '@me') {

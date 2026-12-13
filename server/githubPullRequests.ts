@@ -1,6 +1,6 @@
-import {pullCategories, pullSearch, type PullFilter, type PullRequestItem, type PullRequestPage} from '../shared/githubPullRequests';
+import {pullCategories, pullSearch, type PullCommitPage, type PullFilter, type PullRequestItem, type PullRequestPage} from '../shared/githubPullRequests';
 
-type GraphQL = <T>(query: string, variables: Record<string, string>) => Promise<T>;
+type GraphQL = <T>(query: string, variables: Record<string, string | number>) => Promise<T>;
 interface Count { totalCount: number }
 interface PullNode {
   number: number;
@@ -17,12 +17,14 @@ interface List extends Count {
 }
 
 const openCount = 'allOpen: pullRequests(first: 1, states: [OPEN]) { totalCount }';
+const pullFields = `
+  number title state isDraft authorAssociation totalCommentsCount
+  author { login avatarUrl(size: 40) }`;
 const rows = `
   pageInfo { hasNextPage endCursor }
   nodes {
     ... on PullRequest {
-      number title state isDraft authorAssociation totalCommentsCount
-      author { login avatarUrl(size: 40) }
+      ${pullFields}
     }
   }`;
 
@@ -94,5 +96,84 @@ export async function getPullRequests(graphql: GraphQL, repo: string, filter: Pu
     allOpen, open: count(open ? list : other), closed: count(open ? other : list),
     next: list.pageInfo.hasNextPage ? list.pageInfo.endCursor : null,
     items: list.nodes.map(item)
+  };
+}
+
+interface CommitNode {
+  oid: string;
+  committedDate: string;
+  messageHeadline: string;
+  author: {name: string | null; user: PullNode['author']} | null;
+}
+
+interface PullDetailNode extends PullNode {
+  baseRefName: string;
+  baseRefOid: string;
+  headRefName: string;
+  headRefOid: string;
+  additions: number;
+  deletions: number;
+  changedFiles: number;
+  commits: Count & {nodes: {commit: CommitNode}[]; pageInfo: List['pageInfo']};
+}
+
+function commitItem({commit}: {commit: CommitNode}) {
+  if (!/^[a-f0-9]{40}$/i.test(commit.oid) || !Number.isFinite(Date.parse(commit.committedDate)) ||
+      typeof commit.messageHeadline !== 'string') throw new Error('Invalid pull request commit');
+  const user = commit.author?.user;
+  return {
+    sha: commit.oid, date: commit.committedDate, message: commit.messageHeadline,
+    author: user?.login || commit.author?.name || 'Unknown',
+    avatar: user?.avatarUrl?.startsWith('https://avatars.githubusercontent.com/') ? user.avatarUrl : undefined
+  };
+}
+
+// Checks may require additional GitHub App permissions. A denied query must not hide the timeline.
+async function checkRuns(graphql: GraphQL, owner: string, name: string, number: number) {
+  type Rollup = {contexts: {checkRunCount: number}};
+  const data = await graphql<{repository: {pullRequest: {statusCheckRollup: Rollup | null}}}>(`
+    query PullChecks($owner: String!, $name: String!, $number: Int!) {
+      repository(owner: $owner, name: $name) {
+        pullRequest(number: $number) { statusCheckRollup { contexts(first: 1) { checkRunCount } } }
+      }
+    }`, {owner, name, number});
+  const rollup = data.repository.pullRequest.statusCheckRollup;
+  return rollup === null ? 0 : rollup.contexts.checkRunCount;
+}
+
+export async function getPullCommits(graphql: GraphQL, repo: string, number: number, after?: string): Promise<PullCommitPage> {
+  if (!Number.isSafeInteger(number) || number <= 0 || number > 2147483647 ||
+      (after !== undefined && typeof after !== 'string')) throw new Error('Invalid pull request query');
+  const [owner, name] = repo.split('/');
+  const variables = {owner, name, number, ...(after ? {after} : {})};
+  const checks = after ? undefined : checkRuns(graphql, owner, name, number).catch(() => undefined);
+  const {repository} = await graphql<{repository: {pullRequest: PullDetailNode; allOpen: Count}}>(`
+    query PullCommits($owner: String!, $name: String!, $number: Int!, $after: String) {
+      repository(owner: $owner, name: $name) {
+        ${openCount}
+        pullRequest(number: $number) {
+          ${pullFields}
+          baseRefName baseRefOid headRefName headRefOid additions deletions changedFiles
+          commits(first: 50, after: $after) {
+            totalCount pageInfo { hasNextPage endCursor }
+            nodes { commit { oid committedDate messageHeadline author { name user { login avatarUrl(size: 40) } } } }
+          }
+        }
+      }
+    }`, variables);
+  const pr = repository.pullRequest;
+  if (pr.number !== number || ![pr.baseRefOid, pr.headRefOid].every(sha => /^[a-f0-9]{40}$/i.test(sha))) {
+    throw new Error('Invalid pull request revision');
+  }
+  const {pageInfo, nodes} = pr.commits;
+  return {
+    detail: {
+      ...item(pr), base: pr.baseRefName, baseSha: pr.baseRefOid, head: pr.headRefName, headSha: pr.headRefOid,
+      additions: pr.additions, deletions: pr.deletions, changedFiles: pr.changedFiles,
+      conversation: pr.totalCommentsCount ?? undefined, checks: await checks,
+      commitCount: count(pr.commits), allOpen: count(repository.allOpen)
+    },
+    commits: nodes.map(commitItem),
+    next: pageInfo.hasNextPage ? pageInfo.endCursor : null
   };
 }

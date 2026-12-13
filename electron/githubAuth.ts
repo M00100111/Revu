@@ -51,8 +51,8 @@ export function attachGitHub(main: BrowserWindow, git: GitPageService, projectRo
     }
   });
   type Action = GitHubAuthAction | 'remotes' | 'repository' | 'manageAccess' | 'branches' | 'directory' | 'entryCommits' | 'blob'
-    | 'openPullCount' | 'pullRequests';
-  ipcMain.handle('revu:github', async (event, action: Action, value: string, arg?: string | PullFilter, path?: string | string[]) => {
+    | 'openPullCount' | 'pullRequests' | 'pullCommits';
+  ipcMain.handle('revu:github', async (event, action: Action, value: string, arg?: string | number | PullFilter, path?: string | string[]) => {
     if (event.sender !== main.webContents || event.senderFrame !== main.webContents.mainFrame) {
       throw new Error('Invalid GitHub request.');
     }
@@ -65,6 +65,9 @@ export function attachGitHub(main: BrowserWindow, git: GitPageService, projectRo
       }
       case 'repository': return getGitHubRepository(auth, value);
       case 'openPullCount': return api.run(value, () => api.openPullCount(value));
+      case 'pullCommits':
+        if (typeof arg !== 'number' || Array.isArray(path)) throw new Error('Invalid pull request.');
+        return api.run(value, () => api.pullCommits(value, arg, path));
       case 'pullRequests':
         if (!arg || typeof arg !== 'object' || Array.isArray(path)) throw new Error('Invalid pull request query.');
         return api.run(value, () => api.pullRequests(value, arg, path));

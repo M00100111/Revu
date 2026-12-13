@@ -4,7 +4,7 @@ import {githubHistoryBatchSize, githubPreviewLimit, type GitHubEntryCommit, type
 import {githubRequestError} from './githubApi';
 import type {GitHubAuth} from './githubAuth';
 import {isGitHubRepositoryName} from './githubRepository';
-import {getOpenPullCount, getPullRequests} from './githubPullRequests';
+import {getOpenPullCount, getPullCommits, getPullRequests} from './githubPullRequests';
 import type {PullFilter} from '../shared/githubPullRequests';
 
 class RequestError extends Error {
@@ -133,7 +133,7 @@ export class GitHubCode {
     })));
   }
 
-  private graphql = <T>(query: string, variables: Record<string, string>): Promise<T> => {
+  private graphql = <T>(query: string, variables: Record<string, string | number>): Promise<T> => {
     const key = JSON.stringify([query, variables]);
     const pending = this.pendingQueries.get(key);
     if (pending) return pending as Promise<T>;
@@ -150,7 +150,11 @@ export class GitHubCode {
     return getPullRequests(this.graphql, repo, filter, after);
   }
 
-  private async requestGraphQL(query: string, variables: Record<string, string>) {
+  pullCommits(repo: string, number: number, after?: string) {
+    return getPullCommits(this.graphql, repo, number, after);
+  }
+
+  private async requestGraphQL(query: string, variables: Record<string, string | number>) {
     if (Date.now() < this.graphqlRetryAt) throw new RequestError('limited');
     const response = await this.auth.graphql(query, variables);
     const error = githubRequestError(response);

@@ -1,5 +1,5 @@
 import type {GitHubAuthApi} from './githubAuth';
-import type {PullFilter, PullRequestPage} from './githubPullRequests';
+import type {PullCommitPage, PullFilter, PullRequestPage} from './githubPullRequests';
 
 export interface GitHubRemote {
   name: string;
@@ -58,6 +58,7 @@ export interface GitHubApi extends GitHubAuthApi {
   repository(fullName: string): Promise<GitHubRepositoryResult>;
   openPullCount(fullName: string): Promise<GitHubCodeResult<number>>;
   pullRequests(fullName: string, filter: PullFilter, after?: string): Promise<GitHubCodeResult<PullRequestPage>>;
+  pullCommits(fullName: string, number: number, after?: string): Promise<GitHubCodeResult<PullCommitPage>>;
   branches(fullName: string): Promise<GitHubCodeResult<GitHubBranch[]>>;
   directory(fullName: string, sha: string, path: string): Promise<GitHubCodeResult<GitHubDirectory>>;
   entryCommits(fullName: string, sha: string, paths: string[]): Promise<GitHubCodeResult<(GitHubEntryCommit | null)[]>>;

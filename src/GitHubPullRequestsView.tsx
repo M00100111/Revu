@@ -19,7 +19,7 @@ interface Props {
   projectRoot: string;
   repository: GitHubRepository;
   renderActions: (url: string) => ReactNode;
-  openUrl: (url: string) => void;
+  onSelect: (item: PullRequestItem) => void;
   onOpenCount: (count: number) => void;
   manageAccess: () => void;
 }
@@ -66,7 +66,7 @@ interface ListProps extends Props {
   change: (next: PullFilter) => void;
 }
 
-function PullListView({repository, login, session, filter, change, renderActions, openUrl, onOpenCount, manageAccess}: ListProps) {
+function PullListView({repository, login, session, filter, change, renderActions, onSelect, onOpenCount, manageAccess}: ListProps) {
   const panel = usePanelWindow();
   const root = useRef<HTMLDivElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
@@ -96,6 +96,7 @@ function PullListView({repository, login, session, filter, change, renderActions
         if ('error' in result) {
           if (result.error === 'inaccessible') {
             for (const list of session.lists.values()) list.data = undefined;
+            for (const detail of session.details.values()) detail.data = undefined;
             onOpenCount(0);
             setData(undefined);
           }
@@ -168,7 +169,7 @@ function PullListView({repository, login, session, filter, change, renderActions
       onScroll={event => { cache.scrollTop = event.currentTarget.scrollTop; }}>
       {data?.items.length ? <div className="github-table">
         {data.items.map(item => <PullRow item={item} key={item.number}
-          onOpen={() => openUrl(repository.htmlUrl + '/pull/' + item.number)}/>)}
+          onOpen={() => onSelect(item)}/>)}
         {data.next && <div ref={bottom} className="github-pr-more">{busy && 'Loading…'}</div>}
       </div> : !error && <p>{data ? 'No pull requests matched your search' : 'Loading pull requests…'}</p>}
     </div>

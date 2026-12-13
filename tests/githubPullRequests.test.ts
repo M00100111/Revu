@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {GitHubCode} from '../server/githubCode';
-import {pullListUrl, pullSearch, type PullCategory, type PullFilter} from '../shared/githubPullRequests';
-import {appendPullPage, clearPullSessions, pullList, pullSession} from '../src/githubPullSession';
+import {diffBlocks, pullListUrl, pullSearch, type PullCategory, type PullFilter} from '../shared/githubPullRequests';
+import {appendCommits, appendPullPage, clearPullSessions, pullDetail, pullList, pullSession, recentPull, rememberPull, sameHistory} from '../src/githubPullSession';
 
 const repo = 'owner/Repo';
 const open: PullFilter = {category: 'all', state: 'open'};
 const closed: PullFilter = {category: 'all', state: 'closed'};
-function api(graphql: (query: string, variables: Record<string, string>) => Promise<Response>) {
+function api(graphql: (query: string, variables: Record<string, string | number>) => Promise<Response>) {
   return new GitHubCode({get: async () => assert.fail('Unexpected REST request'), graphql});
 }
 const node = {
@@ -100,4 +100,88 @@ test('PR sessions isolate accounts, projects, remotes, categories and states, an
   assert.equal(merged.items[0].comments, 2);
   clearPullSessions();
   assert.deepEqual(pullSession('me', 'root', 1).filter, open);
+});
+
+const head = 'b'.repeat(40);
+const detail = {
+  ...node, headRefName: 'feature/测试', baseRefName: 'main', headRefOid: head, baseRefOid: 'a'.repeat(40),
+  changedFiles: 55, additions: 2772, deletions: 47,
+  commits: {totalCount: 51, pageInfo: list.pageInfo, nodes: [{commit: {
+    oid: head, messageHeadline: 'Fix', committedDate: '2026-12-10T20:00:00Z',
+    author: {name: 'Author', user: node.author}
+  }}]}
+};
+function pullResponse(pullRequest: unknown) {
+  return Response.json({data: {repository: {pullRequest, allOpen: {totalCount: 3}}}});
+}
+
+test('pull detail reads real counts, pages by cursor, preserves checks and deduplicates commits by SHA', async () => {
+  let checks = 0;
+  const requests = api(async (query, variables) => {
+    assert.equal(variables.number, 1);
+    if (query.includes('query PullChecks')) {
+      checks++;
+      return pullResponse({statusCheckRollup: {contexts: {checkRunCount: 8}}});
+    }
+    assert.match(query, /commits\(first: 50, after: \$after\)/);
+    if (!variables.after) return pullResponse(detail);
+    assert.equal(variables.after, 'cursor');
+    const commit = {...detail.commits.nodes[0].commit, oid: 'c'.repeat(40), author: {user: null, name: 'Anon'}};
+    return pullResponse({...detail, commits: {...detail.commits, nodes: [...detail.commits.nodes, {commit}]}});
+  });
+  const first = await requests.pullCommits(repo, 1);
+  assert.deepEqual([first.detail.head, first.detail.base, first.detail.changedFiles, first.detail.conversation,
+    first.detail.commitCount, first.detail.checks, first.detail.allOpen], ['feature/测试', 'main', 55, 0, 51, 8, 3]);
+  assert.equal(first.commits[0].avatar, node.author.avatarUrl);
+  const next = await requests.pullCommits(repo, 1, first.next!);
+  assert.equal(sameHistory(first, next), true);
+  assert.equal(sameHistory(first, {...next, detail: {...next.detail, baseSha: 'd'.repeat(40)}}), false);
+  assert.equal(sameHistory(first, {...next, detail: {...next.detail, headSha: 'd'.repeat(40)}}), false);
+  const merged = appendCommits(first, next);
+  assert.equal(merged.detail.checks, 8);
+  assert.equal(checks, 1);
+  assert.deepEqual(merged.commits.map(row => row.author), ['owner', 'Anon']);
+  assert.equal(merged.next, null);
+});
+
+test('checks permissions do not block commits, unknown counts stay hidden, invalid input is rejected', async () => {
+  let calls = 0;
+  const requests = api(async query => {
+    calls++;
+    if (query.includes('query PullChecks')) return Response.json({errors: [{type: 'FORBIDDEN'}]});
+    return pullResponse({...detail, totalCommentsCount: null});
+  });
+  const page = await requests.pullCommits(repo, 1);
+  assert.equal(page.detail.checks, undefined);
+  assert.equal(page.detail.conversation, undefined);
+  assert.equal(page.commits[0].sha, head);
+  for (const invalid of [-1, 0, 2.2, NaN]) await assert.rejects(requests.pullCommits(repo, invalid));
+  assert.equal(calls, 2);
+  const malformed = api(async () => pullResponse({...detail, headRefOid: 'not-a-sha'}));
+  await assert.rejects(malformed.pullCommits(repo, 1));
+});
+
+test('detail cache separates repositories and PR numbers, clearing on sign out', async () => {
+  const session = pullSession('me', 'a', 1);
+  const cache = pullDetail(session, 1);
+  const requests = api(async query => pullResponse(query.includes('query PullChecks') ? {statusCheckRollup: null} : detail));
+  cache.data = await requests.pullCommits(repo, 1);
+  cache.scrollTop = 127;
+  assert.equal(cache.data.detail.checks, 0);
+  assert.equal(pullDetail(session, 1).scrollTop, 127);
+  assert.equal(pullDetail(session, 2).data, undefined);
+  assert.equal(pullDetail(pullSession('me', 'a', 2), 1).scrollTop, 0);
+  rememberPull('repo', cache.data.detail);
+  assert.equal(recentPull('other'), undefined);
+  assert.equal(recentPull('repo')?.number, 1);
+  clearPullSessions();
+  assert.equal(recentPull('repo'), undefined);
+  assert.equal(pullDetail(pullSession('me', 'a', 1), 1).data, undefined);
+});
+
+test('diffstat shows five blocks, flooring each proportion independently', () => {
+  assert.deepEqual(diffBlocks(2772, 47), ['added', 'added', 'added', 'added', 'empty']);
+  assert.deepEqual(diffBlocks(1, 1), ['added', 'added', 'deleted', 'deleted', 'empty']);
+  assert.deepEqual(diffBlocks(0, 0), Array(5).fill('empty'));
+  assert.deepEqual(diffBlocks(0, 12), Array(5).fill('deleted'));
 });

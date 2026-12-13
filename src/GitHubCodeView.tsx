@@ -4,6 +4,7 @@ import {githubHistoryBatchSize, githubPreviewLimit, githubRefreshInterval, githu
   type GitHubEntry, type GitHubFile, type GitHubRepository} from '../shared/github';
 import Icon from './Icon';
 import ProjectDropdown from './ProjectDropdown';
+import CommitTime from './GitHubCommitTime';
 import {usePanelWindow} from './PanelPortal';
 import './GitHubCodeView.css';
 
@@ -28,18 +29,6 @@ const errors: Record<GitHubCodeError, string> = {
   encoding: 'This file is not valid UTF-8.',
   truncated: 'This directory is too large for GitHub to list.'
 };
-
-const timeFormat = new Intl.RelativeTimeFormat('en', {numeric: 'auto'});
-function CommitTime({date, now}: {date: string; now: number}) {
-  const time = Date.parse(date);
-  if (!Number.isFinite(time)) return null;
-  const age = Math.max(0, (now - time) / 1000);
-  const units = [['year', 31536000], ['month', 2592000], ['week', 604800], ['day', 86400], ['hour', 3600], ['minute', 60]] as const;
-  const unit = units.find(([, seconds]) => age >= seconds);
-  return <time dateTime={date} title={new Date(time).toLocaleString()}>
-    {unit ? timeFormat.format(-Math.floor(age / unit[1]), unit[0]) : 'just now'}
-  </time>;
-}
 
 function CommitHeader({commit, now}: {commit: GitHubCommit; now: number}) {
   const [failed, setFailed] = useState(false);
@@ -199,6 +188,8 @@ function Listing({scrollKey, repo, branch, directory, revision, onNavigate, onOp
 }
 
 interface ViewProps {
+  snapshotSha?: string;
+  onExitSnapshot: () => void;
   projectRoot: string;
   onOpenCount: (count: number) => void;
   repository: GitHubRepository;
@@ -207,34 +198,37 @@ interface ViewProps {
   onInaccessible: () => void;
 }
 
-export default function GitHubCodeView({projectRoot, repository, renderActions, onOpen, onInaccessible, onOpenCount}: ViewProps) {
+export default function GitHubCodeView({projectRoot, repository, renderActions, onOpen, onInaccessible, onOpenCount,
+  snapshotSha, onExitSnapshot}: ViewProps) {
   const repo = repository.fullName;
   const storageKey = 'revu-github-code:' + JSON.stringify([projectRoot, repository.id]);
   const [initial] = useState(() => readLocation(storageKey, repository.defaultBranch));
   const [branches, setBranches] = useState<GitHubBranch[]>([]);
   const [name, setName] = useState(initial.branch);
-  const [path, setPath] = useState(initial.path);
+  const [path, setPath] = useState(snapshotSha ? '' : initial.path);
   const [snapshot, setSnapshot] = useState<{sha: string; directory: GitHubDirectory}>();
   const [error, setError] = useState<GitHubCodeError>();
   const [refresh, setRefresh] = useState(0);
   const [refreshing, setRefreshing] = useState(true);
   const [revision, setRevision] = useState(0);
-  const branch = branches.find(item => item.name === name) ?? branches[0];
+  const branch = snapshotSha ? {name: snapshotSha.slice(0, 7), sha: snapshotSha}
+    : branches.find(item => item.name === name) ?? branches[0];
   const directory = snapshot && snapshot.sha === branch?.sha && snapshot.directory.path === path ? snapshot.directory : undefined;
   const inaccessible = useRef(onInaccessible);
   inaccessible.current = onInaccessible;
 
   useEffect(() => {
-    if (!branch || !directory) return;
+    if (snapshotSha || !branch || !directory) return;
     try {
       localStorage.setItem(storageKey, JSON.stringify({branch: branch.name, path: directory.path}));
     } catch { /* Browsing still works if storage is full. */ }
-  }, [storageKey, branch?.name, directory?.path]);
+  }, [storageKey, snapshotSha, branch?.name, directory?.path]);
 
   useEffect(() => {
+    if (snapshotSha) return;
     const timer = setInterval(() => setRefresh(value => value + 1), githubRefreshInterval);
     return () => clearInterval(timer);
-  }, []);
+  }, [snapshotSha]);
 
   // A missing PR permission must not prevent browsing code.
   useEffect(() => {
@@ -260,11 +254,11 @@ export default function GitHubCodeView({projectRoot, repository, renderActions, 
       setBranches(sortGitHubBranches(list, repository.defaultBranch));
       setName(previous => list.some(b => b.name === previous) ? previous
         : list.find(b => b.name === repository.defaultBranch)?.name ?? list[0]?.name ?? repository.defaultBranch);
-      setRevision(value => value + 1);
+      if (!snapshotSha) setRevision(value => value + 1);
     }).catch(() => { if (active) setError('offline'); })
       .finally(() => { if (active) setRefreshing(false); });
     return () => { active = false; };
-  }, [repo, repository.defaultBranch, refresh]);
+  }, [repo, repository.defaultBranch, refresh, snapshotSha]);
 
   useEffect(() => {
     if (!branch) return;
@@ -290,22 +284,35 @@ export default function GitHubCodeView({projectRoot, repository, renderActions, 
 
   const parts = path ? path.split('/') : [];
   const busy = refreshing || (!!branch && !directory && !error);
+  const refreshLabel = snapshotSha ? 'Switch to default branch and refresh' : 'Refresh';
+  function refreshCode() {
+    if (snapshotSha) {
+      // Wait for the fresh branch tip before resolving the snapshot's current path.
+      setBranches([]);
+      setName(repository.defaultBranch);
+      onExitSnapshot();
+    }
+    setRefresh(value => value + 1);
+  }
+
   return <>
     <div className="git-toolbar github-branch-bar">
       {branch && <>
         <ProjectDropdown projects={branches.map(item => ({
           id: item.name, name: item.name, badge: item.name === repository.defaultBranch ? 'Default' : undefined
         }))}
-          value={branch.name} allowAll={false} label="GitHub branch" icon="githubBranch"
-          onChange={setName}/>
+          value={snapshotSha ? '' : branch.name} allowAll={false} label="GitHub branch"
+          icon={snapshotSha ? 'prCommits' : 'githubBranch'} title={snapshotSha}
+          displayName={snapshotSha ? branch.name : undefined}
+          onChange={next => { setName(next); if (snapshotSha) onExitSnapshot(); }}/>
         <span className="github-branch-count" title={branches.length + ' branches'}>
           <Icon name="githubBranch" size={14}/>{branches.length}
           <span>{branches.length === 1 ? 'Branch' : 'Branches'}</span>
         </span>
       </>}
-      {renderActions(githubTreeUrl(repository, branch?.name, path))}
-      <button className="icon-button github-refresh" title="Refresh" aria-label="Refresh" disabled={busy}
-        onClick={() => setRefresh(value => value + 1)}><Icon name="githubRefresh" size={16}/></button>
+      {renderActions(githubTreeUrl(repository, snapshotSha ?? branch?.name, path))}
+      <button className="icon-button github-refresh" title={refreshLabel} aria-label={refreshLabel} disabled={busy}
+        onClick={refreshCode}><Icon name="githubRefresh" size={16}/></button>
     </div>
     {error && <div className="github-code-notice" role="alert">{errors[error]}</div>}
     {branch && <nav className="github-breadcrumb" aria-label="Repository path">
@@ -316,7 +323,7 @@ export default function GitHubCodeView({projectRoot, repository, renderActions, 
     </nav>}
     {branch && directory
       ? <Listing key={JSON.stringify([branch.name, branch.sha, directory.path])} repo={repo} branch={branch}
-          scrollKey={JSON.stringify([storageKey, branch.name, directory.path])}
+          scrollKey={JSON.stringify([storageKey, snapshotSha ? {snapshotSha} : branch.name, directory.path])}
           directory={directory} revision={revision} onOpen={onOpen} onNavigate={navigate} onInaccessible={onInaccessible}/>
       : !error && <p className="sidebar-empty">{!refreshing && !branches.length ? 'This repository is empty' : 'Loading code…'}</p>}
   </>;

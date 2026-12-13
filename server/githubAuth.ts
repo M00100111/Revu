@@ -61,7 +61,7 @@ export class GitHubAuth {
     return this.apiRequest(path);
   }
 
-  graphql(query: string, variables: Record<string, string>) {
+  graphql(query: string, variables: Record<string, string | number>) {
     return this.apiRequest('/graphql', JSON.stringify({query, variables}));
   }
 

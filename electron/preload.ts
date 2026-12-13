@@ -75,6 +75,7 @@ const github:GitHubApi={
   repository:fullName=>ipcRenderer.invoke('revu:github','repository',fullName),
   openPullCount:name=>ipcRenderer.invoke('revu:github','openPullCount',name),
   pullRequests:(name,filter,after)=>ipcRenderer.invoke('revu:github','pullRequests',name,filter,after),
+  pullCommits:(name,number,after)=>ipcRenderer.invoke('revu:github','pullCommits',name,number,after),
   branches:name=>ipcRenderer.invoke('revu:github','branches',name),
   directory:(name,sha,path)=>ipcRenderer.invoke('revu:github','directory',name,sha,path),
   entryCommits:(name,sha,paths)=>ipcRenderer.invoke('revu:github','entryCommits',name,sha,paths),

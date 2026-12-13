@@ -1,0 +1,95 @@
+.github-detail-tools > .project-dropdown { flex: none; max-width: calc(100% - 80px); }
+.github-detail-tools > .project-dropdown > button {
+  height: 26px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+.github-detail-tools > .project-dropdown > button:hover { background: var(--hover); }
+.github-detail-tools > .project-dropdown .project-dropdown-menu button { display: flex; align-items: center; gap: 8px; }
+.github-detail-tools .project-dropdown-badge {
+  background: color-mix(in srgb, currentColor 13%, transparent);
+  padding: 0 5px;
+  border-radius: 10px;
+  line-height: 14px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.github-detail-tools .github-remote { margin-left: auto; }
+.github-detail-header {
+  flex: none;
+  padding: 10px 12px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+  max-height: 40%;
+  overflow: auto;
+}
+.github-detail-heading, .github-detail-meta, .github-detail-author, .github-detail-branches,
+.github-detail-state, .github-diffstat, .github-diffstat > span:last-child { display: flex; align-items: center; }
+.github-detail-heading { gap: 8px; justify-content: space-between; flex-wrap: wrap; }
+.github-detail-heading strong { font-size: 14px; line-height: 1.4; flex: 1 1 70px; min-width: 0; }
+.github-detail-heading strong span { color: var(--muted); font-weight: 400; white-space: nowrap; }
+.github-detail-meta { gap: 6px; margin-top: 7px; font-size: 11px; white-space: nowrap; overflow: clip; }
+.github-detail-meta > * { flex: none; }
+.github-detail-meta:is([data-fit="branches"], [data-fit="status"]) .github-detail-author,
+.github-detail-meta[data-fit="status"] .github-detail-branches { display: none; }
+.github-detail-state { flex: none; gap: 4px; padding: 3px 8px; border-radius: 12px; color: white; font-weight: 600; }
+.github-detail-state[data-status="Open"] { background: #1a7f37; }
+.github-detail-state[data-status="Closed"] { background: #cf222e; }
+.github-detail-state[data-status="Merged"] { background: #8250df; }
+.github-detail-state[data-status="Draft"] { background: #656d76; }
+.github-detail-author { gap: 4px; font-weight: 500; }
+.github-detail-author img, .github-commit-author img { border-radius: 50%; flex: none; }
+.github-detail-branches { gap: 5px; color: var(--muted); }
+.github-detail-branches button {
+  padding: 2px 5px;
+  border-radius: 5px;
+  color: light-dark(#0969da, #79c0ff);
+  background: light-dark(#ddf4ff, #1b3451);
+  font: 11px monospace;
+  user-select: none;
+}
+.github-detail-branches button[data-copied="true"] {
+  color: light-dark(#116329, #7ee787);
+  background: light-dark(#dafbe1, #173d26);
+}
+.github-diffstat { flex: none; gap: 5px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.github-diffstat > span:first-child, .github-diffstat i[data-kind="added"] { color: light-dark(#1a7f37, #3fb950); }
+.github-diffstat > span:nth-child(2), .github-diffstat i[data-kind="deleted"] { color: light-dark(#cf222e, #f85149); }
+.github-diffstat > span:last-child { gap: 2px; }
+.github-diffstat i { width: 8px; height: 8px; border-radius: 2px; background: currentColor; }
+.github-diffstat i[data-kind="empty"] { background: var(--hover); border: 1px solid var(--border); }
+
+.github-commit-list { flex: 1; min-height: 0; overflow: auto; padding: 10px 8px; font-size: 12px; }
+.github-timeline { margin-left: 9px; border-left: 1px solid var(--border); padding-left: 15px; }
+.github-timeline section + section { margin-top: 12px; }
+.github-commit-day { position: relative; color: var(--muted); line-height: 20px; margin-bottom: 6px; }
+.github-commit-day .app-icon { position: absolute; left: -23px; top: 2px; }
+.github-commit-day::before { content: ''; position: absolute; left: -17px; width: 3px; height: 20px; background: var(--panel); }
+.github-commit-group { border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--bg); }
+.github-commit-row { display: flex; align-items: center; padding: 8px 6px 8px 10px; gap: 2px; }
+.github-commit-row + .github-commit-row { border-top: 1px solid var(--border); }
+.github-commit-row:hover { background: var(--hover); }
+.github-commit-row .icon-button { width: 24px; height: 24px; padding: 0; flex: none; }
+.github-commit-row .icon-button:hover { background: var(--active); }
+.github-commit-body { flex: 1; min-width: 0; margin-right: 4px; }
+.github-commit-title, .github-commit-login {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--text);
+}
+.github-commit-title { display: block; max-width: 100%; text-align: left; padding: 0; line-height: 18px; }
+.github-commit-sha { flex: none; color: var(--muted); padding: 3px; font: 11px var(--editor-font-family); }
+.github-commit-title:hover, .github-commit-sha:hover { text-decoration: underline; color: light-dark(#0969da, #79c0ff); }
+.github-commit-author { display: flex; align-items: center; gap: 4px; margin-top: 4px; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.github-commit-login { font-weight: 500; }
+@container (max-width: 370px) {
+  .github-commit-sha, .github-diffstat > span:last-child { display: none; }
+}
+@container (max-width: 310px) {
+  .github-commit-verb { display: none; }
+}

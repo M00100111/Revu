@@ -97,7 +97,7 @@ test('GraphQL groups 20 histories, passes paths as variables, and shares overlap
   const api = new GitHubCode({
     get: async () => assert.fail('Unexpected REST request'),
     graphql: async (query, variables) => {
-      const paths = Object.keys(variables).filter(key => key.startsWith('path')).map(key => variables[key]);
+      const paths = Object.keys(variables).filter(key => key.startsWith('path')).map(key => String(variables[key]));
       calls.push(paths);
       assert.equal(variables.owner, 'owner');
       assert.match(query, /object\(oid: \$sha\)/);
