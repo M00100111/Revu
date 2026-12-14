@@ -289,6 +289,13 @@ async function checkGitPage(win) {
   });
   assert.ok(Math.abs(footerLayout.commandGap) < 1 && Math.abs(footerLayout.statusGap) < 1, 'last command and status fill the footer to the right');
   assert.equal(footerLayout.branchScrollbar, '6px');
+  for (const selector of ['.project-tabs', '.tab-bar .tabs']) {
+    assert.ok(await evaluate(win, css => {
+      const tabs = document.querySelector(css);
+      const scrollbar = getComputedStyle(tabs, '::-webkit-scrollbar');
+      return getComputedStyle(tabs).scrollbarWidth === 'auto' && scrollbar.height === '6px' && scrollbar.width === '6px';
+    }, selector), selector + ' uses the shared scrollbars');
+  }
   assert.equal(footerLayout.activityIcon, 24);
   await click(win, '.git-last-command');
   await until(() => has(win, '.git-command-popover'), 'command output');
@@ -776,12 +783,30 @@ async function checkBranchesAndPush(win) {
   await menu(localRow(original), 'Checkout');
   const nameField='input[aria-label="New branch name"]';
   await until(() => has(win,nameField), 'editable branch name');
-  const fieldWidth=()=>evaluate(win,css=>document.querySelector(css).getBoundingClientRect().width,nameField);
-  const shortWidth=await fieldWidth();
-  await input(win,'New branch name','a'.repeat(40));
-  const cappedWidth=await fieldWidth();
+  const initialWidth=await evaluate(win,css=>{
+    const field=document.querySelector(css);
+    const command=field.parentElement;
+    const [prefix,source]=command.querySelectorAll('code');
+    const gap=parseFloat(getComputedStyle(command).columnGap);
+    const remaining=command.clientWidth-prefix.offsetWidth-source.offsetWidth-2*gap;
+    if(Math.abs(field.offsetWidth-remaining)>2)throw new Error('Checkout input should fill the remaining command width');
+    return field.offsetWidth;
+  },nameField);
   await input(win,'New branch name','a'.repeat(80));
-  assert.ok(cappedWidth>shortWidth && Math.abs(await fieldWidth()-cappedWidth)<1,'branch name field grows to its cap');
+  assert.ok(await evaluate(win,(css,width)=>{
+    const field=document.querySelector(css);
+    return field.offsetWidth===width && field.scrollWidth>field.clientWidth && field.parentElement.scrollWidth===field.parentElement.clientWidth;
+  },nameField,initialWidth),'long names scroll inside the input without widening the command');
+  assert.ok(await evaluate(win,css=>{
+    const field=document.querySelector(css);
+    const command=field.parentElement,source=field.nextElementSibling;
+    const original=source.textContent;
+    try {
+      source.textContent='feature/'+'long-source-'.repeat(12);
+      // Chromium includes the horizontal scrollbar in a fieldset's clientHeight.
+      return command.scrollHeight===field.offsetHeight && command.scrollWidth>command.clientWidth;
+    } finally {source.textContent=original;}
+  },nameField),'a long checkout source stays on one horizontally scrollable line');
   assert.ok(await evaluate(win,()=>{
     const style=getComputedStyle(document.querySelector('.git-branch-command'));
     return style.backgroundColor==='rgba(0, 0, 0, 0)' && style.borderTopWidth==='0px' && style.paddingLeft==='0px';

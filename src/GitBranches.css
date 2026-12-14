@@ -73,6 +73,8 @@
   color: var(--text);
   font: 11px var(--editor-font-family);
 }
+.git-branch-command[data-action="checkout"] { flex-wrap: nowrap; white-space: nowrap; overflow-x: auto; }
+.git-dialog .git-branch-command[data-action="checkout"] input { flex: 1; field-sizing: fixed; max-width: none; }
 .git-upstream-inputs { display: inline-flex; gap: 3px; max-width: 100%; align-items: center; }
 .git-branch-dialog-body .git-error { padding: 8px 0 0; }
 .git-branch-mode { display: flex; align-items: center; gap: 8px; margin-right: auto; font-size: 12px; }

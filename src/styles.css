@@ -91,7 +91,7 @@ kbd { font: inherit; border: 1px solid var(--border); border-radius: 3px; paddin
 .tab-bar { min-height: 39px; display: flex; align-items: flex-start; flex-shrink: 0; border-bottom: 1px solid var(--border); background: var(--panel); }
 .tab-bar.under-window-controls { padding-right: 116px; }
 .app.agent-open .tab-bar.under-window-controls { padding-right: 0; }
-.tabs { display: flex; min-width: 0; min-height: 38px; overflow-x: auto; overflow-y: hidden; flex: 1; scrollbar-width: thin; }
+.tabs { display: flex; min-width: 0; min-height: 38px; overflow-x: auto; overflow-y: hidden; flex: 1; }
 .tab-bar.wrapped .tabs { flex-wrap: wrap; overflow-x: hidden; align-content: flex-start; }
 .tab-bar.limited .tabs { max-height: 152px; overflow-y: auto; }
 .tab-bar.all .tabs { max-height: none; overflow-y: visible; }
@@ -117,7 +117,7 @@ kbd { font: inherit; border: 1px solid var(--border); border-radius: 3px; paddin
 @media (max-width: 760px) { .explorer { width: 250px; } }
 .project-bar { display: flex; height: 39px; flex-shrink: 0; padding-right: 116px; background: var(--panel); border-bottom: 1px solid var(--border); }
 .app.agent-open .project-bar { padding-right: 0; }
-.project-tabs { display: flex; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+.project-tabs { display: flex; flex: 1; min-width: 0; overflow-x: auto; }
 .project-tab { display: flex; align-items: center; gap: 8px; flex-shrink: 0; max-width: 240px; padding: 0 17px; border-right: 1px solid var(--border); color: var(--muted); font-size: 12px; }
 .project-tab > span:not(.dirty-dot) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-tab .dirty-dot { flex-shrink: 0; }

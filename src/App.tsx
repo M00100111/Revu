@@ -13,6 +13,7 @@ import {moveFileSidebarItem,reconcileFileSidebarOrder} from './fileSidebarOrder'
 
 import Icon from './Icon';
 import Sidebar, { type Panel } from './Sidebar';
+import ScrollbarScope from './ScrollbarScope';
 import TabBar, { type EditorTabItem, type TabContextAction } from './TabBar';
 import ReviewDashboard from './ReviewDashboard';
 import GitPage from './GitPage';
@@ -281,8 +282,8 @@ export default function App(){
     else localStorage.removeItem('revu-git-project');
     setGitProjectRoot(root);
   },[projectsLoaded,selectedGitProject?.root]);
-  function selectGitProject(id:string){
-    const project=projects.find(item=>item.id===id);
+  function selectGitProject(target:string|Project){
+    const project=typeof target==='string'?projects.find(item=>item.id===target):workspace.adoptProject(target);
     if(project)setGitProjectRoot(project.root);
   }
   const snapshots=useMemo(()=>toolDocuments.flatMap(document=>document.snapshotFile?[document.snapshotFile]:[]),[toolDocuments]);
@@ -899,7 +900,7 @@ export default function App(){
       onResetThemeColors={()=>{setLightThemeColor('#FFFFFF');setDarkThemeColor('#191919');}}
       onShowThemeSwitcherChange={setShowThemeSwitcher}/>:<>
     <main className="main">
-      {(projects.length>0||toolDocuments.length>0)&&<>
+      {(projects.length>0||toolDocuments.length>0)&&<ScrollbarScope>
         {showProjectBar&&<div className="project-bar"><div className="project-tabs" aria-label="Project tabs">
           {displayProjects.map(project=><button key={project.id} className={'project-tab '+(!otherSelected&&project.id===projectId?'active':'')}
             aria-pressed={!otherSelected&&project.id===projectId} onClick={()=>selectProject(project.id)} onDoubleClick={()=>toggleEditorTarget('project:'+project.id,project)} onContextMenu={event=>void projectMenu(event,project)}>
@@ -920,7 +921,7 @@ export default function App(){
           mixed={mixed} overflowMode={fileTabOverflow} expansion={fileTabExpansion}
           onExpansionChange={setFileTabExpansion}
           underWindowControls={!showProjectBar}/>
-      </>}
+      </ScrollbarScope>}
       {activeFile?<>
         <div className="breadcrumb"><span>{activeFile.project.name}</span><span>/</span><span>{activeFile.path}</span></div>
         {(activeFile.reason||activeFile.diffError)&&<div className="review-warning">{activeFile.reason||activeFile.diffError}</div>}

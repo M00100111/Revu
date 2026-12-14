@@ -26,7 +26,7 @@ export default function GitBranchDialog({action,branches,busy,error,onChange,onC
 
   return <GitDialog title={titles[action.type]} size={action.type==='delete'||action.type==='deleteRemote'?'compact':'form'} busy={busy} onClose={onClose}>
     <div className="git-branch-dialog-body">
-      <fieldset className="git-branch-command" aria-label="Command preview" disabled={busy}>
+      <fieldset className="git-branch-command" data-action={action.type} aria-label="Command preview" disabled={busy}>
         {action.type==='checkout'&&<><code>git checkout -b</code>{editName}<code>{readonlyArg(args[args.length-1])}</code></>}
         {action.type==='rename'&&<><code>{formatGitCommand(args.slice(0,-1))}</code>{editName}</>}
         {action.type==='upstream'&&<><code>git branch --set-upstream-to=</code>

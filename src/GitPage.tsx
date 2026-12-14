@@ -31,7 +31,7 @@ type Notice=(level:'info'|'warning'|'error',message:string,action?:NotificationA
 interface GitPageProps {
   projects:Project[];
   projectId:string|null;
-  onProjectChange:(id:string)=>void;
+  onProjectChange:(target:string|Project)=>void;
   width:number;
   onResize:(width:number)=>void;
   detailWidths:Record<GitView,number>;
@@ -243,7 +243,7 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
       {root && projectId && <>
         {branchError && <p className="git-error" role="alert">{branchError} <button onClick={refresh}>Retry</button></p>}
         {branches && <GitBranches projectId={projectId} branches={branches} onChanged={refresh}
-          onWorktree={setWorktreeSource} onOpenWorktree={onOpenWorktree}
+          onWorktree={setWorktreeSource} onOpenWorktree={onOpenWorktree} onProjectChange={onProjectChange}
           onSwitched={()=>openTab('Status')} onPush={()=>setPushOpen(true)} onIntegration={setIntegration} notify={notify}/>}
       </>}
       {root && projectId && <GitCommandHistory key={root} projectId={projectId} root={root} limit={commandHistoryLimit}/>}

@@ -15,6 +15,7 @@ interface Props {
   onIntegration:(action:GitIntegrationDialogAction)=>void;
   onWorktree:(branch:Branch)=>void;
   onOpenWorktree:(project:Project)=>void;
+  onProjectChange:(project:Project)=>void;
   notify:(level:'info'|'warning'|'error',message:string)=>void;
 }
 interface TreeNode {label:string; path:string; branch?:Branch; children:Map<string,TreeNode>}
@@ -39,7 +40,7 @@ const primaryRank=(node:TreeNode)=>node.branch&&node.path==='main'?0:node.branch
 const fullName=(branch:Branch)=>'remote' in branch?branch.remote+'/'+branch.name:branch.name;
 type MenuAction='Open'|'Switch'|'Checkout'|'Worktree'|'Merge'|'Rebase'|'Pull'|'Push'|'Upstream'|'Pin'|'Unpin'|'Copy'|'Rename'|'Delete';
 
-export default function GitBranches({projectId,branches,onChanged,onSwitched,onPush,onIntegration,onWorktree,onOpenWorktree,notify}:Props){
+export default function GitBranches({projectId,branches,onChanged,onSwitched,onPush,onIntegration,onWorktree,onOpenWorktree,onProjectChange,notify}:Props){
   const [folded,setFolded]=useState<Set<string>>(()=>new Set());
   const [selectedRemote,setSelectedRemote]=useState('');
   const [menuRow,setMenuRow]=useState<{key:string}|null>(null);
@@ -84,14 +85,16 @@ export default function GitBranches({projectId,branches,onChanged,onSwitched,onP
     type:'checkout',from:branch.name,name:'remote' in branch?branch.name:'',
     ...('remote' in branch?{remote:branch.remote}:{}),
   });
-  async function openTree(name:string,path:string,onlyIfOpen:boolean){
+  async function openTree(name:string,path:string,mode:'activate'|'confirm'|'openInFiles'){
     if(running.current)return;
     running.current=true;setBusy(true);
     try{
-      const project=await window.revu.git.openBranchWorktree(projectId,name,path,onlyIfOpen);
+      const project=await window.revu.git.openBranchWorktree(projectId,name,path,mode==='activate');
       if(!mounted.current)return;
-      if(project){setOpenTarget(null);onOpenWorktree(project);}
-      else setOpenTarget({name,path});
+      if(!project){setOpenTarget({name,path});return;}
+      setOpenTarget(null);
+      if(mode==='openInFiles')onOpenWorktree(project);
+      else onProjectChange(project);
     }catch(issue){
       if(mounted.current){
         setOpenTarget(null);
@@ -104,7 +107,7 @@ export default function GitBranches({projectId,branches,onChanged,onSwitched,onP
   function activate(branch:Branch){
     if(running.current)return;
     if('remote' in branch)openDialog(checkout(branch));
-    else if(branch.worktree)void openTree(branch.name,branch.worktree.path,true);
+    else if(branch.worktree)void openTree(branch.name,branch.worktree.path,'activate');
     else if(branch.name!==branches.current)void execute({type:'switch',name:branch.name});
   }
   async function openMenu(event:MouseEvent,branch:Branch,key:string){
@@ -138,7 +141,7 @@ export default function GitBranches({projectId,branches,onChanged,onSwitched,onP
     if(mounted.current && rowForMenu)setMenuRow(current=>current===rowForMenu?null:current);
     if(!mounted.current||running.current)return;
     switch(choice){
-      case 'Open':if(tree)void openTree(name,tree.path,false);break;
+      case 'Open':if(tree)void openTree(name,tree.path,'openInFiles');break;
       case 'Switch':activate(branch);break;
       case 'Checkout':openDialog(source);break;
       case 'Worktree':onWorktree(branch);break;
@@ -217,7 +220,7 @@ export default function GitBranches({projectId,branches,onChanged,onSwitched,onP
         <div className="git-worktree-field"><span>Branch</span><code>{openTarget.name}</code></div>
         <div className="git-worktree-field"><span>Path</span><code>{openTarget.path}</code></div>
       </div>
-      <footer><button className="agent-primary" disabled={busy} onClick={()=>void openTree(openTarget.name,openTarget.path,false)}>Open</button></footer>
+      <footer><button className="agent-primary" disabled={busy} onClick={()=>void openTree(openTarget.name,openTarget.path,'confirm')}>Open</button></footer>
     </GitDialog>}
   </nav>;
 }

@@ -41,6 +41,7 @@ git('branch',draft);
 git('config','branch.'+draft+'.revuPinned','true');
 git('remote','add','origin',root);
 git('update-ref','refs/remotes/origin/main',git('rev-parse','HEAD'));
+writeFileSync(join(root,'editor.txt'),'Keep this file active.');
 writeFileSync(openFolders,JSON.stringify([root,linked,join(linked,'client'),stale,join(review,'client')]));
 // Simulate external moves while Revu is closed, including a previously open File project.
 renameSync(stale,repaired);
@@ -96,6 +97,9 @@ async function run(win) {
       return await selectedGitProject()===basename(path) && paths.length===1 && normalize(paths[0])===path;
     },'Git project and Current marker both point to '+path);
   }
+  await click('.tree-row[title="editor.txt"]');
+  const activeFile=()=>evaluate(()=>document.querySelector('.tab.active .tab-select')?.textContent.trim());
+  await until(async()=>await activeFile()==='editor.txt','file open in main editor');
   await click('.activity-button[aria-label="Git"]');
   const branchRow=(area,name)=>'section[aria-label="'+area+'"] [data-branch="'+name+'"]';
   const doubleClick=async selector=>until(()=>evaluate(css=>{
@@ -126,20 +130,25 @@ async function run(win) {
   await until(()=>evaluate((css,path)=>document.querySelector(css)?.textContent.includes(path),openConfirmation,review),'subproject alone requires confirmation');
   assert.equal(projectOpen(review),false);
   await click(openConfirmation+' button','Open');
-  async function returnFromFile(path){
-    await until(()=>evaluate(()=>!document.querySelector('aside[aria-label="Git"]')),'File activated');
-    await until(()=>evaluate(name=>document.querySelector('.project-tab[aria-pressed="true"]')?.textContent.trim()===name,basename(path)),'target File project activated');
+  async function assertGitSelection(path,branch){
+    await until(()=>evaluate(row=>document.querySelector(row)?.getAttribute('aria-current')==='true',branchRow('Local',branch)),'current branch '+branch);
+    assert.equal(await selectedGitProject(),basename(path));
     assert.equal(projectOpen(path),true);
-    await click('.activity-button[aria-label="Git"]');
-    await until(async()=>await selectedGitProject()===basename(root),'Git remembers its own root');
+    assert.equal(await evaluate(()=>document.querySelector('.project-tab[aria-pressed="true"]')?.textContent.trim()),basename(root));
+    assert.equal(await activeFile(),'editor.txt');
   }
-  await returnFromFile(review);
-  await doubleClick(branchRow('Local','review'));
-  await returnFromFile(review);
+  await assertGitSelection(review,'review');
+  await doubleClick(branchRow('Local','feature'));
+  await assertGitSelection(linked,'feature');
+  await evaluate(row=>document.querySelector(row).dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true})),branchRow('Pinned','main'));
+  await assertGitSelection(root,'main');
   assert.deepEqual((await contextMenu(branchRow('Local','feature'))).slice(0,2),['Open','Switch']);
   assert.deepEqual(await evaluate(()=>[...document.querySelectorAll('[role="menuitem"]')].slice(0,2).map(item=>item.disabled)),[false,true]);
   await click('[role="menuitem"]','Open');
-  await returnFromFile(linked);
+  await until(()=>evaluate(()=>!document.querySelector('aside[aria-label="Git"]')),'File activated');
+  await until(()=>evaluate(name=>document.querySelector('.project-tab[aria-pressed="true"]')?.textContent.trim()===name,basename(linked)),'target File project activated');
+  await click('.activity-button[aria-label="Git"]');
+  await until(async()=>await selectedGitProject()===basename(root),'Git remembers its own root');
   assert.equal(git('symbolic-ref','--short','HEAD'),'main');
   await open();
   assert.equal(await openDisabled(review),true,'Open is disabled after adding the worktree root');
