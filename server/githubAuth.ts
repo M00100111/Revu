@@ -41,6 +41,7 @@ function credentials(data: Record<string, unknown>): Credentials {
 export class GitHubAuth {
   private state: GitHubAuthState = {status: 'checking'};
   private operation?: AbortController;
+  private restoring?: Promise<void>;
   private renewal?: NodeJS.Timeout;
   private session?: Pick<Credentials, 'accessToken' | 'expiresAt'>;
 
@@ -50,6 +51,15 @@ export class GitHubAuth {
     return this.state.status === 'connected' ? this.state.login : undefined;
   }
 
+  // A Git push can be the first GitHub operation after restarting Revu.
+  async restoreViewer() {
+    if (this.state.status === 'checking') {
+      if (!this.operation) this.start(false);
+      await this.restoring;
+    }
+    return this.viewerLogin;
+  }
+
   private update(state: GitHubAuthState) {
     this.state = state;
     this.host.changed(state);
@@ -57,12 +67,17 @@ export class GitHubAuth {
 
   dispose() {
     this.session = undefined;
+    this.restoring = undefined;
     this.operation?.abort();
     clearTimeout(this.renewal);
   }
 
   get(path: string) {
     return this.apiRequest(path);
+  }
+
+  post(path: string, data: Record<string, string | number>) {
+    return this.apiRequest(path, JSON.stringify(data));
   }
 
   graphql(query: string, variables: Record<string, string | number>) {
@@ -82,7 +97,8 @@ export class GitHubAuth {
       method: body ? 'POST' : 'GET',
       body,
       headers: {
-        ...(body ? {'Content-Type': 'application/json', Accept: 'application/json'} :
+        ...(body && {'Content-Type': 'application/json'}),
+        ...(path === '/graphql' ? {Accept: 'application/json'} :
           {Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2026-03-10'}),
         Authorization: 'Bearer ' + this.session.accessToken,
       },
@@ -128,12 +144,13 @@ export class GitHubAuth {
     this.operation = new AbortController();
     const {signal} = this.operation;
     this.update({status: connect ? 'connecting' : 'checking'});
-    void this.authenticate(connect, signal).catch(error => {
+    const pending = this.authenticate(connect, signal).catch(error => {
       if (signal.aborted) return;
       if (error instanceof SessionExpired) return this.clear(error.message);
       const message = error instanceof AuthError ? error.message : 'Could not access secure storage. Try again.';
       this.update({status: connect ? 'signedOut' : 'unavailable', message});
     });
+    if (!connect) this.restoring = pending;
   }
 
   private async request(url: string, signal: AbortSignal, form?: Record<string, string>, token?: string) {

@@ -236,8 +236,18 @@ kbd { font: inherit; border: 1px solid var(--border); border-radius: 3px; paddin
 .review-file-name.review-complete { color: var(--text); }
 .review-file-row .status-p { color: var(--muted); }
 .review-warning button { font-size: 11px; text-decoration: underline; }
-.dashboard-chunk { border: 1px solid var(--border); border-radius: 4px; margin-top: 7px; overflow: hidden; }
-.dashboard-chunk.active { border: 1px solid var(--chunk-border,var(--border)); }
+.dashboard-chunk {
+  display: block;
+  width: 100%;
+  margin-top: 7px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  text-align: left;
+}
+.dashboard-chunk:is(.add,.modify,.delete):not(.active):hover { border-color: var(--muted); }
+.dashboard-chunk.active { border-color: var(--chunk-border,var(--border)); }
 .review-actions { min-height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 8px; background: var(--panel); font-family: "Segoe UI", "Microsoft YaHei", sans-serif; font-size: 10px; color: var(--text); }
 .review-actions.add { background: #edf7ef; }.review-actions.modify { background: #fff4db; }.review-actions.delete { background: #fbecee; }.review-actions.reviewed { background: var(--bg); }
 .review-actions button { padding: 3px 7px; border: 1px solid var(--border); border-radius: 3px; background: var(--bg); }
@@ -862,6 +872,9 @@ kbd { font: inherit; border: 1px solid var(--border); border-radius: 3px; paddin
 .notification-item-body p, .notification-toast p { margin: 5px 0 0; color: var(--text); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
 .notification-item-actions { display: flex; flex: none; align-self: flex-start; margin: 4px 3px 0 0; }
 .notification-item-actions .icon-button { width: 24px; height: 24px; }
+.notification-item:has(.notification-compare) { flex-wrap: wrap; }
+.notification-item .notification-compare { flex-basis: 100%; padding: 0 10px 8px; }
+.notification-toast .notification-compare { margin-top: 8px; }
 .notification-toasts { position: fixed; z-index: 1100; right: 16px; bottom: 16px; display: flex; width: min(340px,calc(100vw - 32px)); max-height: calc(100vh - 32px); flex-direction: column-reverse; gap: 8px; pointer-events: none; }
 .notification-toast { position: relative; min-height: 68px; padding: 11px 39px 11px 13px; border: 1px solid var(--border); border-left: 4px solid var(--muted); border-radius: 6px; background: var(--bg); box-shadow: 0 8px 24px #0003; pointer-events: auto; }
 .notification-toast-body { display: block; width: 100%; min-width: 0; text-align: left; }

@@ -22,6 +22,14 @@ export type GitHubRepositoryResult =
   | {status: 'inaccessible' | 'offline' | 'limited'};
 
 export interface GitHubBranch { name: string; sha: string }
+export interface GitHubPushTarget extends GitHubBranch { remote: string }
+export interface GitHubPush {
+  id: string;
+  branch: string;
+  sha: string;
+  pushedAt: string;
+}
+export const githubPushWindow = 30 * 60_000;
 export interface GitHubCommit {
   sha: string;
   firstParent?: string;
@@ -59,6 +67,8 @@ export interface GitHubApi extends GitHubAuthApi, GitHubChangesApi {
   remotes(projectId: string): Promise<GitHubRemote[] | null>;
   repository(fullName: string): Promise<GitHubRepositoryResult>;
   openPullCount(fullName: string): Promise<GitHubCodeResult<number>>;
+  recentPushes(fullName: string, defaultBranch: string, branches: GitHubBranch[]): Promise<GitHubCodeResult<GitHubPush[]>>;
+  afterPush(projectId: string, targets: GitHubPushTarget[], suggestSince?: number): Promise<{key: string; url: string} | undefined>;
   pullRequests(fullName: string, filter: PullFilter, after?: string): Promise<GitHubCodeResult<PullRequestPage>>;
   pullCommits(fullName: string, number: number, after?: string): Promise<GitHubCodeResult<PullCommitPage>>;
   branches(fullName: string): Promise<GitHubCodeResult<GitHubBranch[]>>;
@@ -67,6 +77,7 @@ export interface GitHubApi extends GitHubAuthApi, GitHubChangesApi {
   blob(fullName: string, sha: string): Promise<GitHubCodeResult<string>>;
   manageAccess(repo?: string): Promise<void>;
   onConfigChanged(listener: (projectId: string) => void): () => void;
+  onPushRefresh(listener: (fullName: string) => void): () => void;
 }
 
 export function selectGitHubRemote(remotes: GitHubRemote[], preferred: string | null) {
@@ -84,4 +95,9 @@ export function githubTreeUrl(repository: Pick<GitHubRepository, 'htmlUrl' | 'de
   if (!branch || (branch === repository.defaultBranch && !path)) return repository.htmlUrl;
   const parts = path ? [branch, path] : [branch];
   return repository.htmlUrl + '/tree/' + parts.flatMap(part => part.split('/')).map(encodeURIComponent).join('/');
+}
+
+export function githubCompareUrl(repository: Pick<GitHubRepository, 'htmlUrl' | 'defaultBranch'>, branch: string) {
+  const encodeRef = (ref: string) => ref.split('/').map(encodeURIComponent).join('/');
+  return repository.htmlUrl + '/compare/' + encodeRef(repository.defaultBranch) + '...' + encodeRef(branch) + '?expand=1';
 }

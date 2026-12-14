@@ -2,6 +2,7 @@ import {useEffect, useState} from 'react';
 import type {GitHubAuthAction, GitHubAuthState} from '../shared/githubAuth';
 import GitDialog from './GitDialog';
 import GitHubRepositoryPanel, {type GitHubProjectProps} from './GitHubRepositoryPanel';
+import {GitHubChunkSlot} from './GitHubChunks';
 import {clearPullSessions} from './githubPullSession';
 import Icon from './Icon';
 import {PanelPortal} from './PanelPortal';
@@ -91,7 +92,7 @@ export default function GitHubPage({width, onResize, detachedWindow, onToggleWin
     }
   }
 
-  return <PanelPortal targetWindow={detachedWindow}><ScrollbarScope>
+  return <PanelPortal targetWindow={detachedWindow}><ScrollbarScope><GitHubChunkSlot>
     <aside className="explorer github-page" aria-label="GitHub" style={{width: detachedWindow ? '100%' : width}}>
       <header className="explorer-header">
         <span>GitHub</span>
@@ -133,5 +134,5 @@ export default function GitHubPage({width, onResize, detachedWindow, onToggleWin
       </div>}
       {!detachedWindow && <ResizeHandle onResize={onResize}/>}
     </aside>
-  </ScrollbarScope></PanelPortal>;
+  </GitHubChunkSlot></ScrollbarScope></PanelPortal>;
 }

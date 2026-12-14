@@ -1,0 +1,156 @@
+.github-discussion {
+  position: fixed;
+  z-index: 55;
+  display: flex;
+  flex-direction: column;
+  width: min(480px, 100vw - 16px);
+  max-height: min(480px, 100vh - 16px);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: 0 8px 24px #0003;
+  font: 12px/1.5 var(--ui-font-family);
+  overflow-wrap: anywhere;
+  -webkit-app-region: no-drag;
+}
+.github-discussion[data-tree="true"] { z-index: 56; }
+.github-discussion-heading, .github-discussion-summary, .github-discussion-byline, .github-discussion-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.github-discussion .icon-button { flex: none; padding: 0; width: 23px; height: 23px; }
+.github-discussion-heading {
+  flex: none;
+  padding: 6px 8px 6px 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+.github-discussion-heading strong, .github-discussion-filename, .github-discussion-jump {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.github-discussion-heading strong { flex: 1; }
+.github-discussion[data-tree="true"] .github-discussion-heading strong { flex: 0 1 auto; }
+.github-discussion-drag {
+  flex: 1 0 36px;
+  align-self: stretch;
+  margin: -6px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.github-discussion-drag:active { cursor: grabbing; }
+.github-discussion-more > div button {
+  flex: none;
+  border-radius: 4px;
+  padding: 4px 7px;
+}
+.github-discussion-heading > button:enabled:hover, .github-discussion-more > div button:hover { background: var(--hover); }
+.github-discussion-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.github-discussion-resize {
+  flex: none;
+  align-self: flex-end;
+  width: 16px;
+  height: 14px;
+  cursor: nwse-resize;
+  touch-action: none;
+  user-select: none;
+  color: var(--muted);
+  background: linear-gradient(135deg, transparent 50%, currentColor 50% 57%, transparent 57% 73%,
+    currentColor 73% 80%, transparent 80%) right 3px bottom 3px / 11px 11px no-repeat;
+}
+.github-discussion [role="status"], .github-discussion [role="alert"] { padding: 8px 12px; color: var(--muted); }
+.github-discussion [role="alert"] {
+  flex: none;
+  color: var(--status-error);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+  overflow-x: auto;
+}
+.github-discussion-thread { margin: 9px; border: 1px solid var(--border); border-radius: 6px; }
+.github-discussion-thread[data-focused="true"] { border-color: var(--status-running); }
+.github-discussion-thread > * + * { border-top: 1px solid var(--border); }
+.github-discussion-location { display: flex; align-items: stretch; }
+.github-discussion-jump {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  padding: 7px 10px;
+  font: 12px/17px var(--editor-font-family);
+  color: light-dark(#0969da, #58a6ff);
+}
+.github-discussion-jump:enabled:hover { text-decoration: underline; }
+.github-discussion-jump + .github-discussion-summary { flex: none; }
+.github-discussion-summary { flex: 1; min-width: 0; justify-content: flex-end; padding: 8px 10px; line-height: 17px; }
+.github-discussion-summary:enabled:hover { background: var(--hover); }
+.github-discussion-summary .app-icon { color: var(--muted); }
+.github-discussion-resolved { color: var(--status-done); }
+.github-discussion-filename { flex: 1; text-align: left; color: var(--muted); }
+.github-discussion article { padding: 9px 10px; }
+.github-discussion-byline { flex-wrap: wrap; margin-bottom: 6px; }
+.github-discussion-byline img { border-radius: 50%; }
+.github-discussion-badge {
+  flex: none;
+  padding: 0 6px;
+  line-height: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+.github-discussion-badge[data-pending] { border-color: currentColor; color: var(--status-question); }
+.github-discussion-byline time { font-size: 11px; color: var(--muted); }
+.github-discussion-more { position: relative; margin-left: auto; }
+.github-discussion-more > div {
+  position: absolute;
+  z-index: 1;
+  top: 100%;
+  right: 0;
+  display: grid;
+  min-width: 88px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  box-shadow: 0 5px 16px #0002;
+}
+.github-discussion-more > div button { text-align: left; }
+.github-discussion .agent-markdown { user-select: text; }
+.github-discussion-body-link { cursor: pointer; margin: -3px -10px -9px; padding: 3px 10px 9px; }
+.github-discussion-editor, .github-discussion-thread > .github-discussion-controls { padding: 10px; }
+.github-discussion article .github-discussion-editor { padding: 0; }
+.github-discussion-editor textarea {
+  display: block;
+  width: 100%;
+  field-sizing: content;
+  min-height: calc(3lh + 16px);
+  max-height: calc(9lh + 16px);
+  resize: none;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--panel);
+  color: inherit;
+  font: inherit;
+}
+.github-discussion-editor textarea:focus { outline: 1px solid light-dark(#0969da, #58a6ff); }
+.github-discussion-controls { flex-wrap: wrap; justify-content: flex-end; }
+.github-discussion article .github-discussion-controls, .github-discussion-editor > .github-discussion-controls { margin-top: 9px; }
+.github-discussion-controls strong { margin-right: auto; }
+.github-discussion-controls span { color: var(--muted); }
+.github-discussion-controls button:not(.github-review-button) {
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  white-space: nowrap;
+  background: var(--panel);
+}
+.github-discussion-controls button:not(.github-review-button):enabled:hover { background: var(--hover); }
+.github-discussion-controls .github-discussion-reply { flex: 1 1 70px; color: var(--muted); text-align: left; }
+.github-discussion-controls .github-discussion-danger { color: var(--status-error); }

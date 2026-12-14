@@ -17,6 +17,10 @@ import TabBar, { type EditorTabItem, type TabContextAction } from './TabBar';
 import ReviewDashboard from './ReviewDashboard';
 import GitPage from './GitPage';
 import GitHubPage from './GitHubPage';
+import {clearPullSessions} from './githubPullSession';
+import {GitHubDiffProvider,type DiffReveal} from './GitHubDiffContext';
+import GitHubDiffEditor from './GitHubDiffEditor';
+import type {GitHubDiffDocument} from './githubDiff';
 import type {GitHubFile} from '../shared/github';
 import type {WorktreeProjectChanges} from '../shared/gitPage';
 import {signalGitIndexChange} from './useGitRefresh';
@@ -47,6 +51,7 @@ interface ToolDocument {
   stagedPath?:string;
   gitSnapshot?:GitSnapshot;
   github?:Omit<GitHubFile,'text'>;
+  prDiff?:GitHubDiffDocument;
   preview?:boolean;
 }
 type AppEditorTab=(EditorTabItem&{kind:'file';file:OpenFile})|(EditorTabItem&{kind:'tool';toolDocument:ToolDocument});
@@ -110,6 +115,8 @@ export default function App(){
   const [previewMode,setPreviewMode]=useState(()=>localStorage.getItem('revu-file-open-mode')==='preview');
   const treeOpens=useRef(Promise.resolve());
   const [toolDocuments,setToolDocuments]=useState<ToolDocument[]>([]);
+  const [diffReveal,setDiffReveal]=useState<(DiffReveal&{id:string})>();
+  const finishDiffReveal=useCallback(()=>setDiffReveal(undefined),[]);
   const [activeId,setActiveId]=useState<string|null>(null);
   const [previewRevealId,setPreviewRevealId]=useState<string|null>(null);
   const finishPreviewReveal=useCallback(()=>setPreviewRevealId(null),[]);
@@ -147,13 +154,24 @@ export default function App(){
   const [expandedDirectories,setExpandedDirectories]=useState(()=>savedStringSet('revu-expanded-directories'));
   const notify=useCallback((level:NotificationLevel,message:string,action?:NotificationAction)=>{
     const createdAt=Date.now();
+    const entry:AppNotification={id:crypto.randomUUID(),level,message,createdAt,read:false,toast:true,count:1};
+    if(action?.type==='compare-pull-request'){
+      // A push has its own notification while GitHub checks it. Never restart the toast timer.
+      setNotifications(current=>[{...entry,compare:null},...current]);
+      void action.suggestion.then(compare=>{
+        if(!compare)return;
+        setNotifications(current=>current.some(item=>item.compare?.key===compare.key)?current:
+          current.map(item=>item.id===entry.id?{...item,compare}:item));
+      }).catch(()=>{/* A failed lookup does not change the successful push. */});
+      return;
+    }
     setNotifications(current=>{
-      const duplicate=current.find(item=>item.level===level&&item.message===message&&createdAt-item.createdAt<3000);
+      const duplicate=current.find(item=>item.compare===undefined&&item.level===level&&item.message===message&&createdAt-item.createdAt<3000);
       if(duplicate){
         const updated={...duplicate,createdAt,read:false,toast:true,count:duplicate.count+1,action:action??duplicate.action};
         return [updated,...current.filter(item=>item.id!==duplicate.id)];
       }
-      return [{id:crypto.randomUUID(),level,message,createdAt,read:false,toast:true,count:1,action},...current];
+      return [{...entry,action},...current];
     });
   },[]);
   const [closeToTray,setCloseToTray]=useState<boolean|null>(null);
@@ -201,16 +219,23 @@ export default function App(){
   const dismissToast=useCallback((id:string)=>setNotifications(current=>current.map(item=>
     item.id===id?{...item,toast:false,read:true}:item)),[]);
   const deleteNotification=useCallback((id:string)=>setNotifications(current=>current.filter(item=>item.id!==id)),[]);
-  const activateNotification=useCallback((id:string)=>{
+  const activateNotification=useCallback((id:string,target?:'compare')=>{
     const notification=notifications.find(item=>item.id===id);
     setNotifications(current=>current.map(item=>item.id===id?{...item,read:true,toast:false}:item));
+    if(target==='compare'&&notification?.compare){
+      setNotificationsOpen(false);
+      void window.revu.openExternal(notification.compare.url).then(opened=>{
+        if(!opened)notifyError('Unable to open GitHub.');
+      }).catch(()=>notifyError('Unable to open GitHub.'));
+      return;
+    }
     const action=notification?.action;
     if(action?.type==='open-agent-session'){
       showChat();setNotificationsOpen(false);
       setAgentNavigation(current=>({projectId:action.projectId,sessionId:action.sessionId,
         runKey:action.runKey,token:(current?.token??0)+1}));
     }
-  },[notifications,showChat]);
+  },[notifications,showChat,notifyError]);
   const handleAgentNotice=useCallback((notice:AgentNotice)=>{
     if(notice.question===false){setNotifications(current=>current.map(item=>item.action?.question&&item.action.projectId===notice.projectId&&item.action.sessionId===notice.sessionId
       ?{...item,read:true,toast:false,message:item.message.replace(/^Question ·/,'Question resolved ·'),action:{...item.action,question:false}}:item));return;}
@@ -282,6 +307,14 @@ export default function App(){
     }
   }
   const activeToolDocument=toolDocuments.find(document=>document.id===activeId);
+  const activeDiff=activeToolDocument?.prDiff;
+  useEffect(()=>{if(diffReveal&&diffReveal.id!==activeId)setDiffReveal(undefined);},[diffReveal,activeId]);
+  useEffect(()=>window.revu.github.onChange(state=>{
+    if(state.status==='signedOut'){
+      clearPullSessions();
+      closeEditorTabs(toolEditorTabs.filter(tab=>tab.kind==='tool'&&tab.toolDocument.prDiff));
+    }
+  }),[toolDocuments,activeId]);
   const activeReviewFile=activeFile??activeToolDocument?.snapshotFile;
   const focusReviewChunk=useCallback((file:OpenFile,itemId:string)=>{
     setReviewFilter(current=>current==='all'||current===file.project.id?current:file.project.id);
@@ -314,6 +347,7 @@ export default function App(){
   const toolEditorTabs:AppEditorTab[]=toolDocuments.map(toolDocument=>({kind:'tool',toolDocument,id:toolDocument.id,name:toolDocument.name,
     preview:toolDocument.preview,
     title:toolDocument.github?toolDocument.github.repository+' @ '+toolDocument.github.branch+' / '+toolDocument.github.path:
+      toolDocument.prDiff?toolDocument.prDiff.repo+' #'+toolDocument.prDiff.detail.number+' / '+toolDocument.prDiff.label+' / '+toolDocument.prDiff.file.path:
       toolDocument.gitSnapshot?snapshotLabels(toolDocument.gitSnapshot).title:
       toolDocument.stagedPath?toolDocument.stagedPath+' · Staged':'Other/'+toolDocument.name,projectName:'Other',groupId:null,dirty:false}));
   const editorTabs:AppEditorTab[]=[...fileEditorTabs,...toolEditorTabs];
@@ -537,6 +571,20 @@ export default function App(){
       previous?.model.dispose();
       selectToolDocument(document);
     }
+    showEditor();
+  }
+  function openPullDiff(doc:GitHubDiffDocument,keep:boolean,focus?:DiffReveal){
+    const {id,projectId,snapshot,detail}=doc;
+    const existing=toolDocuments.find(item=>item.id===id);
+    const uri=monaco.Uri.from({scheme:'revu-pr',path:'/'+snapshot.path,query:id});
+    const model=existing?.model??monaco.editor.getModel(uri)??monaco.editor.createModel(snapshot.text,undefined,uri);
+    const tab:ToolDocument={id,projectId,model,prDiff:doc,name:snapshot.path.split('/').at(-1)+' #'+detail.number,
+      preview:!keep&&(!existing||existing.preview)};
+    const replace=existing??toolDocuments.find(item=>item.prDiff&&item.preview);
+    setToolDocuments(current=>replace?current.map(item=>item===replace?tab:item):[...current,tab]);
+    if(replace&&replace.model!==model)replace.model.dispose();
+    selectToolDocument(tab);
+    setDiffReveal(focus||!existing?{...focus,id}:undefined);
     showEditor();
   }
   function openStagedPreview(project:Project,root:string,path:string){
@@ -765,7 +813,8 @@ export default function App(){
     setSyncWidths(value);
   };
   const showProjectBar=!mixed&&(!hideSingleProjectTabs||projects.length>1||toolDocuments.length>0);
-  return <div className={'app '+(agentOpen&&!windows.chat?'agent-open':'')}>
+  return <GitHubDiffProvider active={activeDiff} onOpen={openPullDiff}>
+  <div className={'app '+(agentOpen&&!windows.chat?'agent-open':'')}>
     <WindowControls onSave={openSaveAll} saveDisabled={!dirtyFiles.length||dirtyFiles.every(file=>file.saving)}
       saving={dirtyFiles.some(file=>file.saving)}/>
     {saveCandidates&&<SaveAllDialog files={dirtyFiles.filter(file=>saveCandidates.has(file))}
@@ -890,7 +939,13 @@ export default function App(){
           {activeFile.computing?' · Updating diff…':''}</span>
           <span>{activeFile.model.getLanguageId()}<span className="status-divider">UTF-8{activeFile.synced.bom?' BOM':''}</span></span></footer>
       </>:activeToolDocument?<>
-        <div className="breadcrumb">{activeToolDocument.github ? <>
+        <div className="breadcrumb">{activeDiff ? <>
+          <span>{activeDiff.repo.split('/').at(-1)} #{activeDiff.detail.number}</span><span>/</span>
+          <span>{activeDiff.label}</span>
+          {activeDiff.file.path.split('/').flatMap((part,index)=>[
+            <span key={'separator-'+index}>/</span>,<span key={index}>{part}</span>
+          ])}
+        </> : activeToolDocument.github ? <>
           <span>{activeToolDocument.github.repository.split('/').at(-1)}@{activeToolDocument.github.branch}</span>
           {activeToolDocument.github.path.split('/').flatMap((part,index)=>[
             <span key={'separator-'+index}>/</span>,<span key={index}>{part}</span>
@@ -905,6 +960,10 @@ export default function App(){
             expandedRecords={expandedReviewRecords} onToggleReviewPreview={toggleReviewPreview}
             readOnly reveal={reveal?.id===activeToolDocument.id?reveal:undefined} pins={pins.byFile.get(activeToolDocument.id)} keptIds={pins.keptIds}
             onPinAction={pins.updatePiece} onPinSource={openPinSource}/>
+          :activeDiff
+            ?<GitHubDiffEditor key={activeDiff.id} doc={activeDiff} model={activeToolDocument.model}
+              reveal={diffReveal?.id===activeDiff.id?diffReveal:undefined} onRevealed={finishDiffReveal}
+              dark={dark} editorRef={editorRef} fontSize={fontSize}/>
           :activeToolDocument.gitSnapshot
             ?<GitSnapshotEditor key={activeToolDocument.id} preview={activeToolDocument.gitSnapshot} model={activeToolDocument.model}
               onRevealFirst={previewRevealId===activeToolDocument.id?finishPreviewReveal:undefined} readOnlyMessage={'entry' in activeToolDocument.gitSnapshot?'The stashed version is read-only.':'The committed version is read-only.'} dark={dark} editorRef={editorRef} fontSize={fontSize}/>
@@ -914,9 +973,9 @@ export default function App(){
             :<ReadonlyEditor model={activeToolDocument.model} dark={dark} editorRef={editorRef} fontSize={fontSize}
               readOnlyMessage={activeToolDocument.github?'GitHub files are read-only.':undefined}/>}</div>
         <footer className="status-bar"><span>Read-only</span><span>
-          {activeToolDocument.github||activeToolDocument.gitSnapshot||activeToolDocument.stagedPath
+          {activeToolDocument.github||activeDiff||activeToolDocument.gitSnapshot||activeToolDocument.stagedPath
             ?activeToolDocument.model.getLanguageId():activeToolDocument.snapshotFile?.model.getLanguageId()??'JSON'}
-          <span className="status-divider">{activeToolDocument.github?'GitHub · '+activeToolDocument.github.sha.slice(0,7)
+          <span className="status-divider">{activeDiff?'GitHub · '+activeDiff.label:activeToolDocument.github?'GitHub · '+activeToolDocument.github.sha.slice(0,7)
             :activeToolDocument.gitSnapshot?('entry' in activeToolDocument.gitSnapshot?'Stash '+activeToolDocument.gitSnapshot.entry.index:activeToolDocument.gitSnapshot.shortSha)
             :(activeToolDocument.stagedPath?'Staged':(activeToolDocument.snapshotFile?.synced.encoding??'utf-8').toUpperCase())}</span>
         </span></footer>
@@ -937,5 +996,5 @@ export default function App(){
       onProjectAdded={workspace.adoptProject}
       onPinSession={pins.selectSession} onShowPins={pins.selectSource} onOpenCode={target=>void openCode(target)} visiblePinSource={pins.visiblePinSource}
       onOpenToolDetail={openToolDetail} onUpdateToolDetail={updateToolDetail}/>
-  </div>;
+  </div></GitHubDiffProvider>;
 }

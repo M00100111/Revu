@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import type {ChangeFiles, ChangeResult, GitHubChangesApi, PullFiles, ReviewThread} from '../shared/githubChanges';
+import type {ChangeFiles, ChangeResult, CommentInput, GitHubChangesApi, PullFiles, ReviewThread} from '../shared/githubChanges';
+import {discussionPosition, discussionTitle, threadLocation} from '../src/githubDiscussionLayout';
 import {allChanges, commitSelection, selectedSpan, sinceLastReview, threadFile, threadSelections, viewedProgress,
   withViewed} from '../src/githubChangeRanges';
 import {ChangesData} from '../src/githubChangesData';
@@ -56,7 +57,7 @@ function stub(overrides: Partial<GitHubChangesApi>): GitHubChangesApi {
   const fail = async (): Promise<never> => { throw new Error('Unexpected request'); };
   return {
     pullFiles: async () => ({data: pull()}), pullThreads: async () => ({data: []}), pendingReview: async () => ({data: null}),
-    changedFiles: fail, setFileViewed: fail, submitReview: fail, ...overrides
+    changedFiles: fail, pullDiff: fail, comment: fail, setFileViewed: fail, submitReview: fail, ...overrides
   };
 }
 
@@ -157,4 +158,77 @@ test('a late pending review read cannot restore comments that just shipped', asy
   await loading;
   assert.equal(data.pending, null);
   assert.equal(data.all?.headSha, 'c');
+});
+
+const initialThread: ReviewThread = {id: 'thread', path: 'main.ts', resolved: false, outdated: false, author: 'dev',
+  body: 'original', date: '', url: ''};
+
+test('comment actions bind to the current pending review, blocking duplicate posts and concurrent submission', async () => {
+  const data = new ChangesData();
+  data.pending = {id: 'pending', body: '', comments: []};
+  const action = {kind: 'reply', threadId: 'thread', mode: 'pending', body: 'Feedback'} as const;
+  const write = deferred<boolean>();
+  const inputs: CommentInput[] = [];
+  let submits = 0;
+  const api = stub({
+    comment: (_repo, _number, input) => { inputs.push(input); return write.promise; },
+    submitReview: async () => { submits++; return {data: true}; },
+    pendingReview: async () => ({data: {id: 'pending', body: '', comments: [{path: 'main.ts', body: 'Feedback'}]}}),
+    pullThreads: async () => ({data: [initialThread]})
+  });
+  const first = data.comment(api, 'me/repo', 1, action, 'c');
+  assert.ok(await data.comment(api, 'me/repo', 1, action, 'c'));
+  assert.ok(await data.submit(api, 'me/repo', 1, {event: 'COMMENT', body: 'test', headSha: 'c'}));
+  await data.refresh(api, 'me/repo', 1);
+  assert.equal(data.pending.comments.length, 0);
+  assert.equal(data.all?.headSha, 'c');
+  write.resolve({data: true});
+  assert.equal(await first, undefined);
+  assert.deepEqual(inputs, [{...action, headSha: 'c', pendingId: 'pending'}]);
+  assert.equal(submits, 0);
+  assert.equal(data.pending.comments.length, 1);
+  assert.deepEqual(data.threads, [initialThread]);
+});
+
+test('a failed comment reconciles a partially created review and ignores stale discussion reads', async () => {
+  const data = new ChangesData();
+  data.pending = null;
+  const oldThreads = deferred<ReviewThread[]>();
+  const oldReview = deferred<null>();
+  const loading = data.refresh(stub({pullThreads: () => oldThreads.promise, pendingReview: () => oldReview.promise}), 'r', 1);
+  const draft = {id: 'incomplete', body: '', comments: []};
+  const api = stub({
+    comment: async () => ({error: 'inaccessible', message: 'Denied'}),
+    pendingReview: async () => ({data: draft}),
+    pullThreads: async () => ({data: [initialThread]})
+  });
+  const result = await data.comment(api, 'r', 1,
+    {kind: 'new', mode: 'start', body: 'New', target: {path: 'main.ts'}}, 'c');
+  assert.deepEqual(result, {accessDenied: true, message: 'Denied'});
+  oldThreads.resolve({data: []});
+  oldReview.resolve({data: null});
+  await loading;
+  assert.deepEqual(data.pending, draft);
+  assert.deepEqual(data.threads, [initialThread]);
+  const submitted = stub({
+    submitReview: async () => ({data: true}),
+    pullThreads: async () => ({data: [{...initialThread, body: 'Published'}]})
+  });
+  await data.submit(submitted, 'r', 1, {event: 'COMMENT', body: 'Reviewed', headSha: 'c', pendingId: draft.id});
+  assert.equal(data.pending, null);
+  assert.equal(data.threads?.[0].body, 'Published');
+});
+
+test('discussion titles, locations and popup placement handle historical lines and narrow panels', () => {
+  assert.equal(discussionTitle({path: 'src/App.tsx'}, true), 'Comment on App.tsx');
+  assert.equal(discussionTitle({path: 'main.ts', line: 12}, false), 'Line 12');
+  assert.equal(discussionTitle({path: 'main.ts', startLine: 12, line: 18}, true), 'Comment on lines 12–18');
+  assert.equal(threadLocation({...initialThread, originalStartLine: 1, originalLine: 5}), 'main.ts:1–5');
+  assert.equal(threadLocation({...initialThread, fileLevel: true, line: 8}), 'main.ts');
+  const row = {left: 380, right: 402, top: 300, bottom: 324};
+  const box = {width: 480, height: 200};
+  assert.deepEqual(discussionPosition(row, box, 'side', 1000, 720), {left: 410, top: 300});
+  assert.deepEqual(discussionPosition(row, box, 'line', 1000, 720), {left: 380, top: 332});
+  assert.deepEqual(discussionPosition(row, box, 'line', 650, 460), {left: 162, top: 92});
+  assert.deepEqual(discussionPosition(row, {width: 390, height: 300}, 'side', 406, 500), {left: 8, top: 192});
 });

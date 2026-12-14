@@ -14,7 +14,7 @@ const code = (graphql: GitHubAuth['graphql'] = noRequest, get: GitHubAuth['get']
 const pull = (pullRequest: unknown) => Response.json({data: {repository: {pullRequest}}});
 const page = (nodes: unknown[], endCursor: string | null = null) =>
   ({nodes, pageInfo: {hasNextPage: !!endCursor, endCursor}});
-const metadata = {id: 'pr', headRefOid: head, changedFiles: 2};
+const metadata = {id: 'pr', headRefOid: head, baseRefOid: base, changedFiles: 2};
 
 test('pull commits expose their first parent for inclusive comparisons, including merge commits', async () => {
   const api = code(async query => {
@@ -22,7 +22,7 @@ test('pull commits expose their first parent for inclusive comparisons, includin
     assert.match(query, /parents\(first: 1\)/);
     const commit = {oid: head, parents: {nodes: [{oid: base}]}, messageHeadline: 'Merge', committedDate: '2026-12-12T00:00:00Z'};
     const pullRequest = {
-      ...metadata, number: 1, title: 'Feature', state: 'OPEN', baseRefOid: base, baseRefName: 'main',
+      ...metadata, number: 1, title: 'Feature', state: 'OPEN', baseRefName: 'main',
       headRefName: 'feature', additions: 1, deletions: 1, commits: {...page([{commit}]), totalCount: 1}
     };
     return Response.json({data: {repository: {pullRequest, allOpen: {totalCount: 1}}}});
@@ -43,6 +43,7 @@ test('all files page together with GitHub viewed states, previous paths and the 
       ? page([{path: 'b', changeType: 'RENAMED', viewerViewedState: 'DISMISSED'}])
       : page([{path: 'a', changeType: 'ADDED', viewerViewedState: 'VIEWED'}], 'file-2')});
   }, async path => {
+    if (path.endsWith('/pulls/2')) return Response.json({head: {sha: head}, base: {sha: base}});
     assert.equal(path, '/repos/person/project/pulls/2/files?per_page=100&page=1');
     return Response.json([{filename: 'b', status: 'renamed', previous_filename: 'old'}]);
   });
@@ -59,7 +60,7 @@ test('a missing review and unavailable viewer data are distinct, and unavailable
     if (query.includes('LastReview')) return pull({reviews: {nodes: []}});
     return pull({...metadata, files: page([{path: 'a', changeType: 'MODIFIED', viewerViewedState: 'UNVIEWED'}])});
   }, async path => path.endsWith('/pulls/1')
-    ? Response.json({node_id: 'id', head: {sha: head}, changed_files: 1})
+    ? Response.json({node_id: 'id', head: {sha: head}, base: {sha: base}, changed_files: 1})
     : Response.json([{filename: 'a', status: 'modified'}]));
   const fallback = await api.pullFiles(repo, 1);
   assert.equal(fallback.lastReviewSha, undefined);
@@ -101,14 +102,14 @@ test('REST commit files follow next links, compare reads page one only, and inva
 
 test('thread previews retain resolved and outdated discussions with their original commits, without arbitrary URLs', async () => {
   const api = code(async (query, vars) => {
-    assert.match(query, /comments\(first: 1\)/);
+    assert.match(query, /comments\(first: 10\)/);
     const second = !!vars.after;
     return pull({reviewThreads: page([{
       id: second ? 'b' : 'a', path: 'file.ts', isOutdated: !second, isResolved: second,
-      comments: {nodes: [{
+      comments: page([{
         author: null, bodyText: 'Issue', createdAt: '2026-12-01T00:00:00Z', originalCommit: {oid: base},
         url: second ? 'file:///unsafe' : 'https://github.com/person/project/pull/1#discussion_r1'
-      }]}
+      }])
     }], second ? null : 'cursor')});
   });
   const threads = await api.pullThreads(repo, 1);
@@ -151,9 +152,9 @@ test('viewer-specific pending review includes all draft comments, with original 
     assert.equal(vars.login, viewerLogin);
     const comments = vars.after ? page([{path: 'a', line: null, originalLine: 2, body: 'Two'}])
       : page([{path: 'a', line: 1, body: 'One'}], 'next');
-    return pull({reviews: {nodes: vars.number === 1 ? [{id: 'draft', body: 'Review', comments: {...comments, totalCount: 2}}] : []}});
+    return pull({reviews: {nodes: vars.number === 1 ? [{id: 'draft', body: 'Review', commit: {oid: base}, comments: {...comments, totalCount: 2}}] : []}});
   });
-  assert.deepEqual(await api.pendingReview(repo, 1), {id: 'draft', body: 'Review', comments: [
+  assert.deepEqual(await api.pendingReview(repo, 1), {id: 'draft', body: 'Review', commitSha: base, comments: [
     {path: 'a', line: 1, body: 'One'}, {path: 'a', line: 2, body: 'Two'}
   ]});
   assert.equal(await api.pendingReview(repo, 2), null);

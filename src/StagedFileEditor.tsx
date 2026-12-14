@@ -1,4 +1,4 @@
-import {Fragment,useLayoutEffect,useState,type ComponentProps} from 'react';
+import {Fragment,useLayoutEffect,useState,type ComponentProps,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import type {GitStagedPreview} from '../shared/gitStatus';
 import type {Chunk} from '../shared/types';
@@ -10,7 +10,7 @@ import StagedChunkActions from './StagedChunkActions';
 import {useGitRefresh} from './useGitRefresh';
 import {useStagedChunks} from './useStagedChunks';
 
-interface Zone {
+export interface Zone {
   chunk:Chunk;
   line:number;
   lastCodeLine:number;
@@ -19,12 +19,16 @@ interface Zone {
   before?:HTMLDivElement;
 }
 
+export const snapshotToolbarHeight=32;
+
 function textRows(text:string){
   return text?text.replace(/\r?\n$/,'').split('\n').length:0;
 }
 
-export function GitSnapshotEditor({preview,busy,onUnstage,readOnlyMessage,onRevealFirst,...props}:ComponentProps<typeof ReadonlyEditor>&{
+export function GitSnapshotEditor({preview,busy,onUnstage,readOnlyMessage,onRevealFirst,renderOverlay,onNavigateChunk,...props}:ComponentProps<typeof ReadonlyEditor>&{
   preview:Pick<GitStagedPreview,'text'|'chunks'|'deleted'>;busy?:boolean;onUnstage?:(chunk:Chunk)=>void;onRevealFirst?:()=>void;
+  renderOverlay?:(editor:monaco.editor.IStandaloneCodeEditor,zones:Zone[])=>ReactNode;
+  onNavigateChunk?:(id:string)=>void;
 }){
   const {model,fontSize}=props;
   const staged=!!onUnstage;
@@ -50,7 +54,7 @@ export function GitSnapshotEditor({preview,busy,onUnstage,readOnlyMessage,onReve
         toolbar.className='inline-review-toolbar';
         node.append(toolbar);
         let before:HTMLDivElement|undefined;
-        let height=32;
+        let height=snapshotToolbarHeight;
         // Deleted files display the base version itself. Other removals need
         // a zone for lines that are absent from the displayed model.
         if(chunk.oldText&&!preview.deleted){
@@ -106,12 +110,14 @@ export function GitSnapshotEditor({preview,busy,onUnstage,readOnlyMessage,onReve
     for(const zone of zones)zone.node.classList.toggle('active',zone===target);
     // Position the toolbar itself in view, even for a large group of deleted lines.
     editor.setPosition({lineNumber:target.line,column:1});
+    onNavigateChunk?.(target.chunk.id);
     const top=target.chunk.line>model.getLineCount()
       ?editor.getBottomForLineNumber(target.line):editor.getTopForLineNumber(target.line,true);
     editor.setScrollTop(Math.max(0,top-editor.getLayoutInfo().height/3));
     editor.focus();
   };
   return <><ReadonlyEditor {...props} readOnlyMessage={readOnlyMessage} onMount={setEditor}/>
+    {editor&&renderOverlay?.(editor,zones)}
     {zones.map(({chunk,toolbar,before},index)=><Fragment key={chunk.id}>
       {createPortal(<StagedChunkActions chunk={chunk} busy={busy} onUnstage={onUnstage}
         canNavigate={zones.length>1} onNavigate={direction=>navigate(index,direction)}/>,toolbar)}

@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import type {GitBranches,GitLocalBranch} from '../shared/gitBranches';
+import type {NotificationAction} from './NotificationCenter';
 import {formatGitCommand} from '../shared/gitPage';
 import {pushArguments,type GitPushRequest,type GitPushResult} from '../shared/gitPush';
 import GitDialog,{gitErrorText} from './GitDialog';
@@ -55,7 +56,7 @@ export function RowSwitch({label,on,disabled,onClick,title=label,ariaLabel=label
 export default function GitPushDialog({projectId,branches,branchError,onClose,onChanged,onSettings,notify}:{
   onSettings:()=>void;
   projectId:string;branches:GitBranches|undefined;branchError:string;onClose:()=>void;onChanged:()=>void;
-  notify:(level:'info'|'warning',message:string)=>void;
+  notify:(level:'info'|'warning',message:string,action?:NotificationAction)=>void;
 }){
   const [rows,setRows]=useState<PushRow[]>([]);
   const remotes=branches?.remotes.map(remote=>remote.name)??[];
@@ -85,18 +86,32 @@ export default function GitPushDialog({projectId,branches,branchError,onClose,on
     const requests=selected.map(({local,remote,target,setUpstream,force,expectedSha})=>
       ({local,remote,target:target||local,setUpstream,force,expectedSha}));
     const execution=start('Push',requests.map(row=>({item:row.local,command:formatGitCommand(pushArguments(row))})),onClose);
+    const startedAt=Date.now();
     setExecutionId(execution.id);
     try{
       const results=await window.revu.git.pushBranches(projectId,requests,execution.id);
       execution.finish(results.map(row=>({item:row.local,status:row.error?'Failed':'Succeeded',error:row.error})));
-      if(!execution.projectIsOpen())return;
+      const byBranch=new Map(results.map(result=>[result.local,result]));
+      const succeeded=results.every(row=>!row.error);
+      const open=execution.projectIsOpen();
+      // The Code panel can be open even when the Git panel has already closed.
+      const targets=requests.flatMap(({local,remote,target})=>{
+        const result=byBranch.get(local);
+        const sha=branches?.local.find(branch=>branch.name===local)?.sha;
+        return result&&!result.error&&sha?[{remote,name:target,sha}]:[];
+      });
+      const suggestion=targets.length
+        ?window.revu.github.afterPush(projectId,targets,open&&succeeded?startedAt:undefined).catch(()=>undefined)
+        :Promise.resolve(undefined);
+      if(!open)return;
       onChanged();
-      if(results.every(row=>!row.error)){
-        notify('info','Push succeeded.');if(mounted.current)onClose();return;
+      if(succeeded){
+        notify('info','Push succeeded.',{type:'compare-pull-request',suggestion});
+        if(mounted.current)onClose();
+        return;
       }
       notify('warning','Some branches could not be pushed.');
       if(!mounted.current)return;
-      const byBranch=new Map(results.map(result=>[result.local,result]));
       setRows(old=>old.map(row=>{
         const result=byBranch.get(row.local);
         return result?afterPush(row,result):row;

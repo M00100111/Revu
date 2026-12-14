@@ -1,6 +1,8 @@
-import {useId, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react';
+import {useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import type {ReviewInput, ReviewThread} from '../shared/githubChanges';
 import type {ChangeNotice} from './githubChangesData';
+import {conversationGroups} from './githubConversations';
+import {threadLocation} from './githubDiscussionLayout';
 import {reviewFields, type ReviewContext, type ReviewDraft} from './githubReviewDraft';
 import Icon from './Icon';
 import {usePanelWindow} from './PanelPortal';
@@ -73,10 +75,15 @@ interface ConversationsProps {
 }
 
 const threadTime = new Intl.DateTimeFormat('sv-SE', {dateStyle: 'short', timeStyle: 'medium'});
+const groupLabels = {pending: 'Pending', unresolved: 'Unresolved', resolved: 'Resolved'};
 
-function ThreadButton({thread, onJump}: Pick<ConversationsProps, 'onJump'> & {thread: ReviewThread}) {
+function ThreadButton({thread, pendingGroup, onJump}: Pick<ConversationsProps, 'onJump'> & {
+  thread: ReviewThread; pendingGroup: boolean;
+}) {
   const [failed, setFailed] = useState(false);
-  const {avatar, author, date, body, path} = thread;
+  const {avatar, author, date, body} = thread;
+  const location = threadLocation(thread);
+  const pending = !pendingGroup && thread.comments?.some(comment => comment.pending);
   return <button type="button" className="github-thread" onClick={() => onJump(thread)}>
     {avatar && !failed ? <img src={avatar} width={20} height={20} alt="" referrerPolicy="no-referrer"
       onError={() => setFailed(true)}/> : <Icon name="prAssigned" size={20}/>}
@@ -85,13 +92,18 @@ function ThreadButton({thread, onJump}: Pick<ConversationsProps, 'onJump'> & {th
         {Number.isFinite(Date.parse(date)) && <time dateTime={date}>{threadTime.format(new Date(date))}</time>}
       </span>
       <span title={body}>{body}</span>
-      <span title={path}>{path}</span>
+      <span className="github-thread-location">
+        <span title={location}>{location}</span>
+        {pending && <small>Pending</small>}
+        {thread.outdated && <small>Outdated</small>}
+      </span>
     </span>
   </button>;
 }
 
 export function ConversationsButton({threads, error, manageAccess, onJump}: ConversationsProps) {
   const {trigger, popover, open, setOpen} = useReviewPopover();
+  const groups = useMemo(() => open && threads ? conversationGroups(threads) : [], [open, threads]);
   const jump = (thread: ReviewThread) => {
     setOpen(false);
     onJump(thread);
@@ -100,23 +112,20 @@ export function ConversationsButton({threads, error, manageAccess, onJump}: Conv
   return <>
     <button type="button" ref={trigger} className="icon-button github-conversations" title="Conversations"
       aria-label="Conversations" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>
-      <Icon name="prConversations" size={16}/>
+      <Icon name="prConversations" size={20}/>
     </button>
     {open && <div className="github-review-popover github-thread-list" ref={popover}
       role="dialog" aria-label="Jump to conversation" data-panel-scroll>
       <header>Jump to conversation</header>
       {error && <ChangeAlert error={error} manageAccess={manageAccess}/>}
       {!error && !threads && <div role="status">Loading conversations…</div>}
-      {threads && [false, true].map(resolved => {
-        const group = threads.filter(thread => thread.resolved === resolved);
-        return <details key={String(resolved)} open={!resolved} data-resolved={resolved}>
-          <summary><Icon name={resolved ? 'prResolved' : 'prUnresolved'} size={15}/>
-            {resolved ? 'Resolved' : 'Unresolved'} conversations ({group.length})
-            {group.length > 0 && <Icon name="down" size={12}/>}
-          </summary>
-          {group.map(thread => <ThreadButton key={thread.id} thread={thread} onJump={jump}/>)}
-        </details>;
-      })}
+      {groups.map(({kind, threads: items}) => <details key={kind} open={kind !== 'resolved'} data-group={kind}>
+        <summary><Icon name={kind === 'resolved' ? 'prResolved' : 'prUnresolved'} size={15}/>
+          {groupLabels[kind]} conversations ({items.length})
+          {items.length > 0 && <Icon name="down" size={12}/>}
+        </summary>
+        {items.map(thread => <ThreadButton key={thread.id} thread={thread} pendingGroup={kind === 'pending'} onJump={jump}/>)}
+      </details>)}
     </div>}
   </>;
 }

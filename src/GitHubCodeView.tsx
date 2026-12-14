@@ -5,6 +5,7 @@ import {githubHistoryBatchSize, githubPreviewLimit, githubRefreshInterval, githu
 import Icon from './Icon';
 import ProjectDropdown from './ProjectDropdown';
 import CommitTime from './GitHubCommitTime';
+import GitHubPushNotices from './GitHubPushNotices';
 import {usePanelWindow} from './PanelPortal';
 import './GitHubCodeView.css';
 
@@ -194,13 +195,16 @@ interface ViewProps {
   onOpenCount: (count: number) => void;
   repository: GitHubRepository;
   renderActions: (url: string) => ReactNode;
+  openUrl: (url: string) => void;
   onOpen: ListingProps['onOpen'];
   onInaccessible: () => void;
 }
 
-export default function GitHubCodeView({projectRoot, repository, renderActions, onOpen, onInaccessible, onOpenCount,
+export default function GitHubCodeView({projectRoot, repository, renderActions, openUrl, onOpen, onInaccessible, onOpenCount,
   snapshotSha, onExitSnapshot}: ViewProps) {
   const repo = repository.fullName;
+  const panel = usePanelWindow();
+  const lastRefresh = useRef(0);
   const storageKey = 'revu-github-code:' + JSON.stringify([projectRoot, repository.id]);
   const [initial] = useState(() => readLocation(storageKey, repository.defaultBranch));
   const [branches, setBranches] = useState<GitHubBranch[]>([]);
@@ -230,6 +234,22 @@ export default function GitHubCodeView({projectRoot, repository, renderActions, 
     return () => clearInterval(timer);
   }, [snapshotSha]);
 
+  useEffect(() => {
+    if (snapshotSha) return;
+    return window.revu.github.onPushRefresh(fullName => {
+      if (fullName.toLowerCase() === repo.toLowerCase()) setRefresh(value => value + 1);
+    });
+  }, [repo, snapshotSha]);
+
+  useEffect(() => {
+    if (snapshotSha || panel === window) return;
+    const onFocus = () => {
+      if (Date.now() - lastRefresh.current > 30_000) setRefresh(value => value + 1);
+    };
+    panel.addEventListener('focus', onFocus);
+    return () => panel.removeEventListener('focus', onFocus);
+  }, [panel, snapshotSha]);
+
   // A missing PR permission must not prevent browsing code.
   useEffect(() => {
     let active = true;
@@ -241,6 +261,7 @@ export default function GitHubCodeView({projectRoot, repository, renderActions, 
 
   useEffect(() => {
     let active = true;
+    lastRefresh.current = Date.now();
     setRefreshing(true);
     setError(undefined);
     void window.revu.github.branches(repo).then(response => {
@@ -315,6 +336,7 @@ export default function GitHubCodeView({projectRoot, repository, renderActions, 
         onClick={refreshCode}><Icon name="githubRefresh" size={16}/></button>
     </div>
     {error && <div className="github-code-notice" role="alert">{errors[error]}</div>}
+    {!snapshotSha && branches.length > 1 && <GitHubPushNotices repository={repository} branches={branches} openUrl={openUrl}/>}
     {branch && <nav className="github-breadcrumb" aria-label="Repository path">
       {[repository.name, ...parts].map((part, index) => <Fragment key={index}>
         {index > 0 && <span>/</span>}

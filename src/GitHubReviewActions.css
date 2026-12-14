@@ -66,8 +66,9 @@
 .github-review-popover [role="status"], .github-review-popover [role="alert"] { padding: 8px 12px; color: var(--muted); }
 .github-review-popover [role="alert"] { color: light-dark(#cf222e, #ff7b72); }
 
-.github-thread-list [data-resolved="false"] summary .app-icon:first-child { color: light-dark(#9a6700, #d29922); }
-.github-thread-list [data-resolved="true"] summary .app-icon:first-child { color: light-dark(#1a7f37, #3fb950); }
+.github-thread-list [data-group="pending"] summary .app-icon:first-child { color: var(--muted); }
+.github-thread-list [data-group="unresolved"] summary .app-icon:first-child { color: light-dark(#9a6700, #d29922); }
+.github-thread-list [data-group="resolved"] summary .app-icon:first-child { color: light-dark(#1a7f37, #3fb950); }
 .github-thread {
   width: 100%;
   display: flex;
@@ -81,6 +82,9 @@
 .github-thread-info > span, .github-thread-info strong { overflow: hidden; text-overflow: ellipsis; }
 .github-thread-info > span:first-child { display: flex; align-items: baseline; gap: 6px; }
 .github-thread-info time, .github-thread-info > span:last-child { font-size: 11px; color: var(--muted); }
+.github-thread-location { display: flex; gap: 5px; align-items: center; }
+.github-thread-location > span { overflow: hidden; text-overflow: ellipsis; }
+.github-thread-location small { font-size: 10px; padding: 0 5px; border: 1px solid var(--border); border-radius: 10px; }
 
 .github-pending-comment { padding: 8px 12px; white-space: pre-wrap; user-select: text; }
 .github-pending-comment strong { display: block; margin-bottom: 3px; }

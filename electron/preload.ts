@@ -74,9 +74,13 @@ const github:GitHubApi={
   remotes:id=>ipcRenderer.invoke('revu:github','remotes',id),
   repository:fullName=>ipcRenderer.invoke('revu:github','repository',fullName),
   openPullCount:name=>ipcRenderer.invoke('revu:github','openPullCount',name),
+  recentPushes:(name,defaultBranch,branches)=>ipcRenderer.invoke('revu:github','recentPushes',name,{defaultBranch,branches}),
+  afterPush:(id,targets,suggestSince)=>ipcRenderer.invoke('revu:github','afterPush',id,{targets,suggestSince}),
   pullRequests:(name,filter,after)=>ipcRenderer.invoke('revu:github','pullRequests',name,filter,after),
   pullCommits:(name,number,after)=>ipcRenderer.invoke('revu:github','pullCommits',name,number,after),
   pullFiles:(name,number)=>ipcRenderer.invoke('revu:github','pullFiles',name,number),
+  pullDiff:(name,number,input)=>ipcRenderer.invoke('revu:github','pullDiff',name,number,input),
+  comment:(name,number,input)=>ipcRenderer.invoke('revu:github','comment',name,number,input),
   changedFiles:(name,range)=>ipcRenderer.invoke('revu:github','changedFiles',name,range),
   pullThreads:(name,number)=>ipcRenderer.invoke('revu:github','pullThreads',name,number),
   pendingReview:(name,number)=>ipcRenderer.invoke('revu:github','pendingReview',name,number),
@@ -91,6 +95,11 @@ const github:GitHubApi={
     const receive=(_event:Electron.IpcRendererEvent,id:string)=>listener(id);
     ipcRenderer.on('revu:github-config-changed',receive);
     return ()=>ipcRenderer.removeListener('revu:github-config-changed',receive);
+  },
+  onPushRefresh:listener=>{
+    const receive=(_event:Electron.IpcRendererEvent,repo:string)=>listener(repo);
+    ipcRenderer.on('revu:github-push-refresh',receive);
+    return ()=>ipcRenderer.removeListener('revu:github-push-refresh',receive);
   },
   run:action=>ipcRenderer.invoke('revu:github',action),
   onChange:listener=>{

@@ -25,8 +25,9 @@ import ProjectDropdown from './ProjectDropdown';
 import ResizeHandle from './ResizeHandle';
 import ScrollbarScope from './ScrollbarScope';
 import './GitPage.css';
+import type {NotificationAction} from './NotificationCenter';
 
-type Notice=(level:'info'|'warning'|'error',message:string)=>void;
+type Notice=(level:'info'|'warning'|'error',message:string,action?:NotificationAction)=>void;
 interface GitPageProps {
   projects:Project[];
   projectId:string|null;

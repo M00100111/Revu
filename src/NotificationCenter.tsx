@@ -3,10 +3,14 @@ import Icon from './Icon';
 import ScrollbarScope from './ScrollbarScope';
 
 export type NotificationLevel='persistent-info'|'info'|'success'|'warning'|'error';
-export interface NotificationAction {type:'open-agent-session';projectId:string;sessionId:string;runKey?:string;question?:boolean}
+interface AgentAction {type:'open-agent-session';projectId:string;sessionId:string;runKey?:string;question?:boolean}
+interface CompareLink {key:string;url:string}
+export type NotificationAction=AgentAction|{type:'compare-pull-request';suggestion:Promise<CompareLink|undefined>};
+type Activate=(id:string,target?:'compare')=>void;
 export interface AppNotification {
   id:string;level:NotificationLevel;message:string;createdAt:number;read:boolean;toast:boolean;count:number;
-  action?:NotificationAction;
+  action?:AgentAction;
+  compare?:CompareLink|null;
 }
 
 function visibleLevel(level:NotificationLevel){return level==='persistent-info'?'info':level;}
@@ -28,7 +32,16 @@ function CopyNotification({message}:{message:string}){
   </button>;
 }
 
-function Toast({notification,onClose,onActivate}:{notification:AppNotification;onClose:(id:string)=>void;onActivate:(id:string)=>void}){
+function CompareButton({notification,onActivate}:{notification:AppNotification;onActivate:Activate}){
+  if(!notification.compare)return null;
+  return <div className="notification-compare">
+    <button type="button" className="github-review-button" onClick={()=>onActivate(notification.id,'compare')}>
+      Compare &amp; pull request
+    </button>
+  </div>;
+}
+
+function Toast({notification,onClose,onActivate}:{notification:AppNotification;onClose:(id:string)=>void;onActivate:Activate}){
   useEffect(()=>{
     if(notification.level!=='info'&&notification.level!=='success')return;
     const timer=setTimeout(()=>onClose(notification.id),5000);
@@ -40,6 +53,7 @@ function Toast({notification,onClose,onActivate}:{notification:AppNotification;o
       <span><strong>{visibleLevel(notification.level)}</strong>{notification.count>1&&<i>×{notification.count}</i>}</span>
       <p>{notification.message}</p>
     </button>
+    <CompareButton notification={notification} onActivate={onActivate}/>
     <button className="icon-button" title="Dismiss" aria-label="Dismiss notification"
       onClick={()=>onClose(notification.id)}><Icon name="close" size={13}/></button>
   </article>;
@@ -47,7 +61,7 @@ function Toast({notification,onClose,onActivate}:{notification:AppNotification;o
 
 export default function NotificationCenter({notifications,open,onClose,onDismissToast,onDelete,onActivate,onReadAll,onClear}:{
   notifications:AppNotification[];open:boolean;onClose:()=>void;onDismissToast:(id:string)=>void;
-  onDelete:(id:string)=>void;onActivate:(id:string)=>void;onReadAll:()=>void;onClear:()=>void;
+  onDelete:(id:string)=>void;onActivate:Activate;onReadAll:()=>void;onClear:()=>void;
 }){
   const toasts=notifications.filter(notification=>notification.toast);
   return <>
@@ -72,6 +86,7 @@ export default function NotificationCenter({notifications,open,onClose,onDismiss
             <button className="icon-button" title="Delete" aria-label="Delete notification"
               onClick={()=>onDelete(notification.id)}><Icon name="close" size={12}/></button>
           </div>
+          <CompareButton notification={notification} onActivate={onActivate}/>
         </article>)}
       </ScrollbarScope>
     </section>}

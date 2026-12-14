@@ -13,7 +13,7 @@ Object.assign(window,{notificationTest:fixture,revu:{copyText:async(text:string)
 const root=createRoot(document.body.appendChild(document.createElement('main')));
 function render(items:AppNotification[]=notifications){
   flushSync(()=>root.render(<NotificationCenter notifications={items} open onClose={()=>actions.push('close')}
-    onDismissToast={id=>actions.push('dismiss '+id)} onActivate={id=>actions.push('activate '+id)} onDelete={id=>actions.push('delete '+id)}
+    onDismissToast={id=>actions.push('dismiss '+id)} onActivate={(id,target)=>actions.push((target??'activate')+' '+id)} onDelete={id=>actions.push('delete '+id)}
     onReadAll={()=>actions.push('read all')} onClear={()=>actions.push('clear')}/>));
 }
 render();

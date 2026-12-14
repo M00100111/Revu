@@ -1,11 +1,10 @@
-import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react';
 import type {Project} from '../shared/types';
 import {selectGitHubRemote, type GitHubFile, type GitHubRemote, type GitHubRepositoryResult} from '../shared/github';
 import GitHubCodeView from './GitHubCodeView';
 import GitHubPullRequestsView from './GitHubPullRequestsView';
 import GitHubPullDetail from './GitHubPullDetail';
-import type {PullRequestItem} from '../shared/githubPullRequests';
-import {pullSession, recentPull, rememberPull} from './githubPullSession';
+import {pullSession, type GitHubView} from './githubPullSession';
 import {usePanelWindow} from './PanelPortal';
 import GitRepositorySettings from './GitRepositorySettings';
 import ProjectDropdown from './ProjectDropdown';
@@ -19,17 +18,15 @@ export interface GitHubProjectProps {
   onGitHubFile: (project: Project, file: GitHubFile, keep: boolean) => void;
 }
 
-type View = 'Code' | 'Pull requests' | 'Detail';
 type PanelProps = GitHubProjectProps & {login: string};
+const noSubscription = () => () => {};
 
 export default function GitHubRepositoryPanel({project, ...props}: PanelProps) {
-  const [view, setView] = useState<View>('Code');
   if (!project) return <p className="sidebar-empty">Open a project to begin</p>;
-  return <Repository key={JSON.stringify([props.login, project.id])} {...props} project={project} view={view} setView={setView}/>;
+  return <Repository key={JSON.stringify([props.login, project.id, project.root])} {...props} project={project}/>;
 }
 
-function Repository({projects, project, onProjectChange, onOpenGit, onGitHubFile, login, view: requestedView, setView}:
-  PanelProps & {project: Project; view: View; setView: (view: View) => void}) {
+function Repository({projects, project, onProjectChange, onOpenGit, onGitHubFile, login}: PanelProps & {project: Project}) {
   const storageKey = 'revu-github-remote:' + project.root;
   const [preferred, setPreferred] = useState(() => localStorage.getItem(storageKey));
   const [remotes, setRemotes] = useState<GitHubRemote[] | null>();
@@ -42,23 +39,14 @@ function Repository({projects, project, onProjectChange, onOpenGit, onGitHubFile
   const remote = remotes && selectGitHubRemote(remotes, preferred);
   const repository = result?.status === 'ready' ? result.repository : null;
   const repositoryId = repository?.id;
-  const scope = JSON.stringify([login, project.root, remote?.fullName ?? preferred]);
-  const [tab, setTab] = useState(() => ({scope, item: recentPull(scope)}));
-  const selected = tab.scope === scope ? tab.item : undefined;
-  const [snapshotSha, setSnapshotSha] = useState<string>();
-  const view = requestedView === 'Detail' && !selected ? 'Pull requests' : requestedView;
-  const beforeDetailClick = useRef<View>(view);
+  // Wait for GitHub's repository ID. Loading remotes must not overwrite a saved tab.
+  const session = repository && pullSession(login, project.root, repository.id);
+  const tabs = useSyncExternalStore(session?.subscribe ?? noSubscription, () => session?.snapshot());
+  const view = tabs?.view ?? 'Code';
+  const selected = tabs?.selected;
+  const beforeDetailClick = useRef<GitHubView>(view);
   const toolbar = useRef<HTMLDivElement>(null);
   const panel = usePanelWindow();
-  const updatePull = useCallback((item: PullRequestItem) => setTab({scope, item}), [scope]);
-  useEffect(() => {
-    if (tab.scope !== scope) {
-      setTab({scope, item: undefined});
-      setSnapshotSha(undefined);
-    }
-    rememberPull(scope, selected);
-  }, [scope, selected, tab.scope]);
-
   // Measure the actual title, project and count instead of assuming a character width.
   useLayoutEffect(() => {
     const bar = toolbar.current;
@@ -188,12 +176,12 @@ function Repository({projects, project, onProjectChange, onOpenGit, onGitHubFile
           const selected = projects.find(item => item.id === id);
           if (selected) onProjectChange(selected.root);
         }}/>
-      {repository && <>
+      {repository && session && <>
         <span className="github-visibility" title={repository.fullName}>{repository.visibility}</span>
         <div className="model-setting-switch github-views" role="group" aria-label="GitHub view">
           {(['Code', 'Pull requests'] as const).map(name =>
             <button key={name} className={view === name ? 'active' : ''} aria-pressed={view === name}
-              onClick={() => { if (view !== name) setSnapshotSha(undefined); setView(name); }}>
+              onClick={() => session.activate(name)}>
               <Icon name={name === 'Code' ? 'githubCode' : 'githubPullRequests'} size={14}/>
               {name}
               {name === 'Pull requests' && openCounts[repository.id] > 0 &&
@@ -204,12 +192,9 @@ function Repository({projects, project, onProjectChange, onOpenGit, onGitHubFile
             onClick={event => {
               // Both clicks run before dblclick. Keep the view from the first one.
               if (event.detail < 2) beforeDetailClick.current = view;
-              setView('Detail');
+              session.activate('Detail');
             }}
-            onDoubleClick={() => {
-              setTab({scope, item: undefined});
-              setView(beforeDetailClick.current === 'Code' ? 'Code' : 'Pull requests');
-            }}>
+            onDoubleClick={() => session.closePull(beforeDetailClick.current)}>
             <Icon name={`pr${selected.status}`} size={14}/>
             <span>{selected.title}</span>
             <span>Detail</span>
@@ -217,24 +202,19 @@ function Repository({projects, project, onProjectChange, onOpenGit, onGitHubFile
         </div>
       </>}
     </div>
-    {repository && view === 'Code'
+    {repository && session && view === 'Code'
       ? <GitHubCodeView key={repository.id} projectRoot={project.root} repository={repository} renderActions={renderActions}
-          snapshotSha={tab.scope === scope ? snapshotSha : undefined} onExitSnapshot={() => setSnapshotSha(undefined)}
-          onOpenCount={onOpenCount}
+          snapshotSha={tabs?.snapshotSha} onExitSnapshot={() => session.browse()}
+          onOpenCount={onOpenCount} openUrl={openUrl}
           onInaccessible={() => setResult({status: 'inaccessible'})}
           onOpen={(file, keep) => onGitHubFile(project, file, keep)}/>
-      : repository && view === 'Detail' && selected
-        ? <GitHubPullDetail key={selected.number} projectRoot={project.root} repository={repository} item={selected}
+      : repository && session && view === 'Detail' && selected
+        ? <GitHubPullDetail key={selected.number} projectId={project.id} projectRoot={project.root} repository={repository} item={selected}
             login={login} renderActions={renderActions} openUrl={openUrl} onOpenCount={onOpenCount}
-            onUpdate={updatePull} onBrowse={sha => { setSnapshotSha(sha); setView('Code'); }} manageAccess={manageAccess}/>
-      : repository ? <GitHubPullRequestsView key={repository.id} projectRoot={project.root} repository={repository}
+            onUpdate={session.updatePull} onBrowse={sha => session.browse(sha)} manageAccess={manageAccess}/>
+      : repository && session ? <GitHubPullRequestsView key={repository.id} projectRoot={project.root} repository={repository}
           login={login} renderActions={renderActions} onOpenCount={onOpenCount}
-          onSelect={item => {
-            const cached = pullSession(login, project.root, repository.id).details.get(item.number);
-            if (cached) cached.section = '/files';
-            updatePull(item);
-            setView('Detail');
-          }}
+          onSelect={item => session.openPull(item)}
           manageAccess={manageAccess}/>
         : remoteMenu && <div className="git-toolbar">{remoteMenu}</div>}
     {repository && accessError && <div className="github-code-notice" role="alert">Could not open GitHub in your browser.</div>}

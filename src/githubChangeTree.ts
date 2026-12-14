@@ -1,4 +1,35 @@
-import type {ChangedFile} from '../shared/githubChanges';
+import type {ChangedFile, ReviewThread} from '../shared/githubChanges';
+import {newestThreadFirst} from './githubConversations';
+
+export function fileThreadOrder(a: ReviewThread, b: ReviewThread) {
+  return Number(!!b.fileLevel) - Number(!!a.fileLevel) || newestThreadFirst(a, b);
+}
+
+// Index PR-wide threads against the visible comparison. Prefer exact paths, and
+// use rename history in either direction when browsing an earlier revision.
+export function fileDiscussions(files: ChangedFile[], current: ChangedFile[] = [], threads: ReviewThread[] = []) {
+  const paths = new Map(files.map(file => [file.path, file.path]));
+  for (const list of [files, current]) {
+    for (const {path, previousPath, status} of list) {
+      if (status !== 'RENAMED' || !previousPath) continue;
+      if (paths.has(path) && !paths.has(previousPath)) paths.set(previousPath, paths.get(path)!);
+      else if (paths.has(previousPath) && !paths.has(path)) paths.set(path, paths.get(previousPath)!);
+    }
+  }
+  const grouped = new Map<string, {threads: ReviewThread[]; count: number}>();
+  let max = 0;
+  for (const thread of threads) {
+    const path = paths.get(thread.path);
+    if (!path) continue;
+    const group = grouped.get(path) ?? {threads: [], count: 0};
+    group.threads.push(thread);
+    // The first comment is already included in the thread's comments connection.
+    group.count += thread.comments?.length || 1;
+    max = Math.max(max, group.count);
+    grouped.set(path, group);
+  }
+  return {grouped, digits: max ? String(max).length : 0};
+}
 
 interface Directory {
   folders: Map<string, Directory>;

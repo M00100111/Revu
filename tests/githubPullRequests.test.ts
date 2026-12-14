@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {GitHubCode} from '../server/githubCode';
 import {diffBlocks, pullListUrl, pullSearch, type PullCategory, type PullFilter} from '../shared/githubPullRequests';
-import {appendCommits, appendPullPage, clearPullSessions, pullDetail, pullList, pullSession, recentPull, rememberPull, sameHistory} from '../src/githubPullSession';
+import {appendCommits, appendPullPage, clearPullSessions, pullDetail, pullList, pullSession, sameHistory} from '../src/githubPullSession';
+import {ChangesData} from '../src/githubChangesData';
+import {createReviewDraft} from '../src/githubReviewDraft';
 
 const repo = 'owner/Repo';
 const open: PullFilter = {category: 'all', state: 'open'};
@@ -171,12 +173,84 @@ test('detail cache separates repositories and PR numbers, clearing on sign out',
   assert.equal(pullDetail(session, 1).scrollTop, 127);
   assert.equal(pullDetail(session, 2).data, undefined);
   assert.equal(pullDetail(pullSession('me', 'a', 2), 1).scrollTop, 0);
-  rememberPull('repo', cache.data.detail);
-  assert.equal(recentPull('other'), undefined);
-  assert.equal(recentPull('repo')?.number, 1);
+  session.openPull(cache.data.detail);
+  assert.equal(pullSession('me', 'a', 2).snapshot().selected, undefined);
+  assert.equal(pullSession('me', 'a', 1).snapshot().selected?.number, 1);
   clearPullSessions();
-  assert.equal(recentPull('repo'), undefined);
+  assert.deepEqual(pullSession('me', 'a', 1).snapshot(), {view: 'Code'});
   assert.equal(pullDetail(pullSession('me', 'a', 1), 1).data, undefined);
+});
+
+test('remount restores independent tabs and PR detail state without treating restoration as a new list click', t => {
+  t.after(clearPullSessions);
+  const current = () => pullSession('me', 'work', 42);
+  const session = current();
+  const item = {number: 3, title: 'Review', status: 'Open' as const, author: 'me', owner: true, comments: 1};
+  const views: string[] = [];
+  const unsubscribe = session.subscribe(() => views.push(session.snapshot().view));
+  session.activate('Pull requests');
+  assert.equal(current().snapshot().view, 'Pull requests');
+  session.openPull(item);
+  assert.deepEqual(views, ['Pull requests', 'Detail']);
+  unsubscribe();
+  const cache = pullDetail(session, item.number);
+  cache.section = '/commits';
+  cache.scrollTop = 110;
+  const selection = {kind: 'range' as const, anchor: 'a', end: 'b'};
+  cache.changes = {
+    draft: createReviewDraft(), remote: new ChangesData(), selection,
+    chunks: {scope: 'a...b', path: 'src/main.ts', scrollTop: 94}, trees: new Map()
+  };
+  cache.changes.trees.set('a...b', {
+    filter: 'main', selected: 'src/main.ts',
+    full: {collapsed: new Set(['tests']), scrollTop: 180}, filtered: {collapsed: new Set(), scrollTop: 20}
+  });
+  for (const other of [pullSession('other', 'work', 42), pullSession('me', 'other', 42), pullSession('me', 'work', 24)]) {
+    assert.deepEqual(other.snapshot(), {view: 'Code'});
+    other.openPull({...item, number: 9});
+  }
+  assert.deepEqual(current().snapshot(), {view: 'Detail', selected: item});
+  const restored = pullDetail(current(), 3);
+  assert.equal(restored.section, '/commits');
+  assert.equal(restored.scrollTop, 110);
+  assert.deepEqual(restored.changes?.selection, selection);
+  assert.equal(restored.changes?.chunks?.scrollTop, 94);
+  assert.equal(restored.changes?.trees.get('a...b')?.filtered.scrollTop, 20);
+  current().activate('Pull requests');
+  current().activate('Detail');
+  assert.equal(restored.section, '/commits');
+  current().activate('Pull requests');
+  current().openPull(item);
+  assert.equal(restored.section, '/files');
+  assert.equal(restored.changes?.chunks?.path, 'src/main.ts');
+  current().closePull('Detail');
+  assert.equal(restored.changes?.chunks, undefined);
+  assert.deepEqual(views, ['Pull requests', 'Detail']);
+});
+
+test('closing Detail honors the first click, preserves a code snapshot and ignores late detail updates', t => {
+  t.after(clearPullSessions);
+  const current = () => pullSession('me', 'checkout', 8);
+  const item = {number: 1, title: 'Old', status: 'Open' as const, author: 'me', owner: true, comments: 0};
+  const session = current();
+  session.openPull(item);
+  session.updatePull({...item, title: 'Updated'});
+  session.browse(head);
+  assert.equal(current().snapshot().selected?.title, 'Updated');
+  assert.equal(current().snapshot().snapshotSha, head);
+  const previous = session.snapshot().view;
+  session.activate('Detail');
+  session.activate('Detail');
+  session.closePull(previous);
+  session.updatePull(item);
+  assert.deepEqual(current().snapshot(), {view: 'Code', snapshotSha: head});
+  session.activate('Pull requests');
+  assert.equal(current().snapshot().snapshotSha, undefined);
+  session.openPull(item);
+  session.closePull('Detail');
+  assert.deepEqual(current().snapshot(), {view: 'Pull requests'});
+  session.activate('Detail');
+  assert.equal(current().snapshot().view, 'Pull requests');
 });
 
 test('diffstat shows five blocks, flooring each proportion independently', () => {

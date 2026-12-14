@@ -6,6 +6,7 @@ import type {GitFileSnapshot} from '../shared/gitCommitPreview';
 import {monaco,tokenizeSnapshot} from './editor';
 import Icon from './Icon';
 import StagedChunkActions from './StagedChunkActions';
+import {previewContextRanges,type ContextRange} from './gitPreviewContext';
 
 export function ViewFileButton({disabled,onClick}:{disabled:boolean;onClick:()=>void}){
   return <button type="button" className="icon-button" title="View File" aria-label="View File"
@@ -33,7 +34,7 @@ function lineHighlights(segments:InlineSegment[]){
   return result;
 }
 
-function CodeLine({number,raw,kind,tokens,marks=[]}:{number:number;raw:string;kind:'context'|'before'|'after';tokens?:Token[];marks?:Span[]}){
+function CodeLine({number,raw,kind,tokens,marks=[]}:{number:number;raw:string;kind:'context'|'before'|'after'|'outside-patch';tokens?:Token[];marks?:Span[]}){
   const text=raw.replace(/\r?\n$/,'');
   const stops=new Set([0,text.length]);
   for(const token of tokens??[])if(token.offset<text.length)stops.add(token.offset);
@@ -49,10 +50,14 @@ function CodeLine({number,raw,kind,tokens,marks=[]}:{number:number;raw:string;ki
     })}</code></div>;
 }
 
-function ContextLines({source,tokens,start,end,previous,next}:{
-  source:string[];tokens?:Token[][];start:number;end:number;previous:boolean;next:boolean;
+function ContextLines({source,tokens,range,previous,next}:{
+  source:string[];tokens?:Token[][];range:ContextRange;previous:boolean;next:boolean;
 }){
-  const [count,setCount]=useState(contextStep);
+  const {start,end,kind}=range;
+  const [count,setCount]=useState(kind==='local'?contextStep:0);
+  const rows=(from:number,to:number)=>source.slice(from,to).map((raw,i)=>
+    <CodeLine key={from+i} number={from+i+1} raw={raw} kind={kind==='outside'?'outside-patch':'context'} tokens={tokens?.[from+i]}/>);
+  if(kind==='patch')return rows(start,end);
   const prefixEnd=previous?Math.min(start+count,end):start;
   const suffixStart=next?Math.max(end-count,prefixEnd):end;
   const hidden=suffixStart-prefixEnd;
@@ -68,15 +73,13 @@ function ContextLines({source,tokens,start,end,previous,next}:{
     flushSync(()=>setCount(current=>current+contextStep));
     if(anchor&&list.contains(anchor))list.scrollTop+=relativeTop()-top;
   }
-  const rows=(from:number,to:number)=>source.slice(from,to).map((raw,i)=>
-    <CodeLine key={from+i} number={from+i+1} raw={raw} kind="context" tokens={tokens?.[from+i]}/>);
   return <>{rows(start,prefixEnd)}
     {hidden>0&&<button type="button" className="git-code-gap" title={label} aria-label={label}
       onClick={event=>expand(event.currentTarget)}>⋯</button>}
     {rows(suffixStart,end)}</>;
 }
 
-function previewLines({text,chunks,deleted}:Snapshot){
+function previewLines({text,chunks,deleted}:Snapshot,patchLines?:ReadonlyMap<number,unknown>){
   const after=deleted?'':text;
   const source=lines(after);
   let offset=0,oldDelta=0;
@@ -93,12 +96,16 @@ function previewLines({text,chunks,deleted}:Snapshot){
       beforeMarks:marked?lineHighlights(marked.before):[],afterMarks:marked?lineHighlights(marked.after):[]};
   });
   oldParts.push(after.slice(offset));
-  return {after,before:oldParts.join(''),source,blocks};
+  const context=blocks.map(({start},i)=>previewContextRanges(blocks[i-1]?.end??0,start,patchLines));
+  if(blocks.length)context.push(previewContextRanges(blocks[blocks.length-1].end,source.length,patchLines));
+  return {after,before:oldParts.join(''),source,blocks,context};
 }
 
-export default function GitChunkPreview({preview,path,busy,onUnstage}:{preview:Snapshot;path:string;busy?:boolean;onUnstage?:(chunk:Chunk)=>void}){
+export default function GitChunkPreview({preview,path,busy,onUnstage,patchLines}:{
+  preview:Snapshot;path:string;busy?:boolean;onUnstage?:(chunk:Chunk)=>void;patchLines?:ReadonlyMap<number,unknown>;
+}){
   const list=useRef<HTMLDivElement>(null);
-  const data=useMemo(()=>previewLines(preview),[preview]);
+  const data=useMemo(()=>previewLines(preview,patchLines),[preview,patchLines]);
   const [syntax,setSyntax]=useState<{source:typeof data;before:Token[][];after:Token[][]}>();
   useEffect(()=>{
     let live=true;
@@ -110,6 +117,10 @@ export default function GitChunkPreview({preview,path,busy,onUnstage}:{preview:S
     return ()=>{live=false;};
   },[path,data]);
   const tokens=syntax?.source===data?syntax:undefined;
+  function context(index:number){
+    return data.context[index]?.map(range=><ContextLines key={range.start} range={range} source={data.source}
+      tokens={tokens?.after} previous={index>0||range.start>0} next={index<data.blocks.length||range.end<data.source.length}/>);
+  }
   function navigate(index:number,direction:number){
     const rows=list.current?.querySelectorAll<HTMLElement>('section.inline-review');
     if(!rows?.length)return;
@@ -119,8 +130,7 @@ export default function GitChunkPreview({preview,path,busy,onUnstage}:{preview:S
   return <div className="staged-chunk-list git-code-preview" ref={list} data-panel-scroll>{data.blocks.map((block,i)=>{
     const {chunk,start,oldStart}=block;
     return <Fragment key={chunk.id}>
-      <ContextLines source={data.source} tokens={tokens?.after} start={data.blocks[i-1]?.end??0}
-        end={start} previous={i>0} next/>
+      {context(i)}
       <section className="inline-review" tabIndex={-1} data-staged-chunk={onUnstage?chunk.id:undefined} data-commit-chunk={onUnstage?undefined:chunk.id}>
         <StagedChunkActions chunk={chunk} busy={busy} onUnstage={onUnstage} canNavigate={data.blocks.length>1}
           onNavigate={direction=>navigate(i,direction)}/>
@@ -130,6 +140,5 @@ export default function GitChunkPreview({preview,path,busy,onUnstage}:{preview:S
           tokens={tokens?.after[start+j]} marks={block.afterMarks[j]}/>)}
       </section>
     </Fragment>;
-  })}{data.blocks.length>0&&<ContextLines source={data.source} tokens={tokens?.after}
-    start={data.blocks[data.blocks.length-1].end} end={data.source.length} previous next={false}/>}</div>;
+  })}{context(data.blocks.length)}</div>;
 }

@@ -82,5 +82,17 @@
 .github-changed-name[data-status="RENAMED"] { color: var(--status-running); }
 
 .github-changed-tree .icon-button { flex: none; width: 24px; height: 24px; padding: 0; }
+.github-changed-tree .github-file-comments {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 3px;
+  padding-inline: 4px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
 .github-changed-tree .icon-button:enabled:hover { background: color-mix(in srgb, var(--text) 10%, transparent); }
 .github-changed-tree .icon-button:disabled { background: none; color: var(--muted); }
+.github-changed-tree .icon-button[data-discussion="pending"] { color: var(--status-question); }
+.github-changed-tree .icon-button[data-discussion="unresolved"] { color: var(--status-running); }
+.github-changed-tree .icon-button[data-discussion="resolved"] { color: var(--muted); }

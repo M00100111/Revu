@@ -12,6 +12,7 @@ import './GitHubPullDetail.css';
 
 interface Props {
   login: string;
+  projectId: string;
   projectRoot: string;
   repository: GitHubRepository;
   item: PullRequestItem;
@@ -93,7 +94,7 @@ function PullHeader({item, detail}: {item: PullRequestItem; detail?: PullDetail}
   </section>;
 }
 
-export default function GitHubPullDetail({login, projectRoot, repository, item, renderActions, openUrl,
+export default function GitHubPullDetail({login, projectId, projectRoot, repository, item, renderActions, openUrl,
   onOpenCount, onUpdate, onBrowse, manageAccess}: Props) {
   const panel = usePanelWindow();
   const {number} = item;
@@ -197,6 +198,8 @@ export default function GitHubPullDetail({login, projectRoot, repository, item, 
     if (id !== '/commits' && id !== '/files') return openUrl(url + id);
     if (sha) {
       const memory = changesMemory(cache);
+      const previous = memory.selection;
+      if (previous.kind !== 'range' || previous.anchor !== sha || previous.end !== sha) memory.chunks = undefined;
       memory.selection = commitSelection(sha);
       const tree = memory.trees.get(sha);
       if (tree) tree.filter = '';
@@ -220,7 +223,7 @@ export default function GitHubPullDetail({login, projectRoot, repository, item, 
         : error === 'inaccessible' ? 'Unable to access pull request.' : 'Unable to load commits. Try refreshing.'}
       {error === 'inaccessible' && <button className="github-pr-access" onClick={manageAccess}>Manage access</button>}
     </div>}
-    {files && data ? <GitHubFilesChanged login={login} repo={repo} url={url} data={data}
+    {files && data ? <GitHubFilesChanged login={login} projectId={projectId} repo={repo} url={url} data={data}
       memory={changesMemory(cache)} revision={revision} openUrl={openUrl} onReviewed={refresh} manageAccess={manageAccess}/>
     : <div className="github-commit-list" ref={root} data-panel-scroll aria-busy={busy}
       onScroll={event => { cache.scrollTop = event.currentTarget.scrollTop; }}>

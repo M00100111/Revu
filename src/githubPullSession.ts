@@ -6,10 +6,58 @@ interface PullList {
   scrollTop: number;
 }
 
-export interface PullSession {
-  filter: PullFilter;
-  lists: Map<string, PullList>;
-  details: Map<number, PullDetailCache>;
+export type GitHubView = 'Code' | 'Pull requests' | 'Detail';
+interface RepositoryTabs {
+  view: GitHubView;
+  selected?: PullRequestItem;
+  snapshotSha?: string;
+}
+
+// The sidebar unmounts when another activity opens. Keep its tabs alongside
+// the existing per-repository list, timeline and Files changed memories.
+export class PullSession {
+  filter: PullFilter = {category: 'all', state: 'open'};
+  readonly lists = new Map<string, PullList>();
+  readonly details = new Map<number, PullDetailCache>();
+  private tabs: RepositoryTabs = {view: 'Code'};
+  private listeners = new Set<() => void>();
+
+  snapshot = () => this.tabs;
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  };
+  private publish(tabs: RepositoryTabs) {
+    this.tabs = tabs;
+    for (const listener of this.listeners) listener();
+  }
+
+  activate(view: GitHubView) {
+    if (view === this.tabs.view || (view === 'Detail' && !this.tabs.selected)) return;
+    this.publish({view, selected: this.tabs.selected, snapshotSha: view === 'Detail' ? this.tabs.snapshotSha : undefined});
+  }
+
+  browse(snapshotSha?: string) {
+    this.publish({view: 'Code', selected: this.tabs.selected, snapshotSha});
+  }
+
+  openPull(item: PullRequestItem) {
+    // An explicit list click opens Files changed. Restoring the same tab does not.
+    pullDetail(this, item.number).section = '/files';
+    this.publish({view: 'Detail', selected: item});
+  }
+
+  updatePull = (item: PullRequestItem) => {
+    if (this.tabs.selected?.number === item.number) this.publish({...this.tabs, selected: item});
+  };
+
+  closePull(previous: GitHubView) {
+    const {selected, snapshotSha} = this.tabs;
+    if (!selected) return;
+    const changes = this.details.get(selected.number)?.changes;
+    if (changes) changes.chunks = undefined;
+    this.publish(previous === 'Code' ? {view: 'Code', snapshotSha} : {view: 'Pull requests'});
+  }
 }
 
 export interface PullDetailCache {
@@ -26,27 +74,17 @@ export function clearPullDetails(session: PullSession) {
   }
 }
 
-// Only the latest detail tab survives hiding and reopening the GitHub panel.
-let recent: {scope: string; item: PullRequestItem} | undefined;
-export function recentPull(scope: string) {
-  return recent?.scope === scope ? recent.item : undefined;
-}
-export function rememberPull(scope: string, item?: PullRequestItem) {
-  recent = item ? {scope, item} : undefined;
-}
-
 const sessions = new Map<string, PullSession>();
 
 export function clearPullSessions() {
   sessions.clear();
-  recent = undefined;
 }
 
 export function pullSession(login: string, root: string, repositoryId: number) {
   const key = JSON.stringify([login, root, repositoryId]);
   let session = sessions.get(key);
   if (!session) {
-    session = {filter: {category: 'all', state: 'open'}, lists: new Map(), details: new Map()};
+    session = new PullSession();
     sessions.set(key, session);
   }
   return session;

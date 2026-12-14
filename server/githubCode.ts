@@ -1,13 +1,16 @@
 import {decodeCodeText} from '../shared/codeSource';
-import {githubHistoryBatchSize, githubPreviewLimit, type GitHubEntryCommit, type GitHubBranch,
+import {githubCompareUrl, githubHistoryBatchSize, githubPreviewLimit, type GitHubEntryCommit, type GitHubBranch,
   type GitHubCommit, type GitHubDirectory, type GitHubEntry} from '../shared/github';
-import {checkSha, githubRequestError, RequestError} from './githubApi';
+import {checkSha, getGitHubRepository, githubRequestError, RequestError} from './githubApi';
 import type {GitHubAuth} from './githubAuth';
 import {isGitHubRepositoryName} from './githubRepository';
 import {getOpenPullCount, getPullCommits, getPullRequests} from './githubPullRequests';
+import {getRecentPushes} from './githubPushes';
 import type {PullFilter} from '../shared/githubPullRequests';
-import {getChangedFiles, getPullFiles, getPullThreads, getPendingReview, setFileViewed, submitReview} from './githubChanges';
-import type {ChangeResult, FileComparison, ReviewInput} from '../shared/githubChanges';
+import {getPullFiles, getPendingReview, setFileViewed, submitReview} from './githubChanges';
+import {GitHubDiffs} from './githubDiff';
+import {getPullThreads, postComment} from './githubComments';
+import type {ChangeResult, CommentInput, FileComparison, PullDiffRequest, ReviewInput} from '../shared/githubChanges';
 
 function retryTime(response: Response) {
   const delay = Number(response.headers.get('retry-after')) * 1000;
@@ -83,14 +86,18 @@ function listEntries(tree: Tree, path: string) {
 export class GitHubCode {
   private commits = cache<Commit | null>(600);
   private entryHistory = cache<GitHubEntryCommit | null>(600);
+  private ahead = cache<boolean>(64);
   private trees = cache<Tree | null>(4);
   private folders = cache<GitHubEntry[]>(40);
   private files = cache<string>(8);
   private retryAt = 0;
   private graphqlRetryAt = 0;
   private pendingQueries = new Map<string, Promise<unknown>>();
+  private reviewVersion = 0;
 
-  constructor(private auth: Pick<GitHubAuth, 'get' | 'graphql'> & {viewerLogin?: string}) {}
+  private diffs = new GitHubDiffs((repo, path) => this.request(repo, path), (repo, sha) => this.blob(repo, sha));
+
+  constructor(private auth: Pick<GitHubAuth, 'get' | 'graphql'> & Partial<Pick<GitHubAuth, 'viewerLogin' | 'post'>>) {}
 
   async run<T>(fullName: string, load: () => Promise<T>): Promise<ChangeResult<T>> {
     if (!isGitHubRepositoryName(fullName)) throw new Error('Invalid GitHub repository.');
@@ -102,12 +109,19 @@ export class GitHubCode {
     }
   }
 
-  private async request(repo: string, path: string) {
+  private async request(repo: string, path: string, body?: Record<string, string | number>) {
     if (Date.now() < this.retryAt) throw new RequestError('limited');
-    const response = await this.auth.get('/repos/' + repo + path);
+    const route = '/repos/' + repo + path;
+    const response = body ? await this.auth.post?.(route, body) : await this.auth.get(route);
+    if (!response) throw new Error('Missing GitHub transport.');
     const error = githubRequestError(response);
     if (error === 'limited') this.retryAt = retryTime(response);
-    if (error) throw new RequestError(error, undefined, response.status === 404 ? 'notFound' : undefined);
+    if (error) {
+      const data = body ? await response.json().catch(() => null) : null;
+      const message = data?.errors?.[0]?.message ?? data?.message;
+      throw new RequestError(error, typeof message === 'string' ? message.slice(0, 500) : undefined,
+        response.status === 404 ? 'notFound' : undefined);
+    }
     return response;
   }
 
@@ -128,7 +142,8 @@ export class GitHubCode {
   }
 
   private graphql = <T>(query: string, variables: Record<string, string | number>): Promise<T> => {
-    const key = JSON.stringify([query, variables]);
+    // A refresh after a write must not join a read started before the write.
+    const key = JSON.stringify([this.reviewVersion, query, variables]);
     const pending = this.pendingQueries.get(key);
     if (pending) return pending as Promise<T>;
     const request = this.requestGraphQL(query, variables).finally(() => this.pendingQueries.delete(key));
@@ -140,6 +155,35 @@ export class GitHubCode {
     return getOpenPullCount(this.graphql, repo);
   }
 
+  recentPushes(repo: string, defaultBranch: string, branches: GitHubBranch[], startedAt?: number) {
+    return getRecentPushes(path => this.request(repo, path), repo, this.auth.viewerLogin, defaultBranch, branches,
+      (base, head) => this.ahead(repo + '/' + base + '...' + head, async () => {
+        const response = await this.request(repo, '/compare/' + base + '...' + head + '?per_page=1');
+        const data = await response.json();
+        if (!Number.isSafeInteger(data?.ahead_by) || data.ahead_by < 0) throw new Error('Invalid comparison.');
+        return data.ahead_by > 0;
+      }), startedAt);
+  }
+
+  async pushSuggestion(repo: string, targets: GitHubBranch[], startedAt: number) {
+    const login = this.auth.viewerLogin;
+    if (!login) return;
+    const result = await getGitHubRepository(this.auth, repo);
+    if (result.status !== 'ready') return;
+    const {repository} = result;
+    const {defaultBranch, fullName} = repository;
+    const candidates = targets.filter(target => target.name !== defaultBranch);
+    if (!candidates.length) return;
+    // Use the successfully pushed tips rather than paging through every branch again.
+    const ref = await this.request(fullName, '/branches/' + encodeURIComponent(defaultBranch));
+    const base = checkSha((await ref.json()).commit.sha);
+    const [push] = await this.recentPushes(fullName, defaultBranch,
+      [{name: defaultBranch, sha: base}, ...candidates], startedAt);
+    if (push && this.auth.viewerLogin === login) {
+      return {key: repository.id + ':' + push.id, url: githubCompareUrl(repository, push.branch)};
+    }
+  }
+
   pullRequests(repo: string, filter: PullFilter, after?: string) {
     return getPullRequests(this.graphql, repo, filter, after);
   }
@@ -149,11 +193,21 @@ export class GitHubCode {
   }
 
   pullFiles(repo: string, number: number) {
-    return getPullFiles(this.graphql, path => this.request(repo, path), repo, number, this.auth.viewerLogin);
+    return getPullFiles(this.graphql, path => this.request(repo, path), this.diffs, repo, number, this.auth.viewerLogin);
   }
 
-  changedFiles(repo: string, range: FileComparison) {
-    return getChangedFiles(path => this.request(repo, path), range);
+  async changedFiles(repo: string, range: FileComparison) {
+    if (range?.kind !== 'commit' && range?.kind !== 'compare') throw new Error('Invalid comparison.');
+    return this.diffs.list(repo, range);
+  }
+
+  pullDiff(repo: string, number: number, input: PullDiffRequest) {
+    return this.diffs.read(repo, number, input);
+  }
+
+  comment(repo: string, number: number, input: CommentInput) {
+    return postComment(this.graphql, (path, body) => this.request(repo, path, body), repo, number, this.auth.viewerLogin, input)
+      .finally(() => { this.reviewVersion++; });
   }
 
   pullThreads(repo: string, number: number) {
@@ -169,7 +223,8 @@ export class GitHubCode {
   }
 
   submitReview(repo: string, number: number, input: ReviewInput) {
-    return submitReview(this.graphql, repo, number, this.auth.viewerLogin, input);
+    return submitReview(this.graphql, repo, number, this.auth.viewerLogin, input)
+      .finally(() => { this.reviewVersion++; });
   }
 
   private async requestGraphQL(query: string, variables: Record<string, string | number>) {

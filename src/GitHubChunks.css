@@ -1,0 +1,24 @@
+.github-panes, .github-chunk-slot { display: contents; }
+.github-panes:has(.github-chunks) {
+  display: flex;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.github-panes:has(.github-chunks) > .github-page { flex-shrink: 1; }
+.github-panes:has(.github-chunks) .resize-handle { right: 0; }
+.github-panes .github-chunks .resize-handle[data-edge="left"] { left: 0; right: auto; }
+.app:has(.github-chunks) > .main { flex-basis: min(240px,20%); }
+.panel-window-body .github-panes:has(.github-chunks) { width: 100%; }
+.panel-window-body .github-panes .github-chunks { flex: none; min-width: 250px; }
+.panel-window-body .github-page:has(+ .github-chunk-slot:not(:empty)) { border-right: 1px solid var(--border); }
+.panel-window-body .github-page:has(+ .github-chunk-slot:not(:empty)) > .explorer-header { padding-right: 8px; }
+
+.github-chunks .explorer-header { justify-content: space-between; }
+.github-chunks .explorer-header .icon-button { padding: 0; }
+.github-chunks .github-chunk-file { flex: none; padding: 12px 12px 9px; }
+.github-chunks .review-detail { padding-top: 0; }
+.github-chunks .review-state { text-transform: capitalize; }
+.github-chunk-notice { margin: 8px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.github-chunk-notice[role="alert"] { color: var(--status-error); }
+.git-code-line.outside-patch { background-color: light-dark(rgba(0,0,0,.04), rgba(255,255,255,.045)); }

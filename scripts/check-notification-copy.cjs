@@ -20,6 +20,7 @@ app.whenReady().then(async()=>{
     const bundle=buildSync({entryPoints:['tests/fixtures/notificationCenterUi.tsx'],bundle:true,write:false,
       jsx:'automatic',define:{'process.env.NODE_ENV':'"production"','import.meta.url':JSON.stringify(pathToFileURL(resolve('src/Icon.tsx')).href)}});
     await win.webContents.insertCSS(readFileSync('src/styles.css','utf8'));
+    await win.webContents.insertCSS(readFileSync('src/GitHubReviewActions.css','utf8'));
     await run(bundle.outputFiles[0].text);
     const copy='.notification-item:first-child button[aria-label="Copy notification"]';
     const click=css=>run('document.querySelector('+JSON.stringify(css)+').click()');
@@ -76,6 +77,21 @@ app.whenReady().then(async()=>{
         assert.ok(row.icons.every(y=>Math.abs(y-row.time)<=1),'Both action icons align with the timestamp');
       }
     }
-    console.log('Notification copy and alignment checks passed.');
+    const push={id:'push',message:'Push succeeded.',level:'info',createdAt:Date.now(),count:1,read:false,toast:true,compare:null};
+    await run('notificationTest.render('+JSON.stringify([push])+')');
+    assert.equal(await count('.notification-compare'),0);
+    push.compare={key:'push-id',url:'https://github.com/test/repo/compare/main...feature'};
+    await run('notificationTest.render('+JSON.stringify([push])+')');
+    for(const selector of ['.notification-item','.notification-toast']){
+      const button=selector+' .notification-compare button';
+      assert.equal(await count(button),1);
+      assert.equal(await run(`document.querySelector('${button}').innerText`),'Compare & pull request');
+      assert.ok(await run(`document.querySelector('${button}').getBoundingClientRect().top >=
+        document.querySelector('${selector} p').getBoundingClientRect().bottom`));
+      await click(button);
+    }
+    await click('.notification-item-body');
+    assert.deepEqual((await actions()).slice(-3),['compare push','compare push','activate push']);
+    console.log('Notification copy, alignment and compare action checks passed.');
   }finally{win.destroy();}
 }).then(()=>app.exit(0)).catch(error=>{console.error(error);app.exit(1);});

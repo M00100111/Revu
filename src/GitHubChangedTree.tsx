@@ -1,11 +1,13 @@
 import {useLayoutEffect, useMemo, useRef, useState} from 'react';
-import type {ChangedFile} from '../shared/githubChanges';
-import {changeRows, revealFolders} from './githubChangeTree';
+import type {ChangedFile, ReviewThread} from '../shared/githubChanges';
+import {changeRows, fileDiscussions, revealFolders} from './githubChangeTree';
+import {threadState} from './githubDiff';
 import Icon from './Icon';
 import './GitHubChangedTree.css';
 
 interface Reveal {
   path: string;
+  fromDiscussion?: boolean;
 }
 
 interface TreePosition {
@@ -31,10 +33,15 @@ export function createTreeMemory(): TreeMemory {
 
 interface Props {
   files: ChangedFile[];
+  currentFiles?: ChangedFile[];
+  threads?: ReviewThread[];
   memory: TreeMemory;
   reveal?: Reveal;
+  reanchor: (anchor: HTMLElement) => void;
   busyPaths: ReadonlySet<string>;
   onViewed: (file: ChangedFile) => void;
+  onFile: (file: ChangedFile, anchor: HTMLElement, double: boolean) => void;
+  onComment: (file: ChangedFile, anchor: HTMLElement, threads: ReviewThread[]) => void;
 }
 
 const viewedActions = {
@@ -43,7 +50,14 @@ const viewedActions = {
   DISMISSED: 'Mark as viewed again'
 };
 
-export default function GitHubChangedTree({files, memory, reveal, busyPaths, onViewed}: Props) {
+function discussionState(threads: ReviewThread[]) {
+  const states = threads.map(threadState);
+  if (states.includes('pending')) return 'pending';
+  if (states.includes('unresolved')) return 'unresolved';
+  return states[0];
+}
+
+export default function GitHubChangedTree({files, currentFiles, threads, memory, reveal, reanchor, busyPaths, onViewed, onFile, onComment}: Props) {
   const [filter, setFilter] = useState(memory.filter);
   const position = filter ? memory.filtered : memory.full;
   const [collapsed, setCollapsed] = useState(position.collapsed);
@@ -51,7 +65,10 @@ export default function GitHubChangedTree({files, memory, reveal, busyPaths, onV
   const [jump, setJump] = useState<Reveal>();
   const list = useRef<HTMLUListElement>(null);
   const active = useRef<HTMLLIElement>(null);
+  const activeComments = useRef<HTMLButtonElement>(null);
   const rows = useMemo(() => changeRows(files, filter, collapsed), [files, filter, collapsed]);
+  const currentPaths = useMemo(() => new Set(currentFiles?.map(file => file.path)), [currentFiles]);
+  const {grouped, digits} = useMemo(() => fileDiscussions(files, currentFiles, threads), [files, currentFiles, threads]);
   const hasRows = rows.length > 0;
 
   // Keep the unfiltered tree intact while exploring matches.
@@ -88,8 +105,10 @@ export default function GitHubChangedTree({files, memory, reveal, busyPaths, onV
   }, [files, memory, reveal]);
 
   useLayoutEffect(() => {
-    if (jump) active.current?.scrollIntoView({block: 'nearest'});
-  }, [jump]);
+    if (!jump) return;
+    active.current?.scrollIntoView({block: 'nearest'});
+    if (jump.fromDiscussion && activeComments.current) reanchor(activeComments.current);
+  }, [jump, reanchor]);
 
   return <section className="github-changed-tree">
     <label className="github-changed-filter">
@@ -104,12 +123,17 @@ export default function GitHubChangedTree({files, memory, reveal, busyPaths, onV
         const current = !!file && path === selected;
         const action = file?.viewed ? viewedActions[file.viewed] : 'Unavailable';
         const title = file?.previousPath ? file.previousPath + ' → ' + path : path;
+        const {threads: discussions, count} = grouped.get(path) ?? {threads: [], count: 0};
         return <li key={(file ? 'file:' : 'folder:') + path} data-panel-anchor="" data-active={current}
           ref={current ? active : undefined}>
           <button type="button" className="github-changed-name" title={title} data-status={file?.status}
             aria-label={file ? path + ', ' + file.status.toLowerCase() : path}
             aria-expanded={file ? undefined : !collapsed.has(path)} aria-pressed={file ? current : undefined}
-            onClick={() => file ? select(path) : toggle(path)}>
+            onClick={event => {
+              if (!file) return toggle(path);
+              select(path);
+              onFile(file, event.currentTarget, event.detail === 2);
+            }}>
             <span className="github-changed-indent" style={{width: depth * 16}}/>
             {!file && <Icon name="down" size={12} style={{transform: collapsed.has(path) ? 'rotate(-90deg)' : undefined}}/>}
             <Icon name={file ? 'prFile' : 'prFolder'} size={16}/>
@@ -120,8 +144,14 @@ export default function GitHubChangedTree({files, memory, reveal, busyPaths, onV
               title={action} aria-label={action + ' · ' + path} onClick={() => onViewed(file)}>
               <Icon name="prViewed" size={16}/>
             </button>
-            <button type="button" className="icon-button" disabled aria-label={'Comment · ' + path} title="Comment">
+            <button type="button" ref={current ? activeComments : undefined}
+              className="icon-button github-file-comments" data-discussion={discussionState(discussions)}
+              style={{width: digits ? 'calc(27px + ' + digits + 'ch)' : undefined}}
+              disabled={!currentPaths.has(path) && !discussions.length}
+              aria-label={(count ? count + (count === 1 ? ' comment' : ' comments') : 'Comment') + ' · ' + path} title="Comment"
+              onClick={event => onComment(file, event.currentTarget, discussions)}>
               <Icon name="prComment" size={16}/>
+              {count > 0 && <span>{count}</span>}
             </button>
           </>}
         </li>;

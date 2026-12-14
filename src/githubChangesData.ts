@@ -1,4 +1,4 @@
-import type {ChangeFiles, ChangeResult, FileComparison, GitHubChangesApi, PendingReview, PullFiles,
+import type {ChangeFiles, ChangeResult, CommentAction, FileComparison, GitHubChangesApi, PendingReview, PullFiles,
   ReviewInput, ReviewThread, ViewedState} from '../shared/githubChanges';
 
 type Failure = Extract<ChangeResult<never>, {error: string}>;
@@ -31,6 +31,7 @@ export class ChangesData {
   private version = 0;
   private generation = 0;
   private reviewVersion = 0;
+  private writingReview = false;
   private listeners = new Set<() => void>();
   private comparisons = new Map<string, ChangeFiles>();
   private loading = new Map<string, Promise<ChangeResult<ChangeFiles>>>();
@@ -56,9 +57,9 @@ export class ChangesData {
 
   async refresh(api: GitHubChangesApi, repo: string, number: number) {
     const generation = ++this.generation;
-    const reviewVersion = this.reviewVersion;
     this.written.clear();
-    this.filesError = this.threadsError = this.pendingError = this.viewedError = undefined;
+    this.filesError = this.viewedError = undefined;
+    if (!this.writingReview) this.threadsError = this.pendingError = undefined;
     this.notify();
     await Promise.all([
       request(() => api.pullFiles(repo, number)).then(result => {
@@ -79,8 +80,16 @@ export class ChangesData {
         }
         this.notify();
       }),
+      !this.writingReview && this.readReview(api, repo, number)
+    ]);
+  }
+
+  private async readReview(api: GitHubChangesApi, repo: string, number: number, includePending = true) {
+    const version = ++this.reviewVersion;
+    await Promise.all([
       request(() => api.pullThreads(repo, number)).then(result => {
-        if (generation !== this.generation) return;
+        if (version !== this.reviewVersion) return;
+        this.threadsError = undefined;
         if ('data' in result) this.threads = result.data;
         else {
           if (result.error === 'inaccessible') this.threads = undefined;
@@ -88,8 +97,9 @@ export class ChangesData {
         }
         this.notify();
       }),
-      request(() => api.pendingReview(repo, number)).then(result => {
-        if (generation !== this.generation || reviewVersion !== this.reviewVersion) return;
+      includePending && request(() => api.pendingReview(repo, number)).then(result => {
+        if (version !== this.reviewVersion) return;
+        this.pendingError = undefined;
         if ('data' in result) this.pending = result.data;
         else {
           this.pending = undefined;
@@ -145,12 +155,37 @@ export class ChangesData {
     this.notify();
   }
 
-  async submit(api: GitHubChangesApi, repo: string, number: number, input: ReviewInput) {
-    const result = await request(() => api.submitReview(repo, number, input));
-    if ('error' in result) return describe(result, 'Unable to submit review. Refresh and try again.');
+  // A single comment can create a pending review even if posting the comment then fails.
+  // Serialize review writes and reconcile both resources without invalidating file reads.
+  private async writeReview(api: GitHubChangesApi, repo: string, number: number,
+    operation: 'comment' | 'submit', send: () => Promise<ChangeResult<boolean>>): Promise<ChangeNotice | undefined> {
+    if (this.writingReview) return {message: 'Another review update is in progress. Please try again.'};
+    this.writingReview = true;
     ++this.reviewVersion;
-    this.pending = null;
-    this.pendingError = undefined;
-    this.notify();
+    try {
+      const result = await request(send);
+      const submitted = operation === 'submit' && 'data' in result;
+      if (submitted) {
+        this.pending = null;
+        this.pendingError = undefined;
+        this.notify();
+      }
+      await this.readReview(api, repo, number, !submitted);
+      if ('error' in result) return describe(result, operation === 'submit'
+        ? 'Unable to submit review. Refresh and try again.'
+        : 'Unable to update the conversation. Refresh and try again.');
+    } finally {
+      this.writingReview = false;
+    }
+  }
+
+  comment(api: GitHubChangesApi, repo: string, number: number, action: CommentAction, headSha: string) {
+    const pendingId = this.pending?.id;
+    return this.writeReview(api, repo, number, 'comment',
+      () => api.comment(repo, number, {...action, headSha, pendingId}));
+  }
+
+  submit(api: GitHubChangesApi, repo: string, number: number, input: ReviewInput) {
+    return this.writeReview(api, repo, number, 'submit', () => api.submitReview(repo, number, input));
   }
 }

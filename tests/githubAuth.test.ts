@@ -61,7 +61,19 @@ test('GitHub connects once, keeps credentials in the main process and rotates th
   assert.equal(await host.read(), null);
 });
 
-test('GraphQL reuses the GitHub session and rejects requests after sign out', async t => {
+test('a Git push can restore a saved account without starting device authorization', async t => {
+  const {host, calls} = fixture([user]);
+  host.read = async () => ({accessToken: 'saved', refreshToken: 'refresh', expiresAt: Date.now() + 3600000});
+  const auth = new GitHubAuth(host);
+  t.after(() => auth.dispose());
+  assert.deepEqual(await Promise.all([auth.restoreViewer(), auth.restoreViewer()]), [user.login, user.login]);
+  assert.equal(await auth.restoreViewer(), user.login);
+  await auth.run('signOut');
+  assert.equal(await auth.restoreViewer(), undefined);
+  assert.deepEqual(calls, ['https://api.github.com/user']);
+});
+
+test('GraphQL and REST comments reuse the GitHub session and reject requests after sign out', async t => {
   const {host, waitFor} = fixture([device, tokens, user]);
   const auth = new GitHubAuth(host);
   t.after(() => auth.dispose());
@@ -78,8 +90,23 @@ test('GraphQL reuses the GitHub session and rejects requests after sign out', as
     return Response.json({data: {}});
   };
   await auth.graphql(query, {});
+  const path = '/repos/owner/repo/pulls/5/comments';
+  const data = {body: 'Review', path: 'index.ts', line: 3};
+  host.request = async (url, options) => {
+    const headers = new Headers(options.headers);
+    assert.equal(url, 'https://api.github.com' + path);
+    assert.equal(options.method, 'POST');
+    assert.equal(headers.get('authorization'), 'Bearer ' + tokens.access_token);
+    assert.equal(headers.get('content-type'), 'application/json');
+    assert.equal(headers.get('accept'), 'application/vnd.github+json');
+    assert.deepEqual(JSON.parse(String(options.body)), data);
+    return Response.json({id: 1});
+  };
+  await auth.post(path, data);
+  await assert.rejects(auth.post('https://example.com/', data), /Invalid GitHub API URL/);
   await auth.run('signOut');
   await assert.rejects(auth.graphql(query, {}), /disconnected/);
+  await assert.rejects(auth.post(path, data), /disconnected/);
 });
 
 test('cancelling a GitHub connection discards a late profile response', async () => {

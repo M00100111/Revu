@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeFile, Chunk, ProjectStatus, ReviewBulkAction } from '../shared/types';
 import DiffPreview from './DiffPreview';
+import ChunkPreviewLines, {firstPreviewLine} from './ChunkPreviewLines';
 import {api,errorMessage} from './files';
 import type { OpenFile, Project } from './editor';
 import { reviewItems, ReviewActions, PinActions, type ActionHandler, type PinActionHandler } from './ReviewActions';
@@ -31,7 +32,6 @@ function MixedPreview({projectId,path,previewKey}:{projectId:string;path:string;
 const MIN_CHANGES_HEIGHT=160;
 const REVIEW_HEADER_HEIGHT=54;
 const REVIEW_RESIZE_HEIGHT=6;
-const firstPreviewLine=(text:string)=>text.split(/\r?\n/).find(line=>line.trim().length>0)??'';
 function ConflictPreview({item,onReveal}:{item:ConflictItem;onReveal:()=>void}){
   const block='choice' in item?item.original:item;
   return <button type="button" className="chunk-preview" title="Go to code" onClick={onReveal}>
@@ -247,10 +247,8 @@ export default function ReviewDashboard({projects,documents,snapshots,statuses,f
               <ReviewActions file={currentFile} item={item} onAction={onAction}
                 detailsExpanded={expanded} onToggleDetails={record?()=>onToggleReviewPreview(currentFile,item.id,item.line):undefined}
                 onReveal={reveal}/>
-              <button className="chunk-preview" title="Go to code"
-                onClick={reveal}>
-                <span className="removed">{firstPreviewLine(item.oldText)?'- '+firstPreviewLine(item.oldText):''}</span>
-                <span className="added">{firstPreviewLine(item.newText)?'+ '+firstPreviewLine(item.newText):''}</span>
+              <button className="chunk-preview" title="Go to code" onClick={reveal}>
+                <ChunkPreviewLines chunk={item}/>
               </button>
               {!!notes?.size&&<div className="code-pin-notes">{[...notes].map(note=><div key={note}>{note}</div>)}</div>}
             </div>;
