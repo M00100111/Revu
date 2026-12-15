@@ -1,17 +1,17 @@
 import Icon from './Icon';
 export type Panel='files'|'review'|'git'|'github'|'settings'|null;
 export default function Sidebar({ panel, setPanel, dark, toggleTheme,showThemeSwitcher,agentOpen,toggleAgent,notificationCount,notificationsOpen,toggleNotifications,
-  chatAtTop,showDock,onDockAll,reviewDetached,chatDetached,gitDetached,githubDetached,onFocusReview,onFocusChat,onFocusGit,onFocusGitHub }: {
+  chatAtTop,showDock,onDockAll,reviewDetached,chatDetached,gitDetached,githubDetached,onFocusReview,onFocusGit,onFocusGitHub }: {
   panel:Panel; setPanel:(panel:Panel)=>void;
   dark:boolean;toggleTheme:()=>void;showThemeSwitcher:boolean;
   chatAtTop:boolean;agentOpen:boolean;toggleAgent:()=>void;
   notificationCount:number;notificationsOpen:boolean;toggleNotifications:()=>void;
-  showDock?:boolean;onDockAll?:()=>void;reviewDetached?:boolean;chatDetached?:boolean;onFocusReview?:()=>void;onFocusChat?:()=>void;
+  showDock?:boolean;onDockAll?:()=>void;reviewDetached?:boolean;chatDetached?:boolean;onFocusReview?:()=>void;
   gitDetached?:boolean;onFocusGit:()=>void;
   githubDetached?:boolean;onFocusGitHub:()=>void;
 }) {
-  const chat=<button className="activity-button activity-chat" title="Chat" aria-label="Chat"
-    aria-pressed={chatDetached?undefined:agentOpen} onClick={chatDetached?onFocusChat:toggleAgent}>
+  const chat=<button className="activity-button activity-chat" title="Chat (Ctrl+Alt+I)" aria-label="Chat" aria-keyshortcuts="Control+Alt+I"
+    aria-pressed={chatDetached?undefined:agentOpen} onMouseDown={event=>{if(event.button===0)event.preventDefault();}} onClick={toggleAgent}>
     <Icon name="agent" size={21}/></button>;
   return <nav className="activity-bar" aria-label="Activity bar">
     <div className="activity-top">

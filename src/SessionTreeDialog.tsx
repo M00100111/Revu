@@ -172,8 +172,10 @@ export default function SessionTreeDialog({projectId,sessionId,initialFilter='de
     if(!response.ok)throw new Error(response.error||'Could not update the label.');return response.value!;});treeRead.current++;setTree(result);setLabelTarget(null);onEntriesChanged?.();
   }catch(error){notify('error',error instanceof Error?error.message:String(error));}};
   const contextMenu=async(event:React.MouseEvent,node:PiSessionTreeNode)=>{setSelected(node.entry.id);
-    const action=await showContextMenu(event,[{id:'detail',label:'Detail'},{id:'copy',label:'Copy'},{id:'label',label:node.label?'Edit Label':'Set Label'},
+    const action=await showContextMenu(event,[{id:'navigate',label:'Navigate',disabled:switching},
+      {id:'detail',label:'Detail',separatorBefore:true},{id:'copy',label:'Copy'},{id:'label',label:node.label?'Edit Label':'Set Label'},
       ...(node.label?[{id:'removeLabel' as const,label:'Remove Label'}]:[])] as const);
+    if(action==='navigate')openNavigation(node);
     if(action==='detail')setDetailTarget(node.entry);
     if(action==='copy'&&!await window.revu.copyText(entryJson(node.entry)))notify('error','Could not copy the entry.');
     if(action==='label'){setLabelTarget(node);setLabel(node.label??'');}if(action==='removeLabel')void applyLabel(node,undefined);};

@@ -34,6 +34,7 @@ writeFileSync(join(profile,'open-folders.json'),JSON.stringify(checkStartup?[oth
 app.setPath('userData',profile);
 app.setAppPath(resolve(__dirname,'..'));
 let sessionOpens=0;
+const historyReads=[];
 let projectId;
 let lastSearch;
 const now=Date.now();
@@ -56,7 +57,7 @@ ipcMain.handle=(channel,handler)=>registerHandler(channel,(event,...args)=>{
   let value=[];
   switch(request.action){
     case 'getRuntimeCwd': value=project; break;
-    case 'readSessionHistory': value=null; break;
+    case 'readSessionHistory': historyReads.push(request.projectId);value=null;break;
     case 'latestSession': value={id:'panel-session',ready:true}; break;
     case 'openSession':
     case 'getSessionSnapshot':{
@@ -72,7 +73,7 @@ ipcMain.handle=(channel,handler)=>registerHandler(channel,(event,...args)=>{
     case 'getEntries': value=checkBranchNavigation?{entries:branchEntries,leafId:branchLeaf}:{entries:[],leafId:null}; break;
     case 'navigateSessionTree':{
       if(!checkBranchNavigation)break;
-      assert.equal(request.requireIdle,true);
+      assert.equal(request.quick,'branch');
       assert.ok(branchEntries.slice(1).some(entry=>entry.id===request.entryId));branchLeaf=request.entryId;branchRequests++;
       value={snapshot:branchSnapshot(request.projectId),cancelled:false,entries:{entries:branchEntries,leafId:branchLeaf},leafId:branchLeaf,
         tree:[{entry:branchEntries[0],children:branchEntries.slice(1).map(entry=>({entry,children:[]}))}]};break;
@@ -106,6 +107,10 @@ const byTitle=title=>'[title="'+title+'"]';
 const panelWindow=name=>BrowserWindow.getAllWindows().find(win=>win.getTitle()===name+' · Revu');
 const textOf=(win,selector)=>evaluate(win,'return document.querySelector('+JSON.stringify(selector)+')?.textContent;');
 const dockAll='button'+label('Merge all windows');
+const editorInput='.monaco-editor .native-edit-context,.monaco-editor textarea.inputarea';
+function pressChatShortcut(win){
+  for(const type of ['keyDown','keyUp'])win.webContents.sendInputEvent({type,keyCode:'I',modifiers:['control','alt']});
+}
 
 async function checkWorkspacePath(win){
   const selector='.agent-project-path';
@@ -265,27 +270,30 @@ async function checkSessionSidebar(chat){
 
 async function checkStartupInteractions(main){
   await until(()=>has(main,'.project-tab'),'test project');
-  await until(()=>sessionOpens===1,'background restore before opening Chat');
+  // With no readable history file, startup selects the session but defers its live RPC until Chat opens.
+  await until(()=>historyReads.length===1,'background history lookup before opening Chat');
+  assert.equal(sessionOpens,0);
   const chatRoots=[closedProject,project].map(root=>process.platform==='win32'?root.split(require('node:path').sep).join('/').toLowerCase():root);
   await evaluate(main,"localStorage.setItem('revu-recent-chat-projects',"+JSON.stringify(JSON.stringify(chatRoots))+");localStorage.setItem('revu-file-open-mode','preview');");
   main.webContents.reload();
-  await until(()=>sessionOpens===2,'background restore after reload');
-  const restoredProject=projectId;
+  await until(()=>historyReads.length===2,'background history lookup after reload');
+  const restoredProject=historyReads[1];
   dialog.showOpenDialog=async()=>({canceled:false,filePaths:[closedProject]});
   await click(main,label('Open folder'));
   await until(()=>textOf(main,'.project-tab.active').then(text=>text?.includes('project-a')),'reopen A before showing Chat');
   const ids=await evaluate(main,"return window.revu.invoke({action:'projects'}).then(r=>r.value);");
   assert.equal(restoredProject,ids.find(item=>item.root===project).id);
-  assert.equal(sessionOpens,2);
+  assert.equal(sessionOpens,0);
 
   await click(main,byTitle('Settings'));
   await evaluate(main,"Array.from(document.querySelectorAll('.settings-categories button')).find(b=>b.textContent==='Activity Bar').click();");
   const placement=label('Chat placement');
+  const chatButton=label('Chat')+byTitle('Chat (Ctrl+Alt+I)')+'[aria-keyshortcuts="Control+Alt+I"]';
   assert.equal(await has(main,placement+' button:last-child[aria-pressed="true"]'),true);
   await click(main,placement+' button:first-child');
-  assert.equal(await has(main,'.activity-top > [title="Chat"]:first-child'),true);
+  assert.equal(await has(main,'.activity-top > '+chatButton+':first-child'),true);
   await click(main,placement+' button:last-child');
-  assert.equal(await has(main,'.activity-footer > [title="Chat"]'),true);
+  assert.equal(await has(main,'.activity-footer > '+chatButton),true);
   const saveIcon=await evaluate(main,`
     const button=document.querySelector('.window-save').getBoundingClientRect();
     const icon=document.querySelector('.window-save .app-icon').getBoundingClientRect();
@@ -305,9 +313,25 @@ async function checkStartupInteractions(main){
   assert.equal(await has(main,'.tree-scroll'),true);
   await doubleClick();
   assert.equal(await has(main,'.tree-scroll'),false);
+  await until(()=>has(main,editorInput),'Monaco editor');
+  await evaluate(main,'document.querySelector('+JSON.stringify(editorInput)+').focus()');
+  pressChatShortcut(main);
+  await until(()=>has(main,'.agent-chat.open .citation-composer:focus'),'Chat shortcut focuses input');
+  await until(()=>textOf(main,'.agent-session-tab.active').then(text=>text?.includes('Window test')),'deferred session opens');
+  assert.equal(projectId,restoredProject);
+  assert.equal(sessionOpens,1);
+  await evaluate(main,`
+    for(const extra of [{repeat:true},{isComposing:true},{shiftKey:true},{altKey:false}]){
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'i',ctrlKey:true,altKey:true,bubbles:true,cancelable:true,...extra}));
+    }
+  `);
+  assert.equal(await has(main,'.agent-chat.open .citation-composer:focus'),true);
+  pressChatShortcut(main);
+  await until(()=>has(main,'.monaco-editor:focus-within'),'Chat shortcut restores editor focus');
+  assert.equal(await has(main,'.agent-chat.open'),false);
   await click(main,label('Chat'));
   await until(()=>textOf(main,'.agent-session-tab.active').then(text=>text?.includes('Window test')),'session');
-  assert.equal(sessionOpens,2);
+  assert.equal(sessionOpens,1);
   await click(main,label('Review'));
   const name='.review-file-name[title="folder/nested.txt"]';
   await until(()=>has(main,name),'nested review path');
@@ -402,14 +426,15 @@ async function run(main){
     if(!await has(main,'.tree-row[title="sample.txt"]'))await click(main,'[aria-label="File"]');
     await until(()=>has(main,'.tree-row[title="sample.txt"]'),'file visible in main window');
     await click(main,'.tree-row[title="sample.txt"]');
-    const editor='.monaco-editor .native-edit-context,.monaco-editor textarea.inputarea';
-    await until(()=>has(main,editor),'Monaco editor');
-    await evaluate(main,'document.querySelector('+JSON.stringify(editor)+').focus()');
+    await until(()=>has(main,editorInput),'Monaco editor');
+    await evaluate(main,'document.querySelector('+JSON.stringify(editorInput)+').focus()');
     await until(()=>evaluate(main,"return !!document.activeElement.closest('.monaco-editor');"),'focused main editor');
     await key(main,'Left');
     assert.equal(await branch(chat,2),true);
     assert.equal(branchRequests,1,'Main editor never requested a branch switch');
-    chat.focus();await evaluate(chat,"document.querySelector('.citation-composer').focus();");
+    pressChatShortcut(main);
+    await until(()=>chat.isFocused(),'Chat shortcut activates separate window');
+    await evaluate(chat,"document.querySelector('.citation-composer').focus();");
     await key(chat,'Left');await until(()=>branch(chat,1),'previous branch from detached Chat');
     assert.equal(branchRequests,2);
     return;

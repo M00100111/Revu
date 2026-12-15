@@ -36,6 +36,13 @@ app.whenReady().then(async()=>{
     await doubleClickNode();assert.equal(await count(summaryPrompt),1);
     assert.equal(await count(group+' button:enabled'),0,'numbers cannot interrupt ordinary tree navigation');
     await click(summaryPrompt+' footer button');
+    await run("document.querySelector("+JSON.stringify(ordinaryNode)+").dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))");
+    await until(async()=>await count('[role="menuitem"]')>0,'tree node actions');
+    assert.deepEqual(await run("[...document.querySelectorAll('[role=menuitem]')].slice(0,2).map(b=>[b.textContent,b.classList.contains('separator')])"),
+      [['Navigate',false],['Detail',true]],'Navigate precedes a divider and the existing actions');
+    await click('[role="menuitem"]');
+    await until(async()=>await count(summaryPrompt)===1,'Navigate opens the same summary options as a double click');
+    await click(summaryPrompt+' footer button');
     await click('.session-tree-fold'); // hide the tips before switching
     await run("branchTest.live('tip-2',true)");await until(()=>run('branchTest.pending()'),'background tree refresh');
     await click(button(40));await run('branchTest.finish()');

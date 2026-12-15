@@ -138,6 +138,8 @@ export default function App(){
   const [notifications,setNotifications]=useState<AppNotification[]>([]);
   const [notificationsOpen,setNotificationsOpen]=useState(false);
   const [agentOpen,setAgentOpen]=useState(false);
+  const [focusComposerRequest,setFocusComposerRequest]=useState(0);
+  const focusBeforeChat=useRef<HTMLElement|null>(null);
   const [agentNavigation,setAgentNavigation]=useState<AgentNavigationRequest|null>(null);
   const [agentWidth,setAgentWidth]=useState(()=>savedWidth('revu-agent-width',400));
   const [picking,setPicking]=useState(false);
@@ -207,6 +209,22 @@ export default function App(){
     setAgentOpen(true);
     focusWindow('chat');
   },[focusWindow]);
+  function toggleChat(){
+    if(windows.chat){focusWindow('chat');return;}
+    const active=document.activeElement;
+    if(!agentOpen){
+      focusBeforeChat.current=active instanceof HTMLElement&&active!==document.body?active:null;
+      setFocusComposerRequest(value=>value+1);
+    }else{
+      const previous=focusBeforeChat.current;
+      focusBeforeChat.current=null;
+      if(active instanceof HTMLElement&&(active===document.body||active.closest('.agent-chat'))){
+        if(previous?.isConnected)previous.focus({preventScroll:true});
+        if(document.activeElement===active)active.blur();
+      }
+    }
+    setAgentOpen(!agentOpen);
+  }
   const showReview=()=>{
     if(!isDetached('review'))setPanel('review');
     focusWindow('review');
@@ -431,6 +449,13 @@ export default function App(){
   },[documents,tick]);
   useEffect(()=>{
     const onKeyDown=(event:KeyboardEvent)=>{
+      if(event.ctrlKey&&event.altKey&&!event.metaKey&&!event.shiftKey&&event.key.toLowerCase()==='i'){
+        if(event.defaultPrevented||event.isComposing||event.getModifierState('AltGraph')||saveCandidates||
+          document.querySelector('dialog[open],[aria-modal="true"]'))return;
+        event.preventDefault();event.stopPropagation();
+        if(!event.repeat)toggleChat();
+        return;
+      }
       if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){
         event.preventDefault();if(activeFile&&!saveCandidates)void workspace.save(activeFile);
       }
@@ -828,10 +853,10 @@ export default function App(){
       showThemeSwitcher={showThemeSwitcher}
       showDock={showDockButton&&!!(windows.review||windows.chat||windows.git||windows.github)} onDockAll={dockAll}
       reviewDetached={!!windows.review} chatDetached={!!windows.chat}
-      onFocusReview={()=>focusWindow('review')} onFocusChat={()=>focusWindow('chat')}
+      onFocusReview={()=>focusWindow('review')}
       gitDetached={!!windows.git} onFocusGit={()=>focusWindow('git')}
       githubDetached={!!windows.github} onFocusGitHub={()=>focusWindow('github')}
-      agentOpen={agentOpen} toggleAgent={()=>setAgentOpen(open=>!open)}
+      agentOpen={agentOpen} toggleAgent={toggleChat}
       notificationCount={notifications.filter(item=>!item.read).length} notificationsOpen={notificationsOpen}
       toggleNotifications={()=>setNotificationsOpen(open=>!open)}/>
     <NotificationCenter notifications={notifications} open={notificationsOpen}
@@ -987,7 +1012,7 @@ export default function App(){
       </div>}
     </main>
     </>}
-    <AgentChat detachedWindow={windows.chat} onToggleWindow={()=>toggleWindow('chat')}
+    <AgentChat detachedWindow={windows.chat} onToggleWindow={()=>toggleWindow('chat')} focusComposerRequest={focusComposerRequest}
       hiddenToolbarButtons={chatToolbar.hidden} citeRequest={citeRequest} onGoto={gotoReference} tokenizeSnapshot={tokenizeSnapshot}
       onOpenSettings={()=>{setSettingsCategory('chat');setPanel('settings');focusWindow('main');}} open={agentOpen} projectsLoaded={projectsLoaded} projects={projects} activeProjectId={projectId}
       dirtyProjectIds={new Set(documents.filter(file=>file.dirty).map(file=>file.project.id))}

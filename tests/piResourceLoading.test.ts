@@ -122,8 +122,22 @@ function treeFixture(){
       getEntries:async(_since?:string):Promise<PiEntriesResponse>=>({entries:[],leafId:'target'}),
     }};
   Object.assign(manager,{ensureRuntime:async()=>handle,snapshot:async()=>({sessionId:handle.sessionId})});
-  return {manager,handle,state,calls,events,quick:()=>manager.navigateSessionTree('project','session','target',false,undefined,true)};
+  return {manager,handle,state,calls,events,quick:()=>manager.navigateSessionTree('project','session','target',false,undefined,'branch')};
 }
+
+test('Edit navigates to the exact message without following descendants or stopping active work',async()=>{
+  const {manager,handle,state,calls}=treeFixture();
+  const edit=()=>manager.navigateSessionTree('project','session','target',false,undefined,'edit');
+  handle.client.getEntries=async since=>{
+    assert.equal(since,undefined);
+    return {entries:[{id:'child',parentId:'target',type:'message',timestamp:'2026-01-01T00:00:00Z'}],leafId:null};
+  };
+  state.isStreaming=true;
+  await assert.rejects(edit(),/finish/);
+  state.isStreaming=false;
+  assert.equal((await edit()).entries?.entries[0].id,'child');
+  assert.deepEqual(calls,['target']);
+});
 
 test('quick tree navigation refuses busy sessions without aborting, clearing input or changing the leaf',async()=>{
   const {quick,handle,state,calls}=treeFixture();

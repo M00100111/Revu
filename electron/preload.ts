@@ -6,7 +6,7 @@ import type {PiProviderAction,PiProviderDetail,PiProviderField} from '../shared/
 import type {GitHubAuthState} from '../shared/githubAuth';
 import type {GitHubApi} from '../shared/github';
 import type {PiExtensionPending,PiExtensionReply} from '../shared/piTypes';
-import type { PiRuntimeConfig,PiRuntimeInfo,PiRuntimeChange, PiTrustSaveResponse, PiProjectTrust, PiSlashCommand, PiTrustChoice, PiAgentRequest, PiCompactionConfiguration, PiCompactionResponse, PiContextProjection, PiDirectBashState, PiDiscoveredSessionResponse, PiEntriesResponse, PiForkResponse, PiModelDefaults, PiModelSummary, PiProviderStatus, PiQueueState, PiSessionCatalog, PiSessionFolderResult, PiSessionHistoryResponse, PiSessionInfo, PiSessionScope, PiSessionSearchResult, PiSessionSnapshot, PiSessionSort, PiSessionTreeResponse, PiThinkingLevel, PiTreeNavigationResponse, RevuPiEvent } from '../shared/piTypes';
+import type { PiRuntimeConfig,PiRuntimeInfo,PiRuntimeChange, PiTrustSaveResponse, PiProjectTrust, PiSlashCommand, PiTrustChoice, PiAgentRequest, PiCompactionConfiguration, PiCompactionResponse, PiContextProjection, PiDirectBashState, PiDiscoveredSessionResponse, PiEntriesResponse, PiForkResponse, PiModelDefaults, PiModelSummary, PiProviderStatus, PiQueueState, PiSessionCatalog, PiSessionFolderResult, PiSessionHistoryResponse, PiSessionInfo, PiSessionScope, PiSessionSearchResult, PiSessionSnapshot, PiSessionSort, PiSessionTreeResponse, PiThinkingLevel, PiQuickNavigation, PiTreeNavigationResponse, RevuPiEvent } from '../shared/piTypes';
 
 import type {PiChatSettings,PiChatSettingChange} from '../shared/piTypes';
 
@@ -179,8 +179,8 @@ contextBridge.exposeInMainWorld('revu',{
     chooseSessionFolder:(projectId:string)=>agentInvoke<PiSessionFolderResult|null>({action:'chooseSessionFolder',projectId}),
     getEntries:(projectId:string,sessionId:string,sinceEntryId?:string)=>agentInvoke<PiEntriesResponse>({action:'getEntries',projectId,sessionId,sinceEntryId}),
     getSessionTree:(projectId:string,sessionId:string)=>agentInvoke<PiSessionTreeResponse>({action:'getSessionTree',projectId,sessionId}),
-    navigateSessionTree:(projectId:string,sessionId:string,entryId:string,summarize:boolean,customInstructions?:string,requireIdle?:boolean)=>
-      agentInvoke<PiTreeNavigationResponse>({action:'navigateSessionTree',projectId,sessionId,entryId,summarize,customInstructions,requireIdle}),
+    navigateSessionTree:(projectId:string,sessionId:string,entryId:string,summarize:boolean,customInstructions?:string,quick?:PiQuickNavigation)=>
+      agentInvoke<PiTreeNavigationResponse>({action:'navigateSessionTree',projectId,sessionId,entryId,summarize,customInstructions,quick}),
     abortSessionTreeNavigation:(projectId:string,sessionId:string)=>agentInvoke<void>({action:'abortSessionTreeNavigation',projectId,sessionId}),
     setSessionEntryLabel:(projectId:string,sessionId:string,entryId:string,label?:string)=>
       agentInvoke<PiSessionTreeResponse>({action:'setSessionEntryLabel',projectId,sessionId,entryId,label}),

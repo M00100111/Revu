@@ -788,8 +788,8 @@ function recentChatProjects():string[]{
   }catch{return [];}
 }
 
-export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarButtons,onOpenSettings,open,projects,projectsLoaded,activeProjectId,dirtyProjectIds,width,onResize,onResizeEnd,notify,navigationRequest,onNotice,onProjectAdded,onOpenToolDetail,onUpdateToolDetail,onPinSession,onShowPins,onOpenCode,visiblePinSource,citeRequest,onGoto,tokenizeSnapshot}:{
-  detachedWindow?:Window|null;onToggleWindow?:()=>void;
+export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarButtons,onOpenSettings,open,focusComposerRequest,projects,projectsLoaded,activeProjectId,dirtyProjectIds,width,onResize,onResizeEnd,notify,navigationRequest,onNotice,onProjectAdded,onOpenToolDetail,onUpdateToolDetail,onPinSession,onShowPins,onOpenCode,visiblePinSource,citeRequest,onGoto,tokenizeSnapshot}:{
+  detachedWindow?:Window|null;onToggleWindow?:()=>void;focusComposerRequest?:number;
   hiddenToolbarButtons:ReadonlySet<ChatToolbarButton>;
   tokenizeSnapshot?:SnapshotTokenizer;
   citeRequest?:CiteRequest;onGoto:(projectId:string,target:CiteTarget)=>void;
@@ -831,7 +831,7 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
   const branchLocks=useRef(new Set<string>()),[switchingBranches,setSwitchingBranches]=useState<ReadonlySet<string>>(()=>new Set());
   const sessionOwner=JSON.stringify([selectedProjectId,selectedSessionId]);
   useLayoutEffect(()=>{const key=JSON.stringify([selectedProjectId,selectedSessionId]);if(key===draftOwner.current)return;
-    if(draftOwner.current)savedDrafts.current.set(draftOwner.current,draftData.current);draftOwner.current=key;const saved=savedDrafts.current.get(key);setDraft(saved?.text??'',saved?.items??[]);
+    if(draftOwner.current)savedDrafts.current.set(draftOwner.current,draftData.current);draftOwner.current=key;const saved=savedDrafts.current.get(key);setDraft(saved?.text??'',saved?.items??[],saved?.caret);
   },[selectedProjectId,selectedSessionId]);
   const consumedCite=useRef<CiteRequest|undefined>(undefined);
   const inlineEdit=useRef<{reference?:CitationReference;before:string;after:string;owner:string}|null>(null);
@@ -962,13 +962,18 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
   },[selectedProject,projects]);
   const current=selectedSessionId?chats[selectedSessionId]:undefined;
   const branchIndex=useMemo(()=>sessionBranches(current?.entries??[],current?.leafId??null),[current?.entries,current?.leafId]);
-  const currentBranch=branchDrafts.current.get(sessionOwner)?.current(branchIndex.branches,current?.leafId??null,branchIndex.current)??branchIndex.current;
+  const branchMemory=branchDrafts.current.get(sessionOwner);
+  const checkout=branchMemory?.checkoutAt(current?.entries??[],current?.leafId??null);
+  const returnBranch=checkout?.returnBranch;
+  const currentBranch=checkout?null:branchMemory?.current(branchIndex.branches,current?.leafId??null,branchIndex.current)??branchIndex.current;
   // A reopened runtime may point to a different branch. Keep each draft with its
   // original branch, while allowing in-progress input to follow a newly created branch.
   useLayoutEffect(()=>{
     if(!branchIndex.branches.length)return;
     const memory=branchDrafts.current.get(sessionOwner)??new SessionBranchDrafts();
     branchDrafts.current.set(sessionOwner,memory);
+    if(checkout)return;
+    memory.checkout=undefined;
     const slot=branchSlot(currentBranch,current?.leafId??null);
     if(memory.choice&&(memory.choice.leafId!==current?.leafId||branchIndex.branches[memory.choice.number-1]?.tipId!==memory.choice.tipId))memory.choice=undefined;
     if(memory.slot!==undefined&&memory.slot!==slot){
@@ -979,7 +984,7 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
       }
     }
     memory.slot=slot;memory.count=branchIndex.branches.length;
-  },[sessionOwner,branchIndex,currentBranch,current?.leafId,current?.diskPreview]);
+  },[sessionOwner,branchIndex,currentBranch,current?.leafId,current?.diskPreview,checkout]);
   const rpcState=connections[JSON.stringify([selectedProjectId,selectedSessionId])]??(current&&!current.diskPreview?'ready':'connecting');
   const needsConfirmation=rpcState==='connecting'&&(
     trustDialogs.some(dialog=>dialog.id&&dialog.projectId===selectedProjectId)||
@@ -988,12 +993,30 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
   const connectionState=needsConfirmation?'confirmation':rpcState;
   const currentQuestions=selectedSessionId?(questions[selectedSessionId]??current?.extensionRequests??[]):[];
   const activeQuestion=currentQuestions[0];
+  useEffect(()=>{
+    if(!open)return;
+    // The Edit button or tree can take focus before navigation reads the outgoing draft.
+    const rememberCaret=()=>{
+      const input=textareaRef.current;
+      if(!input||panelDocument.activeElement!==input.element||!input.element.contains(panelDocument.getSelection()?.anchorNode??null))return;
+      const caret=input.selectionStart;
+      if(caret!==draftData.current.caret)draftData.current={...draftData.current,caret};
+    };
+    panelDocument.addEventListener('selectionchange',rememberCaret);
+    return()=>panelDocument.removeEventListener('selectionchange',rememberCaret);
+  },[open,panelDocument]);
+  useLayoutEffect(()=>{
+    if(!focusComposerRequest||!open||activeQuestion||!selectedProjectId)return;
+    const input=textareaRef.current;
+    input?.focus();input?.setSelectionRange(draft.length,draft.length);
+  },[focusComposerRequest]);
   useLayoutEffect(()=>{
     if(focusAfterSwitch.current!==chatNavigation.current||draftState!==draftData.current)return;
     focusAfterSwitch.current=null;
-    if(activeQuestion)return;
+    if(!open||activeQuestion)return;
     const input=textareaRef.current;
-    input?.focus();input?.setSelectionRange(draft.length,draft.length);
+    const caret=draftState.caret??draft.length;
+    input?.focus();input?.setSelectionRange(caret,caret);
   });
   useEffect(()=>{let cancelled=false;setRuntimeCwd('');if(selectedProjectId)void window.revu.agent.getRuntimeCwd(selectedProjectId).then(unwrap).then(cwd=>{if(!cancelled)setRuntimeCwd(cwd);}).catch(error=>{if(!cancelled)notify('warning',errorMessage(error));});return()=>{cancelled=true;};},[selectedProjectId,runtimeRevision]);
   useEffect(()=>{if(current?.extensionRequests&&questionsRef.current[current.sessionId]===undefined)receiveQuestions({projectId:current.projectId,sessionId:current.sessionId,requests:current.extensionRequests});},[current?.sessionId,current?.extensionRequests,receiveQuestions]);
@@ -1060,6 +1083,7 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
     current.isCompacting||!!contextOperation||!!activeQuestion||!!current.autoRetry||current.bash?.status==='running'||
     current.summaryOperations.some(summaryActive)||liveQueueCount>0||switchingBranches.has(sessionOwner);
   const branchNumberTitle=branchSwitchDisabled?'Branch switching unavailable'
+    :returnBranch?`Return to branch ${returnBranch} (Ctrl+←/→)`
     :currentBranch===null?'Choose a branch in Session Tree':'Ctrl+←/→ to switch branches';
   const showQueuePanel=queuePanelOpen||(!!agentActive&&!!draft.trim())||queueCount>0;
   const showQueueToggle=!!selectedProjectId&&!!draft.trim()&&!showQueuePanel;
@@ -1377,12 +1401,14 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
       (!horizontal&&event.key!=='ArrowUp'&&event.key!=='ArrowDown'))return;
     const target=event.target as HTMLElement;
     if(!event.currentTarget.contains(target)||target.closest('dialog,[role="dialog"],input,textarea,select'))return;
-    if(horizontal&&(treeDialog||(!commandMatch&&!mention&&branchIndex.branches.length<2)))return;
+    if(horizontal&&(treeDialog||(!commandMatch&&!mention&&!returnBranch&&branchIndex.branches.length<2)))return;
     // Consume the chord before the composer handles plain arrows for candidates or input history.
     event.preventDefault();event.stopPropagation();
     if(commandMatch||mention)return;
     if(horizontal){
-      if(!branchSwitchDisabled&&currentBranch!==null)void switchBranch(currentBranch+(event.key==='ArrowLeft'?-1:1));
+      if(branchSwitchDisabled||event.repeat)return;
+      if(returnBranch)void switchBranch(returnBranch);
+      else if(currentBranch!==null)void switchBranch(currentBranch+(event.key==='ArrowLeft'?-1:1));
       return;
     }
     const body=bodyRef.current;if(!body)return;
@@ -1748,12 +1774,21 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
     }catch(error){if(!draftRef.current)updateDraftAt(text,text.length);notify('error',errorMessage(error));}
   };
   const submitInput=()=>{if(branchLocks.current.has(sessionOwner))return;if(parsePiCommand(draft.trimEnd())&&draftBuiltin){void executeBuiltin(draft.trimEnd());return;}const bash=directBashCommand(draft);if(bash){void executeDirectBash(bash);return;}if(agentRunning)void queueDraft('steering');else void send();};
+  const prompt=async(projectId:string,sessionId:string,wire:string)=>{
+    const memory=branchDrafts.current.get(JSON.stringify([projectId,sessionId]));
+    const pending=memory?.checkout;
+    await window.revu.agent.prompt(projectId,sessionId,wire).then(unwrap);
+    if(memory&&pending&&pending===memory.checkout){
+      memory.submitted();
+      void refreshBranchEntries(projectId,sessionId).catch(()=>{});
+    }
+  };
   const sendCommand=async(text:string)=>{if(!selectedProjectId)return;const warning=agentRunning?piQueueWarning(text,commands):undefined;if(warning){setInputWarning(warning);return;}
     if(dirty&&!agentRunning){notify('warning','Save unsaved files before running Pi.');return;}
     let sessionId:string|undefined;let cleared=false;const items=draftData.current.items,wire=packInput(text,items);
     try{const session=await ensureChatSession();sessionId=session.sessionId;
       if(draftRef.current===text){cleared=true;draftRef.current='';setDraft('');setCommandMatch(null);}
-      if(agentRunning)await window.revu.agent.steer(selectedProjectId,session.sessionId,wire).then(unwrap);else await window.revu.agent.prompt(selectedProjectId,session.sessionId,wire).then(unwrap);rememberInput(text);
+      if(agentRunning)await window.revu.agent.steer(selectedProjectId,session.sessionId,wire).then(unwrap);else await prompt(selectedProjectId,session.sessionId,wire);rememberInput(text);
     }catch(error){if(cleared&&!draftRef.current&&viewRef.current.selectedSessionId===sessionId)setDraft(text,items);notify('warning',errorMessage(error));}};
   const send=async()=>{
     const owner=draftOwner.current;
@@ -1765,7 +1800,7 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
       const session=await ensureChatSession();
       restoreOwner=JSON.stringify([selectedProjectId,session.sessionId]);
       sending.current.add(restoreOwner);
-      await window.revu.agent.prompt(selectedProjectId,session.sessionId,wire).then(unwrap);rememberInput(text);
+      await prompt(selectedProjectId,session.sessionId,wire);rememberInput(text);
     }
     catch(error){
       appendRetained(wire,restoreOwner);
@@ -1784,7 +1819,7 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
     if(!selectedProjectId||!current)return;if(agentActive||current.isCompacting){setInputWarning('Wait for the session to finish before sending this prompt.');return;}const next=updatePiQueueItem(retainedQueue,kind,index);
     try{const saved=await window.revu.agent.setRetainedQueue(selectedProjectId,current.sessionId,next).then(unwrap);setChats(state=>{
       const chat=state[current.sessionId];if(!chat)return state;const updated={...state,[current.sessionId]:{...chat,retainedQueue:saved}};chatsRef.current=updated;return updated;});
-      await window.revu.agent.prompt(selectedProjectId,current.sessionId,message).then(unwrap);rememberInput(inputText(message));
+      await prompt(selectedProjectId,current.sessionId,message);rememberInput(inputText(message));
     }catch(error){notify('error',errorMessage(error));}
   };
   const appendRetained=(message:string,owner=draftOwner.current)=>{const data=owner===draftOwner.current?draftData.current:savedDrafts.current.get(owner);const prefix=data?.text?data.text+'\n':'';const text=prefix+inputText(message);const items=[...(data?.items??[]),...(unpackInput(message)?.selections??[]).map(item=>({...item,offset:prefix.length+item.offset}))];if(owner!==draftOwner.current){savedDrafts.current.set(owner,{text,items});return;}setDraft(text,items);focusComposer(text.length);};
@@ -1867,57 +1902,61 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
     setOpenSessionIds(current=>{const ids=current[projectId]??[];return ids.includes(snapshot.sessionId)?current:{...current,[projectId]:[...ids,snapshot.sessionId]};});
     savedDrafts.current.set(JSON.stringify([projectId,snapshot.sessionId]),{text:draftText,items});setSelectedProjectId(projectId);setSelectedSessionId(snapshot.sessionId);setSessionDialog(false);await reloadSessions(projectId);
   };
-  const refreshTreeBranch=async(response:PiTreeNavigationResponse,entryId?:string,number?:number)=>{
+  type QuickDestination={kind:'edit';entryId:string}|{kind:'branch';number:number;entryId:string};
+  type TreeDestination=QuickDestination|{kind:'tree';entryId:string};
+  const refreshTreeBranch=async(response:PiTreeNavigationResponse,destination?:TreeDestination)=>{
     const {projectId,sessionId}=response.snapshot,owner=JSON.stringify([projectId,sessionId]);
     const entries:PiEntriesResponse=response.entries??unwrap<PiEntriesResponse>(await window.revu.agent.getEntries(projectId,sessionId));
     const memory=branchDrafts.current.get(owner)??new SessionBranchDrafts();
     branchDrafts.current.set(owner,memory);memory.choice=undefined;memory.revision++;
-    if(entryId!==undefined){
+    if(destination){
       const index=sessionBranches(entries.entries,entries.leafId);
-      if(number!==undefined)entryId=index.branches[number-1]?.tipId??entryId;
+      const entryId=destination.kind==='branch'?index.branches[destination.number-1]?.tipId??destination.entryId:destination.entryId;
+      // A summary can append a new tip. Classify the menu selection using the tree before navigation.
+      const selectedTip=destination.kind==='tree'?branchIndex.branches.find(branch=>branch.tipId===entryId):undefined;
+      const number=destination.kind==='branch'?destination.number:selectedTip?index.current??selectedTip.number:undefined;
       const target=entries.entries.find(entry=>entry.id===entryId);
-      if(number!==undefined&&target&&target.parentId===entries.leafId){
-        memory.choice={number,tipId:entryId,leafId:entries.leafId};
-      }
       const userTip=target?.type==='message'&&record(target.message).role==='user';
-      const text=number===undefined?response.editorText??'':userTip?response.editorText??messageText(target.message):'';
+      const text=userTip?response.editorText??messageText(target.message):destination.kind==='branch'?'':response.editorText??'';
       const visible=draftOwner.current===owner;
       const input=textareaRef.current;
       const editing=visible&&input?.element===panelDocument.activeElement;
       const outgoing=visible?{...draftData.current,caret:editing?input?.selectionStart:draftData.current.caret}:savedDrafts.current.get(owner)??{text:'',items:[]};
-      const restored=memory.move(branchSlot(number??index.current,entries.leafId),outgoing,
-        {text,items:text?entryCitations(entries.entries,entryId,text):[]},number===undefined&&response.editorText!==undefined);
+      const returning=memory.checkout?.returnBranch===number&&number!==undefined;
+      const restored=memory.navigate(entryId,entries.leafId,number,target?.parentId===entries.leafId,outgoing,
+        {text,items:text?entryCitations(entries.entries,entryId,text):[]});
       memory.count=index.branches.length;
       if(visible){
         historyIndex.current=null;inlineEdit.current=null;setMention(null);setCommandMatch(null);
         setDraft(restored.text,restored.items,restored.caret);bubbleNavigation.reset();skipAutoScroll.current=false;
         setArchivedSource(null);setPreviewRunKey('');
-        if(editing)panelWindow.requestAnimationFrame(()=>{
-          if(draftOwner.current===owner&&panelDocument.activeElement===input?.element){
-            const caret=restored.caret??restored.text.length;input?.setSelectionRange(caret,caret);
-          }
-        });
+        if(viewRef.current.open&&(editing||destination.kind==='edit'||(returning&&!treeDialog)))
+          focusAfterSwitch.current=chatNavigation.current;
       }else savedDrafts.current.set(owner,restored);
     }
     // The snapshot contains the destination's message history. Positional run keys,
     // transient summaries and unrecorded shell output from the previous path do not transfer.
     setChats(state=>{const previous=state[sessionId];
-      const history=number!==undefined&&previous?{...previous,settledRuns:{},summaryOperations:[],bashHistory:[]}:previous;
+      const history=destination&&destination.kind!=='tree'&&previous?{...previous,settledRuns:{},summaryOperations:[],bashHistory:[]}:previous;
       const next={...state,[sessionId]:withEntries(withSnapshot(response.snapshot,history),entries)};chatsRef.current=next;return next;});
   };
   const adoptTreeNavigation=async(response:PiTreeNavigationResponse,entryId:string)=>{
-    try{await refreshTreeBranch(response,entryId);setTreeDialog(false);await reloadSessions(response.snapshot.projectId);}
+    try{await refreshTreeBranch(response,{kind:'tree',entryId});setTreeDialog(false);await reloadSessions(response.snapshot.projectId);}
     catch(error){notify('error',errorMessage(error));}
   };
   async function switchBranch(number:number):Promise<PiTreeNavigationResponse|undefined>{
     const target=branchIndex.branches[number-1];
-    if(!current||!target||branchSwitchDisabled||branchLocks.current.has(sessionOwner)||sending.current.has(sessionOwner)||queueSubmitting.current)return;
-    const choice=branchDrafts.current.get(sessionOwner)?.choice;
+    if(!current||!target)return;
+    const choice=branchMemory?.choice;
     if(currentBranch===number&&(current.leafId===target.tipId||(choice?.tipId===target.tipId&&choice.leafId===current.leafId)))return;
+    return quickNavigate({kind:'branch',number,entryId:target.tipId});
+  }
+  async function quickNavigate(destination:QuickDestination):Promise<PiTreeNavigationResponse|undefined>{
+    if(!current||branchSwitchDisabled||branchLocks.current.has(sessionOwner)||sending.current.has(sessionOwner)||queueSubmitting.current)return;
     branchLocks.current.add(sessionOwner);setSwitchingBranches(new Set(branchLocks.current));
     try{
-      const result=await window.revu.agent.navigateSessionTree(current.projectId,current.sessionId,target.tipId,false,undefined,true).then(unwrap);
-      if(!result.cancelled&&!result.aborted)await refreshTreeBranch(result,target.tipId,number);
+      const result=await window.revu.agent.navigateSessionTree(current.projectId,current.sessionId,destination.entryId,false,undefined,destination.kind).then(unwrap);
+      if(!result.cancelled&&!result.aborted)await refreshTreeBranch(result,destination);
       return result;
     }catch(error){notify('warning',errorMessage(error));}
     finally{branchLocks.current.delete(sessionOwner);setSwitchingBranches(new Set(branchLocks.current));}
@@ -1932,7 +1971,7 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
       const response=await window.revu.agent.navigateSessionTree(projectId,sessionId,run.userEntryId,false).then(unwrap);
       if(response.cancelled||response.aborted)return;
       await refreshTreeBranch(response);
-      await window.revu.agent.prompt(projectId,sessionId,packInput(response.editorText??run.user,run.selections??[])).then(unwrap);
+      await prompt(projectId,sessionId,packInput(response.editorText??run.user,run.selections??[]));
     }catch(error){notify('error',errorMessage(error));}finally{sending.current.delete(owner);}
   };
   const forkRun=async(run:ChatRun)=>{
@@ -2068,7 +2107,9 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
           onMouseEnter={event=>showRunPreview(event,run.key)} onMouseLeave={()=>setPreviewRunKey('')}
           onFocus={event=>showRunPreview(event,run.key)} onBlur={()=>setPreviewRunKey('')} onClick={()=>{const element=runRefs.current.get(run.key);if(element&&bodyRef.current)bodyRef.current.scrollTo({top:Math.max(0,element.offsetTop-12),behavior:'smooth'});}}/>)}
           <button className="agent-run-tree" disabled={!current} title="Session Tree" aria-label="Open session tree" onClick={()=>setTreeDialog(true)}><Icon name="tree" size={13}/></button>
-          {branchIndex.branches.length>1&&<span className="agent-run-branch-number" title={branchNumberTitle} aria-disabled={branchSwitchDisabled}
+          {returnBranch?<button type="button" className="agent-run-branch-number" title={branchNumberTitle} disabled={branchSwitchDisabled}
+            aria-label={`Return to branch ${returnBranch}`} aria-keyshortcuts="Control+ArrowLeft Control+ArrowRight" onClick={()=>void switchBranch(returnBranch)}>—</button>
+          :branchIndex.branches.length>1&&<span className="agent-run-branch-number" title={branchNumberTitle} aria-disabled={branchSwitchDisabled}
             aria-label={currentBranch===null?'Shared branch point':`Current branch ${currentBranch}`}>{currentBranch??'—'}</span>}</div></div></nav>
         {previewRun&&<aside className="agent-run-preview" style={{top:previewTop}}><strong>{previewRun.user||'Run'}</strong><p>{finalAnswer(previewRun)||'Pi is still working…'}</p></aside>}
         <div className="agent-chat-body" data-panel-scroll ref={bodyRef} tabIndex={0} aria-keyshortcuts="Control+ArrowUp Control+ArrowDown Control+ArrowLeft Control+ArrowRight"
@@ -2131,6 +2172,9 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
                 <Icon name={copiedMessageKey===messageKey+'-user'?'check':'copy'} size={12}/></button>
               <button type="button" disabled={!run.userEntryId||!['idle','error'].includes(current.status)||current.isCompacting} title={run.userEntryId?'Fork from this message':'Fork unavailable'} aria-label="Fork from this message" onClick={()=>void forkRun(run)}>
                 <Icon name="fork" size={12}/></button>
+              <button type="button" disabled={branchSwitchDisabled||!run.userEntryId||run.userEntryId===current.leafId} title="Edit" aria-label="Edit"
+                onClick={()=>{if(run.userEntryId)void quickNavigate({kind:'edit',entryId:run.userEntryId});}}>
+                <Icon name="edit" size={12}/></button>
             </footer></article>}
           {(!!run.items.length||showActions||!!autoRetry)&&<div className="agent-response">{run.items.some(item=>item.type!=='bash'&&item.type!=='cacheWarm')&&<span className="agent-role" role="img" aria-label="Pi"><Icon name="pi" size={16}/></span>}{contentItems.map(renderItem)}
             {autoRetry&&<div className="agent-auto-retry" role="status"><div><strong>Auto Retry</strong><span>{retrying?`Retrying ${autoRetry.attempt}/${autoRetry.maxAttempts}…`:`Retry ${autoRetry.attempt}/${autoRetry.maxAttempts} in ${Math.max(0,Math.ceil((autoRetry.deadline-retryClock)/1000))}s`}</span></div>

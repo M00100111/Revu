@@ -123,6 +123,9 @@ export interface PiSessionTreeResponse {
   leafId:string|null;
 }
 
+/** Both quick actions require an idle session. Only a branch switch follows later entries to the tip. */
+export type PiQuickNavigation='branch'|'edit';
+
 export interface PiTreeNavigationResponse extends PiSessionTreeResponse {
   snapshot:PiSessionSnapshot;
   entries?:PiEntriesResponse;
@@ -313,7 +316,7 @@ export type PiAgentRequest=
   |{action:'chooseSessionFolder';projectId:string}
   |{action:'getEntries';projectId:string;sessionId:string;sinceEntryId?:string}
   |{action:'getSessionTree';projectId:string;sessionId:string}
-  |{action:'navigateSessionTree';projectId:string;sessionId:string;entryId:string;summarize:boolean;customInstructions?:string;requireIdle?:boolean}
+  |{action:'navigateSessionTree';projectId:string;sessionId:string;entryId:string;summarize:boolean;customInstructions?:string;quick?:PiQuickNavigation}
   |{action:'abortSessionTreeNavigation';projectId:string;sessionId:string}
   |{action:'setSessionEntryLabel';projectId:string;sessionId:string;entryId:string;label?:string}
   |{action:'forkSession';projectId:string;sessionId:string;entryId:string}

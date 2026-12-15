@@ -1,4 +1,4 @@
-import type { PiRuntimeConfig,PiRuntimeInfo,PiRuntimeChange, PiTrustSaveResponse, PiProjectTrust, PiSlashCommand, PiTrustChoice, PiCompactionConfiguration, PiCompactionResponse, PiContextProjection, PiDirectBashState, PiDiscoveredSessionResponse, PiEntriesResponse, PiForkResponse, PiModelDefaults, PiModelSummary, PiProviderStatus, PiQueueState, PiSessionCatalog, PiSessionFolderResult, PiSessionHistoryResponse, PiSessionInfo, PiSessionScope, PiSessionSearchResult, PiSessionSnapshot, PiSessionSort, PiSessionTreeResponse, PiThinkingLevel, PiTreeNavigationResponse, RevuPiEvent } from '../shared/piTypes';
+import type { PiRuntimeConfig,PiRuntimeInfo,PiRuntimeChange, PiTrustSaveResponse, PiProjectTrust, PiSlashCommand, PiTrustChoice, PiCompactionConfiguration, PiCompactionResponse, PiContextProjection, PiDirectBashState, PiDiscoveredSessionResponse, PiEntriesResponse, PiForkResponse, PiModelDefaults, PiModelSummary, PiProviderStatus, PiQueueState, PiSessionCatalog, PiSessionFolderResult, PiSessionHistoryResponse, PiSessionInfo, PiSessionScope, PiSessionSearchResult, PiSessionSnapshot, PiSessionSort, PiSessionTreeResponse, PiThinkingLevel, PiQuickNavigation, PiTreeNavigationResponse, RevuPiEvent } from '../shared/piTypes';
 import type {PiProviderAction,PiProviderDetail,PiProviderField} from '../shared/piTypes';
 interface RevuResponse<T>{ok:boolean;value?:T;status?:number;error?:string}
 interface RevuAgentApi {
@@ -31,7 +31,7 @@ interface RevuAgentApi {
   chooseSessionFolder(projectId:string):Promise<RevuResponse<PiSessionFolderResult|null>>;
   getEntries(projectId:string,sessionId:string,sinceEntryId?:string):Promise<RevuResponse<PiEntriesResponse>>;
   getSessionTree(projectId:string,sessionId:string):Promise<RevuResponse<PiSessionTreeResponse>>;
-  navigateSessionTree(projectId:string,sessionId:string,entryId:string,summarize:boolean,customInstructions?:string,requireIdle?:boolean):Promise<RevuResponse<PiTreeNavigationResponse>>;
+  navigateSessionTree(projectId:string,sessionId:string,entryId:string,summarize:boolean,customInstructions?:string,quick?:PiQuickNavigation):Promise<RevuResponse<PiTreeNavigationResponse>>;
   abortSessionTreeNavigation(projectId:string,sessionId:string):Promise<RevuResponse<void>>;
   setSessionEntryLabel(projectId:string,sessionId:string,entryId:string,label?:string):Promise<RevuResponse<PiSessionTreeResponse>>;
   forkSession(projectId:string,sessionId:string,entryId:string):Promise<RevuResponse<PiForkResponse>>;

@@ -11,7 +11,7 @@ import type {
   PiRuntimeConfig,PiRuntimeInfo,PiRuntimeChange,PiProjectTrust,PiSlashCommand,PiTrustChoice,PiTrustSaveResponse,PiChatSettings,PiChatSettingChange,
   PiCompactionConfiguration,PiCompactionResponse,PiContextProjection,PiDirectBashState,PiEntriesResponse,PiForkResponse,PiModelDefaults,PiModelSummary,PiProviderAction,
   PiQueueState,PiRuntimeStatus,PiSessionCatalog,PiSessionInfo,PiSessionScope,PiSessionSearchResult,PiSessionSnapshot,PiSessionSort,
-  PiSessionSummary,PiSessionTreeResponse,PiThinkingLevel,PiTreeNavigationResponse,PiUsageStats,RevuPiEvent,
+  PiSessionSummary,PiSessionTreeResponse,PiThinkingLevel,PiQuickNavigation,PiTreeNavigationResponse,PiUsageStats,RevuPiEvent,
 } from '../shared/piTypes';
 import { calculatePiCacheHitPercent, piSessionActivity, derivedPiSessionName, isReservedPiSessionName, piSessionProjectKey } from '../shared/piSession';
 import { searchPiSessions } from '../shared/piSessionSearch';
@@ -737,15 +737,15 @@ export class PiManager {
     handle.sessionPath=state.sessionFile;return state.sessionFile;
   }
 
-  async navigateSessionTree(projectId:string,sessionId:string,entryId:string,summarize:boolean,customInstructions?:string,requireIdle=false):Promise<PiTreeNavigationResponse>{
+  async navigateSessionTree(projectId:string,sessionId:string,entryId:string,summarize:boolean,customInstructions?:string,quick?:PiQuickNavigation):Promise<PiTreeNavigationResponse>{
     if(this.treeOperations.has(sessionId))throw new Error('Session tree navigation is already in progress.');
-    const operation:TreeOperation={cancelled:false};this.treeOperations.set(sessionId,operation);
+    const requireIdle=quick!==undefined;
+    const operation:TreeOperation={cancelled:false,requireIdle};this.treeOperations.set(sessionId,operation);
     this.updateIdleTimer(sessionId);
     try{
       const handle=await this.ensureRuntime(projectId,sessionId);
-      operation.requireIdle=requireIdle;
       let targetId=entryId;
-      if(requireIdle){
+      if(quick==='branch'){
         this.assertTreeIdle(handle);
         const appended=await handle.client.getEntries(entryId) as PiEntriesResponse;
         // The first appended child continues its parent's number. Siblings start other branches.
