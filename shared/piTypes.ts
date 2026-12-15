@@ -135,10 +135,29 @@ export interface PiProviderStatus {
   id:string;
   name:string;
   configured:boolean;
-  maskedKey?:string;
+  inProgress:boolean;
+  removable:boolean;
 }
 
+export interface PiProviderDetail {label:string;value:string}
+
+export type PiProviderPrompt =
+  | {type:'text'|'secret';message:string;placeholder?:string}
+  | {type:'select';message:string;options:readonly {id:string;label:string;description?:string}[]};
+
+export interface PiProviderField {
+  id:number;
+  prompt:PiProviderPrompt;
+  info:{message:string;links?:readonly {url:string;label?:string}[]}[];
+  answer?:string;
+}
+
+export type PiProviderAction =
+  | {type:'start'|'reset'|'cancel'}
+  | {type:'continue';fieldId:number;value:string};
+
 export interface PiModelSummary {
+  providerName?:string;
   subscriptionWarning?:string;
   supportedThinkingLevels?:PiThinkingLevel[];
   provider:string;
@@ -318,7 +337,8 @@ export type PiAgentRequest=
   |{action:'getContextProjection';projectId:string;sessionId:string}
   |{action:'setAutoCompaction';projectId:string;sessionId:string;enabled:boolean}
   |{action:'listProviders'}
-  |{action:'saveApiKey';providerId:string;key:string}
+  |{action:'providerDetails';providerId:string}
+  |{action:'providerForm';providerId:string;step:PiProviderAction}
   |{action:'removeApiKey';providerId:string}
   |{action:'listModels';projectId:string;sessionId?:string}
   |{action:'setModel';projectId:string;sessionId:string;provider:string;modelId:string}

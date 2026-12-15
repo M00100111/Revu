@@ -89,8 +89,12 @@ async function preparePiApp(){
           if((await runtime.checkAuth("anthropic"))?.type==="oauth"||isAnthropicSubscriptionAuthKey((await runtime.getAuth("anthropic"))?.auth.apiKey))return ANTHROPIC_SUBSCRIPTION_AUTH_WARNING;
         }catch{}
       }async function runRpcMode(`,'subscription warning check inside Pi');
+    source=replaceOnce(source,'async getAvailableModels(){',
+      'async refreshProvider(providerId){await this.send({type:"refresh_provider",providerId})}async getAvailableModels(){','provider refresh client');
+    source=replaceOnce(source,'case"get_available_models":{',
+      'case"refresh_provider":{const result=await session.modelRuntime.refresh({providers:[command.providerId],allowNetwork:false});if(result.errors.size)throw result.errors.values().next().value;return success(id,"refresh_provider")}case"get_available_models":{','provider refresh handler');
     source=replaceOnce(source,'return success(id,"get_available_models",{models})',
-      'const warning=models.some(m=>m.provider==="anthropic")?await revuAnthropicWarning(session):void 0;return success(id,"get_available_models",{models:models.map(model=>({...model,subscriptionWarning:model.provider==="anthropic"?warning:void 0,supportedThinkingLevels:model.reasoning?getSupportedThinkingLevels(model):["off"]}))})','supported levels and subscription notices in model picker');
+      'const warning=models.some(m=>m.provider==="anthropic")?await revuAnthropicWarning(session):void 0;return success(id,"get_available_models",{models:models.map(model=>({...model,providerName:session.modelRuntime.getProvider(model.provider)?.name,subscriptionWarning:model.provider==="anthropic"?warning:void 0,supportedThinkingLevels:model.reasoning?getSupportedThinkingLevels(model):["off"]}))})','provider names, supported levels and subscription notices in model picker');
     source=replaceOnce(source,'warming=s.getCacheWarmingMode();await s.reload();',
       'warming=s.getCacheWarmingMode(),m=session.model,oldLevel=m&&s.getModelThinkingLevel(m.provider,m.id);await s.reload();if(m&&session.model===m){const level=s.getModelThinkingLevel(m.provider,m.id);if(oldLevel!==level)session.setThinkingLevel(level??s.getDefaultThinkingLevel()??DEFAULT_THINKING_LEVEL)}','apply changed thinking default to current model');
     source=replaceOnce(source,'case"get_state":{let state2={model:session.model,',

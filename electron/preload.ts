@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { GitCommandRecord, GitPageApi } from '../shared/gitPage';
 import type { Project } from '../shared/types';
 import type {PanelWindow,PanelWindowApi} from '../shared/panelWindows';
+import type {PiProviderAction,PiProviderDetail,PiProviderField} from '../shared/piTypes';
 import type {GitHubAuthState} from '../shared/githubAuth';
 import type {GitHubApi} from '../shared/github';
 import type {PiExtensionPending,PiExtensionReply} from '../shared/piTypes';
@@ -205,7 +206,8 @@ contextBridge.exposeInMainWorld('revu',{
     setAutoCompaction:(projectId:string,sessionId:string,enabled:boolean)=>
       agentInvoke<PiSessionSnapshot>({action:'setAutoCompaction',projectId,sessionId,enabled}),
     listProviders:()=>agentInvoke<PiProviderStatus[]>({action:'listProviders'}),
-    saveApiKey:(providerId:string,key:string)=>agentInvoke<void>({action:'saveApiKey',providerId,key}),
+    providerDetails:(providerId:string)=>agentInvoke<PiProviderDetail[]>({action:'providerDetails',providerId}),
+    providerForm:(providerId:string,step:PiProviderAction)=>agentInvoke<PiProviderField[]>({action:'providerForm',providerId,step}),
     removeApiKey:(providerId:string)=>agentInvoke<void>({action:'removeApiKey',providerId}),
     listModels:(projectId:string,sessionId?:string)=>agentInvoke<PiModelSummary[]>({action:'listModels',projectId,sessionId}),
     setModel:(projectId:string,sessionId:string,provider:string,modelId:string)=>

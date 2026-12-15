@@ -1,4 +1,5 @@
-import { app, safeStorage, shell } from 'electron';
+import { app, shell } from 'electron';
+import {PiProviderAuth} from './piProviderAuth';
 import { IdleRuntimeTimers } from './idleRuntimeTimers';
 import {PiStandby,spawnStandby} from './piStandby';
 import { createReadStream, existsSync, readFileSync } from 'node:fs';
@@ -8,7 +9,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type {
   PiRuntimeConfig,PiRuntimeInfo,PiRuntimeChange,PiProjectTrust,PiSlashCommand,PiTrustChoice,PiTrustSaveResponse,PiChatSettings,PiChatSettingChange,
-  PiCompactionConfiguration,PiCompactionResponse,PiContextProjection,PiDirectBashState,PiEntriesResponse,PiForkResponse,PiModelDefaults,PiModelSummary,PiProviderStatus,
+  PiCompactionConfiguration,PiCompactionResponse,PiContextProjection,PiDirectBashState,PiEntriesResponse,PiForkResponse,PiModelDefaults,PiModelSummary,PiProviderAction,
   PiQueueState,PiRuntimeStatus,PiSessionCatalog,PiSessionInfo,PiSessionScope,PiSessionSearchResult,PiSessionSnapshot,PiSessionSort,
   PiSessionSummary,PiSessionTreeResponse,PiThinkingLevel,PiTreeNavigationResponse,PiUsageStats,RevuPiEvent,
 } from '../shared/piTypes';
@@ -34,6 +35,7 @@ type RpcClient=Omit<NativeRpcClient,'bash'>&{
   getCacheWarmingInfo:()=>Promise<{mode:string;status?:CacheWarmingStatus;cacheWaste:CacheWaste}>;
   getContextProjection:()=>Promise<PiContextProjection>;
   reloadSettings:()=>Promise<void>;
+  refreshProvider:(providerId:string)=>Promise<void>;
   reloadResources:()=>Promise<void>;
   respondExtensionUI:(response:{id:string}&PiExtensionReply)=>Promise<void>;
 };
@@ -52,22 +54,6 @@ interface CacheWarmingDecision {phase:'streaming'|'idle';warmCost:number;missCos
 interface CacheWarmingStatus {state:'inactive'|'scheduled'|'refreshing';reason?:string;nextWarmAt?:number;decision?:CacheWarmingDecision;extensionOverride?:boolean}
 interface CacheWaste {missedTokens:number;missedCost:number;missCount:number}
 type JsonEvent=Parameters<Parameters<RpcClient['onEvent']>[0]>[0];
-
-interface ProviderDefinition {id:string;name:string;env:string}
-const PROVIDERS:ProviderDefinition[]=[
-  {id:'anthropic',name:'Anthropic',env:'ANTHROPIC_API_KEY'},
-  {id:'openai',name:'OpenAI',env:'OPENAI_API_KEY'},
-  {id:'google',name:'Google Gemini',env:'GEMINI_API_KEY'},
-  {id:'openrouter',name:'OpenRouter',env:'OPENROUTER_API_KEY'},
-  {id:'deepseek',name:'DeepSeek',env:'DEEPSEEK_API_KEY'},
-  {id:'xai',name:'xAI',env:'XAI_API_KEY'},
-  {id:'groq',name:'Groq',env:'GROQ_API_KEY'},
-  {id:'mistral',name:'Mistral',env:'MISTRAL_API_KEY'},
-  {id:'cerebras',name:'Cerebras',env:'CEREBRAS_API_KEY'},
-  {id:'nvidia',name:'NVIDIA NIM',env:'NVIDIA_API_KEY'},
-  {id:'zai',name:'ZAI',env:'ZAI_API_KEY'},
-  {id:'moonshotai',name:'Moonshot AI',env:'MOONSHOT_API_KEY'},
-];
 
 interface RuntimeHandle {
   sessionId:string;
@@ -214,13 +200,12 @@ export class PiManager {
   private modulePromise:Promise<PiModule>|null=null;
   private readonly agentDir:string;
   private readonly nativeSessionsDir=nativePiSessionsDir();
-  private readonly secretsPath:string;
+  private providerAuthPromise?:Promise<PiProviderAuth>;
   private readonly sessionFolderSettingsPath:string;
   private sessionFolder?:string;
 
   constructor(private readonly options:PiManagerOptions){
     this.agentDir=join(app.getPath('userData'),'pi-agent');
-    this.secretsPath=join(app.getPath('userData'),'pi-api-keys.bin');
     this.sessionFolderSettingsPath=join(app.getPath('userData'),'pi-session-folder.json');
     process.env.PI_SKIP_VERSION_CHECK='1';
   }
@@ -266,45 +251,23 @@ export class PiManager {
     this.options.emit({sessionId:handle.sessionId,projectId:handle.projectId,type,payload});
   }
 
-  private async readSecrets():Promise<Record<string,string>>{
-    let encrypted:Buffer;
-    try{encrypted=await readFile(this.secretsPath);}catch(error){
-      if((error as NodeJS.ErrnoException).code==='ENOENT')return {};
-      throw error;
-    }
-    if(!safeStorage.isEncryptionAvailable())throw new Error('Secure credential storage is unavailable.');
-    const parsed:unknown=JSON.parse(safeStorage.decryptString(encrypted));
-    if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))return {};
-    return Object.fromEntries(Object.entries(parsed).filter((entry):entry is [string,string]=>typeof entry[1]==='string'));
+  private providerAuth(){
+    return this.providerAuthPromise??=this.module().then(async({ModelRuntime,readStoredCredential})=>{
+      const authPath=join(this.agentDir,'auth.json');
+      const runtime=await ModelRuntime.create({authPath,modelsPath:null,refreshOnCreate:false});
+      return new PiProviderAuth(runtime,async providerId=>{
+        await Promise.all([...this.runtimes.values()].map(async handle=>{
+          try{await handle.client.refreshProvider(providerId);}
+          catch(error){this.emit(handle,'error',`Could not refresh Pi models: ${errorMessage(error)}`);}
+        }));
+      },id=>readStoredCredential(id,authPath));
+    }).catch(error=>{this.providerAuthPromise=undefined;throw error;});
   }
 
-  private async writeSecrets(secrets:Record<string,string>){
-    if(!safeStorage.isEncryptionAvailable())throw new Error('Secure credential storage is unavailable.');
-    await mkdir(dirname(this.secretsPath),{recursive:true});
-    await writeFile(this.secretsPath,safeStorage.encryptString(JSON.stringify(secrets)));
-  }
-
-  async listProviders():Promise<PiProviderStatus[]>{
-    const secrets=await this.readSecrets();
-    return PROVIDERS.map(provider=>{
-      const key=secrets[provider.id];
-      const maskedKey=key?(key.length<=4?'•'.repeat(key.length):`${'•'.repeat(key.length-4)}${key.slice(-4)}`):undefined;
-      return {id:provider.id,name:provider.name,configured:!!key,maskedKey};
-    });
-  }
-
-  async saveApiKey(providerId:string,key:string){
-    if(!PROVIDERS.some(provider=>provider.id===providerId))throw new Error('Unknown model provider.');
-    const value=key.trim();if(!value)throw new Error('API key is required.');
-    const secrets=await this.readSecrets();secrets[providerId]=value;await this.writeSecrets(secrets);
-    await this.disposeIdleRuntimes();
-  }
-
-  async removeApiKey(providerId:string){
-    if(!PROVIDERS.some(provider=>provider.id===providerId))throw new Error('Unknown model provider.');
-    const secrets=await this.readSecrets();delete secrets[providerId];await this.writeSecrets(secrets);
-    await this.disposeIdleRuntimes();
-  }
+  async listProviders(){return (await this.providerAuth()).list();}
+  async providerDetails(providerId:string){return (await this.providerAuth()).details(providerId);}
+  async providerForm(providerId:string,step:PiProviderAction){return (await this.providerAuth()).step(providerId,step);}
+  async removeApiKey(providerId:string){return (await this.providerAuth()).remove(providerId);}
 
 
   private cliPath(){
@@ -386,7 +349,7 @@ export class PiManager {
     const trustFlags=trusted===undefined?[]:[trusted?'--approve':'--no-approve'];
     const args=[...trustFlags,...extensions.flatMap(path=>['--extension',path]),'--session-dir',await targetPath(dir),'--append-system-prompt',`Runtime: ${config.kind==='wsl'?'WSL/'+config.distribution:process.platform==='darwin'?'macOS':'Windows'}; cwd: ${launch.cwd}. Historical paths may differ.`];
     if(sessionPath)args.push('--session',await targetPath(sessionPath));else if(ephemeral)args.push('--no-session');
-    const env:Record<string,string>={...launch.env,PI_SKIP_VERSION_CHECK:'1',REVU_PI_SESSION_ID:!sessionPath?expectedId??'':''};const secrets=await this.readSecrets();for(const provider of PROVIDERS)env[provider.env]=secrets[provider.id]??'';
+    const env:Record<string,string>={...launch.env,PI_SKIP_VERSION_CHECK:'1',REVU_PI_SESSION_ID:!sessionPath?expectedId??'':''};
     const cli=await targetPath(this.cliPath());
     const standbyProcess=ephemeral?undefined:await this.standby.take();
     try{
@@ -1419,5 +1382,8 @@ export class PiManager {
     await Promise.all([...this.runtimes.values()].filter(item=>(item.status==='idle'||item.status==='error')&&!item.ui.size&&!item.isCompacting&&!this.treeOperations.has(item.sessionId))
       .map(item=>this.disposeRuntime(item.sessionId)));
   }
-  async dispose(){for(const request of this.cwdRequests.values())request.resolve(false);for(const request of this.trustRequests.values())request.resolve(null);this.trustRequests.clear();await Promise.all([...this.runtimes.keys()].map(id=>this.disposeRuntime(id)));await Promise.all([...this.clients].map(client=>client.stop().catch(()=>{})));}
+  async dispose(){
+    (await this.providerAuthPromise?.catch(()=>undefined))?.dispose();
+    for(const request of this.cwdRequests.values())request.resolve(false);for(const request of this.trustRequests.values())request.resolve(null);this.trustRequests.clear();await Promise.all([...this.runtimes.keys()].map(id=>this.disposeRuntime(id)));await Promise.all([...this.clients].map(client=>client.stop().catch(()=>{})));
+  }
 }

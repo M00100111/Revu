@@ -13,6 +13,7 @@ import { createPortal, flushSync } from 'react-dom';
 import type { Project } from './editor';
 import Icon from './Icon';
 import AgentSelect,{type SelectGroup,type SelectOption} from './AgentSelect';
+import ProvidersDialog from './ProvidersDialog';
 import {ExtensionQuestionnaire} from './ExtensionInput';
 import type {PiExtensionPending,PiExtensionRequest} from '../shared/piTypes';
 import MarkdownContent, {linkedCodeReferences} from './MarkdownContent';
@@ -33,7 +34,7 @@ import {ChatPathMenu,useChatPaths} from './ChatPathMenu';
 import type {ChatToolbarButton} from './ChatToolbarSettings';
 import type {
   PiSlashCommand,PiProjectTrust,PiTrustRequest,PiTrustChoice,
-  PiCompactionConfiguration,PiCompactionResult,PiContextProjection,PiDirectBashState,PiEntriesResponse,PiModelDefaults,PiModelSummary,PiProviderStatus,PiQueueState,PiRuntimeStatus,
+  PiCompactionConfiguration,PiCompactionResult,PiContextProjection,PiDirectBashState,PiEntriesResponse,PiModelDefaults,PiModelSummary,PiQueueState,PiRuntimeStatus,
   PiSessionCatalog,PiSessionEntry,PiSessionGroup,PiSessionInfo,PiSessionScope,PiSessionSearchResult,PiSessionSnapshot,PiSessionSort,PiSessionSummary,PiThinkingLevel,
   PiTreeNavigationResponse,PiUsageStats,RevuPiEvent,
 } from '../shared/piTypes';
@@ -530,13 +531,15 @@ function formatSessionTime(date:Date){
 const sessionTone=(status:PiRuntimeStatus,done:boolean,question=false):SessionTone=>question?'question':done?'done':status==='error'?'error':
   status==='running'||status==='starting'||status==='stopping'?'running':'idle';
 const sessionStatusLabel=(tone:SessionTone)=>tone==='question'?'Question':tone==='running'?'Running':tone==='done'?'Done':tone==='error'?'Error':'Idle';
-const PROVIDER_NAMES:Record<string,string>={anthropic:'Anthropic',openai:'OpenAI',google:'Google Gemini',openrouter:'OpenRouter',deepseek:'DeepSeek',xai:'xAI',groq:'Groq',mistral:'Mistral',cerebras:'Cerebras',nvidia:'NVIDIA NIM',zai:'ZAI',moonshotai:'Moonshot AI','moonshotai-cn':'Moonshot AI CN'};
-const providerName=(id:string)=>PROVIDER_NAMES[id]??id;
 const modelValue=(provider:string,id:string)=>`${provider}\u0000${id}`;
 const modelGroups=(models:PiModelSummary[]):SelectGroup[]=>{
-  const groups=new Map<string,SelectOption[]>();
-  for(const model of models){const options=groups.get(model.provider)??[];options.push({value:modelValue(model.provider,model.id),label:model.id});groups.set(model.provider,options);}
-  return [...groups].map(([provider,options])=>({label:providerName(provider),options}));
+  const groups=new Map<string,SelectGroup>();
+  for(const model of models){
+    const group=groups.get(model.provider)??{label:model.providerName??model.provider,options:[]};
+    group.options.push({value:modelValue(model.provider,model.id),label:model.id});
+    groups.set(model.provider,group);
+  }
+  return [...groups.values()];
 };
 
 
@@ -660,8 +663,8 @@ function SessionDialog({projects,projectId,selectedSessionId,sessions,doneSessio
 }
 
 function ModelDialog({projectId,sessionId,onClose,onChanged,notify}:{projectId:string;sessionId?:string;onClose:()=>void;onChanged:()=>void;notify:Notify}){
-  const [providers,setProviders]=useState<PiProviderStatus[]>([]);const [selectedProvider,setSelectedProvider]=useState('');
-  const [key,setKey]=useState('');const [models,setModels]=useState<PiModelSummary[]>([]);
+  const [providersOpen,setProvidersOpen]=useState(false);
+  const [models,setModels]=useState<PiModelSummary[]>([]);
   const [defaults,setDefaults]=useState<PiModelDefaults>({thinkingLevel:'medium'});const [savedDefaults,setSavedDefaults]=useState<PiModelDefaults>({thinkingLevel:'medium'});
   const [compaction,setCompaction]=useState<PiCompactionConfiguration>({enabled:true,reserveTokens:0,keepRecentTokens:0,modelOverrides:{}});
   const [savedCompaction,setSavedCompaction]=useState<PiCompactionConfiguration>({enabled:true,reserveTokens:0,keepRecentTokens:0,modelOverrides:{}});
@@ -684,21 +687,17 @@ function ModelDialog({projectId,sessionId,onClose,onChanged,notify}:{projectId:s
     }catch(error){notify('error',errorMessage(error));}finally{setBusy(false);}
   };
   const [busy,setBusy]=useState(false);
+  const refreshModels=async()=>{
+    try{setModels(await window.revu.agent.listModels(projectId,sessionId).then(unwrap));}catch(error){notify('error',errorMessage(error));}
+  };
   const load=async()=>{
-    const providerItems=await window.revu.agent.listProviders().then(unwrap);
-    setProviders(providerItems);
-    let defaultValues:PiModelDefaults={thinkingLevel:'medium'};
-    try{defaultValues=await window.revu.agent.getModelDefaults(projectId).then(unwrap);setDefaults(defaultValues);setSavedDefaults(defaultValues);}
+    try{const defaultValues=await window.revu.agent.getModelDefaults(projectId).then(unwrap);setDefaults(defaultValues);setSavedDefaults(defaultValues);}
     catch(error){notify('error',errorMessage(error));}
     try{const value=await window.revu.agent.getCompactionConfiguration(projectId).then(unwrap);setCompaction(value);setSavedCompaction(value);}
     catch(error){notify('error',errorMessage(error));}
-    const initialProvider=providerItems.some(item=>item.id===defaultValues.provider)?defaultValues.provider:providerItems[0]?.id;
-    setSelectedProvider(current=>current||initialProvider||'');
-    try{setModels(await window.revu.agent.listModels(projectId,sessionId).then(unwrap));}catch(error){notify('error',errorMessage(error));}
+    await refreshModels();
   };
   useEffect(()=>{void load().catch(error=>notify('error',errorMessage(error)));},[projectId,sessionId]);
-  const saveKey=async()=>{setBusy(true);try{await window.revu.agent.saveApiKey(selectedProvider,key).then(unwrap);setKey('');await load();onChanged();}catch(error){notify('error',error instanceof Error?error.message:String(error));}finally{setBusy(false);}};
-  const removeKey=async()=>{setBusy(true);try{await window.revu.agent.removeApiKey(selectedProvider).then(unwrap);await load();onChanged();}catch(error){notify('error',error instanceof Error?error.message:String(error));}finally{setBusy(false);}};
   const saveDefaults=async()=>{
     if(!defaults.provider||!defaults.modelId)return;setBusy(true);
     try{await window.revu.agent.saveModelDefaults(defaults.provider,defaults.modelId,defaults.thinkingLevel).then(unwrap);onChanged();onClose();}
@@ -715,8 +714,6 @@ function ModelDialog({projectId,sessionId,onClose,onChanged,notify}:{projectId:s
   const overrideSummary=(count:number)=>count===0?'None':count===1?'1 model':`${count} models`;
   const overrideKey=overrideModel?overrideModel.split('\u0000').join('/'):'';
   const overrideEditing=!!overrideKey&&!!compaction.modelOverrides[overrideKey];
-  const selected=providers.find(item=>item.id===selectedProvider);
-  const providerGroups:SelectGroup[]=[{options:providers.map(provider=>({value:provider.id,label:provider.name}))}];
   const defaultModelValue=defaults.provider&&defaults.modelId?modelValue(defaults.provider,defaults.modelId):undefined;
   const thinkingGroups:SelectGroup[]=[{options:THINKING_LEVELS.map(level=>({value:level,label:level}))}];
   const defaultsDirty=defaults.provider!==savedDefaults.provider||defaults.modelId!==savedDefaults.modelId||defaults.thinkingLevel!==savedDefaults.thinkingLevel;
@@ -724,14 +721,13 @@ function ModelDialog({projectId,sessionId,onClose,onChanged,notify}:{projectId:s
   const compactionValid=validInteger(compaction.reserveTokens)&&validInteger(compaction.keepRecentTokens)&&Object.values(compaction.modelOverrides).every(value=>
     (value.reserveTokens===undefined||validInteger(value.reserveTokens))&&(value.keepRecentTokens===undefined||validInteger(value.keepRecentTokens)));
   return <div className="agent-modal-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)onClose();}}>
-    <section className="agent-modal model-dialog" role="dialog" aria-modal="true" aria-label="Model configuration">
+    <section className="agent-modal model-dialog" role="dialog" aria-modal="true" aria-label="Model configuration" inert={providersOpen}>
       <header><strong>Model Configuration</strong><button className="agent-icon-button" onClick={onClose} aria-label="Close"><Icon name="close" size={15}/></button></header>
       <div className="model-dialog-body"><section className="model-section">
-          <div className="model-section-heading"><div><h3>Connection</h3><p>Credentials are encrypted and stored by Revu.</p></div><div className="model-section-actions">
-            {selected?.configured&&<button className="secondary" disabled={busy} onClick={()=>void removeKey()}>Remove</button>}{key.trim()&&<button className="save" disabled={busy} onClick={()=>void saveKey()}>Save</button>}</div></div>
-          <div className="model-connection-grid"><label><span>Provider</span><AgentSelect value={selectedProvider} groups={providerGroups} placeholder="Select provider"
-            onChange={provider=>{setSelectedProvider(provider);setKey('');}}/></label>
-            <label><span>API Key</span><input type="password" value={key} placeholder={selected?.maskedKey||'Enter API key'} onChange={event=>setKey(event.target.value)}/></label></div>
+          <div className="model-section-heading model-thinking-heading"><div><h3>Providers</h3><p>Manage credentials for your model providers.</p></div>
+            <button type="button" className="model-overrides-trigger" aria-haspopup="dialog" disabled={busy}
+              onClick={()=>setProvidersOpen(true)}><span>Configure</span><Icon name="right" size={11}/></button>
+          </div>
         </section>
         <section className="model-section"><div className="model-section-heading"><div><h3>Default Model</h3><p>Applied when a new Pi session is created.</p></div><div className="model-section-actions">
             {defaultsDirty&&defaults.provider&&defaults.modelId&&<button className="save" disabled={busy} onClick={()=>void saveDefaults()}>Save</button>}</div></div>
@@ -753,6 +749,8 @@ function ModelDialog({projectId,sessionId,onClose,onChanged,notify}:{projectId:s
         </section>
       </div>
     </section>
+    {providersOpen&&<ProvidersDialog defaultProvider={defaults.provider} notify={notify} onClose={()=>setProvidersOpen(false)}
+      onChanged={()=>{void refreshModels();onChanged();}}/>}
     {overrideDialog&&<div className="agent-nested-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setOverrideDialog(null);}}><section className="agent-chat-modal model-overrides-dialog" role="dialog" aria-modal="true" aria-label={overrideDialog==='thinking'?'Default thinking level per model':'Compaction Model Overrides'}>
       <header><strong>{overrideDialog==='thinking'?'Default thinking level per model':'Model Overrides'}</strong><button className="agent-icon-button" onClick={()=>setOverrideDialog(null)} aria-label="Close"><Icon name="close" size={14}/></button></header>
       {overrideDialog==='thinking'?<div className="model-overrides-content model-thinking-overrides">

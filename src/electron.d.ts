@@ -1,4 +1,5 @@
 import type { PiRuntimeConfig,PiRuntimeInfo,PiRuntimeChange, PiTrustSaveResponse, PiProjectTrust, PiSlashCommand, PiTrustChoice, PiCompactionConfiguration, PiCompactionResponse, PiContextProjection, PiDirectBashState, PiDiscoveredSessionResponse, PiEntriesResponse, PiForkResponse, PiModelDefaults, PiModelSummary, PiProviderStatus, PiQueueState, PiSessionCatalog, PiSessionFolderResult, PiSessionHistoryResponse, PiSessionInfo, PiSessionScope, PiSessionSearchResult, PiSessionSnapshot, PiSessionSort, PiSessionTreeResponse, PiThinkingLevel, PiTreeNavigationResponse, RevuPiEvent } from '../shared/piTypes';
+import type {PiProviderAction,PiProviderDetail,PiProviderField} from '../shared/piTypes';
 interface RevuResponse<T>{ok:boolean;value?:T;status?:number;error?:string}
 interface RevuAgentApi {
   getRuntimeCwd(projectId:string):Promise<RevuResponse<string>>;
@@ -53,7 +54,8 @@ interface RevuAgentApi {
   getContextProjection(projectId:string,sessionId:string):Promise<RevuResponse<PiContextProjection>>;
   setAutoCompaction(projectId:string,sessionId:string,enabled:boolean):Promise<RevuResponse<PiSessionSnapshot>>;
   listProviders():Promise<RevuResponse<PiProviderStatus[]>>;
-  saveApiKey(providerId:string,key:string):Promise<RevuResponse<void>>;
+  providerDetails(providerId:string):Promise<RevuResponse<PiProviderDetail[]>>;
+  providerForm(providerId:string,step:PiProviderAction):Promise<RevuResponse<PiProviderField[]>>;
   removeApiKey(providerId:string):Promise<RevuResponse<void>>;
   listModels(projectId:string,sessionId?:string):Promise<RevuResponse<PiModelSummary[]>>;
   setModel(projectId:string,sessionId:string,provider:string,modelId:string):Promise<RevuResponse<PiSessionSnapshot>>;
