@@ -18,6 +18,48 @@ const noPins:PinPlacement[]=[];
 type Portal={toolbarNode:HTMLElement;previewNode?:HTMLElement;item:Chunk|ReviewRecord|PinPlacement};
 export type ReviewRevealMode='show'|'sync';
 
+// Monaco hides off-screen zones and only reads minWidthInPx when adding a zone.
+// Measure all visible preview text in one layout pass before registering the zones.
+function measurePreviews(items:(Chunk|ReviewRecord)[],expanded:ReadonlySet<string>,pin:PinPlacement|undefined,
+  wrapWidth:number|undefined,fontSize:number,lineHeight:number){
+  const host=document.createElement('div');
+  host.className='diff-preview';
+  host.style.cssText='position:fixed;top:0;left:0;visibility:hidden;pointer-events:none';
+  host.style.setProperty('--editor-font-size',fontSize+'px');
+  host.style.setProperty('--editor-line-height',lineHeight+'px');
+  if(wrapWidth!==undefined){
+    host.classList.add('wrap');
+    host.style.width=wrapWidth+'px';
+  }
+  const measure=(text:string)=>{
+    const pre=document.createElement('pre');
+    pre.textContent=text;
+    host.append(pre);
+    return pre;
+  };
+  const previews=new Map<Chunk|ReviewRecord,{before:HTMLElement;after?:HTMLElement;prefix?:HTMLElement;marked?:HTMLElement}>();
+  for(const item of items){
+    const record='decision' in item;
+    const focus=pin?.chunkId===item.id?pin.oldRows:undefined;
+    if(record?!expanded.has(item.id)&&!focus:!item.oldText)continue;
+    const lines=focus?item.oldText.split(/\r?\n/):undefined;
+    previews.set(item,{
+      before:measure(item.oldText),after:record?measure(item.newText):undefined,
+      prefix:focus&&lines?measure(lines.slice(0,focus.start).join('\n')+(focus.start?'\n':'')):undefined,
+      marked:focus&&lines?measure(lines.slice(focus.start,focus.end+1).join('\n')+'\n'):undefined,
+    });
+  }
+  if(previews.size)document.body.append(host);
+  const sizes=new Map<Chunk|ReviewRecord,{height:number;width:number;markerTop:number;markerHeight:number}>();
+  for(const [item,{before,after,prefix,marked}] of previews){
+    sizes.set(item,{height:before.offsetHeight+(after?.offsetHeight??0),
+      width:wrapWidth===undefined?Math.max(before.scrollWidth,after?.scrollWidth??0):0,
+      markerTop:prefix?.offsetHeight??0,markerHeight:marked?.offsetHeight??0});
+  }
+  host.remove();
+  return sizes;
+}
+
 export default function EditorArea({selectedChunkId,file,dark,editorRef,tick,onAction,onReviewReveal,expandedRecords,onToggleReviewPreview,reveal,fontSize,pins=noPins,keptIds,onPinAction,onPinSource,readOnly=false,onCite,onStageFinished}:{
   file:OpenFile;dark:boolean;editorRef:MutableRefObject<monaco.editor.IStandaloneCodeEditor|null>;
   tick:number;onAction:ActionHandler;onReviewReveal:(itemId:string,mode:ReviewRevealMode)=>void;
@@ -44,6 +86,7 @@ export default function EditorArea({selectedChunkId,file,dark,editorRef,tick,onA
   const lastReveal=useRef<typeof reveal>(undefined);
   const actionRef=useRef(onAction); actionRef.current=onAction;
   const editorLineHeight=Math.round(fontSize*12/7);
+  const wrap=file.model.getLanguageId()==='markdown';
   const requestedPin=reveal?.pinId?pins.find(pin=>pin.id===reveal.pinId):reveal?.href?pins.find(pin=>pin.reference.href===reveal.href):undefined;
   useEffect(()=>()=>{editorRef.current=null;},[editorRef]);
   useEffect(()=>{
@@ -68,17 +111,24 @@ export default function EditorArea({selectedChunkId,file,dark,editorRef,tick,onA
         toolbar.style.transform=`translateX(${offset}px)`;
       }
     };
+    const previewWidth=()=>{
+      const layout=editor.getLayoutInfo();
+      return wrap?Math.max(1,layout.contentWidth-layout.verticalScrollbarWidth-2):undefined;
+    };
+    let wrapWidth=previewWidth();
     const render=()=>{
       const nextPortals:Portal[]=[];
+      const items=editor.getModel()===file.model?reviewItems(file):[];
+      const sizes=measurePreviews(items,expandedRecords,requestedPin,wrapWidth,fontSize,editorLineHeight);
+      const scrollPadding=editor.getLayoutInfo().verticalScrollbarWidth+2;
       editor.changeViewZones(accessor=>{
         hover.clear();hitRegions=[];
         zones.forEach(id=>accessor.removeZone(id));zones=[];
         if(editor.getModel()!==file.model){decorations.clear();return;}
         const marks:monaco.editor.IModelDeltaDecoration[]=[];
-        const rows=(text:string)=>text?text.replace(/\r?\n$/,'').split('\n').length:0;
-        const addZone=(node:HTMLElement,afterLineNumber:number,height:number)=>{
+        const addZone=(node:HTMLElement,afterLineNumber:number,height:number,minWidthInPx=0)=>{
           node.style.overflow='hidden';
-          zones.push(accessor.addZone({afterLineNumber,heightInPx:height,domNode:node,suppressMouseDown:false}));
+          zones.push(accessor.addZone({afterLineNumber,heightInPx:height,minWidthInPx,domNode:node,suppressMouseDown:false}));
         };
         for(const pin of pins){
           if(pin.chunkId!==undefined)continue;
@@ -91,7 +141,7 @@ export default function EditorArea({selectedChunkId,file,dark,editorRef,tick,onA
             isWholeLine:true,className:'code-pin-line',linesDecorationsClassName:'code-pin-gutter',
           }});
         }
-        for(const item of reviewItems(file)){
+        for(const item of items){
           const position=file.model.getPositionAt(item.start);
           const line=Math.max(1,Math.min(file.model.getLineCount(),position.lineNumber));
           const record='decision' in item?item:null;
@@ -102,28 +152,24 @@ export default function EditorArea({selectedChunkId,file,dark,editorRef,tick,onA
             hitRegions.push({first:line,last:Math.max(line,end.lineNumber-(end.column===1?1:0)),node});
           }
           const toolbar=document.createElement('div');toolbar.className='inline-review-toolbar';node.append(toolbar);
-          const expanded=!!record&&expandedRecords.has(record.id);
-          const focusedOldRows=requestedPin?.chunkId===item.id?requestedPin.oldRows:undefined;
-          const showPreview=record?(expanded||!!focusedOldRows):!!item.oldText;
+          const size=sizes.get(item);
           let preview:HTMLElement|undefined;
-          let previewHeight=0;
-          if(showPreview){
+          if(size){
             preview=document.createElement('div');preview.className='inline-review-preview';
+            if(wrapWidth!==undefined)preview.style.width=wrapWidth+'px';
             preview.addEventListener('mousedown',event=>event.stopPropagation());
             preview.addEventListener('pointerdown',event=>event.stopPropagation());
-            const previewRows=rows(item.oldText)+(record?rows(item.newText):0);
-            previewHeight=previewRows*editorLineHeight;
-            preview.style.height=previewHeight+'px';node.append(preview);
-            if(focusedOldRows){
+            node.append(preview);
+            if(size.markerHeight){
               const marker=document.createElement('div');marker.className='code-pin-old-marker';
-              marker.style.top=focusedOldRows.start*editorLineHeight+'px';
-              marker.style.height=(focusedOldRows.end-focusedOldRows.start+1)*editorLineHeight+'px';preview.append(marker);
+              marker.style.top=size.markerTop+'px';
+              marker.style.height=size.markerHeight+'px';preview.append(marker);
             }
           }
           nextPortals.push({toolbarNode:toolbar,previewNode:preview,item});
-          const height=32+previewHeight;
+          const height=32+(size?.height??0);
           const atEOF=item.start===file.model.getValueLength()&&position.column>1;
-          addZone(node,atEOF?line:line-1,height);
+          addZone(node,atEOF?line:line-1,height,size?.width?size.width+scrollPadding:0);
           if(record){
             if(item.end>item.start){
               const end=file.model.getPositionAt(item.end);
@@ -153,13 +199,17 @@ export default function EditorArea({selectedChunkId,file,dark,editorRef,tick,onA
     const scrollSubscription=editor.onDidScrollChange(event=>{
       if(event.scrollLeftChanged)layoutToolbars();
     });
-    const layoutSubscription=editor.onDidLayoutChange(layoutToolbars);
+    const layoutSubscription=editor.onDidLayoutChange(()=>{
+      const width=previewWidth();
+      if(width!==wrapWidth){wrapWidth=width;render();}
+      else layoutToolbars();
+    });
     return ()=>{
       subscription.dispose();selectionSubscription.dispose();scrollSubscription.dispose();layoutSubscription.dispose();hover.dispose();
       decorations.clear();selectionDecorations.clear();
       editor.changeViewZones(accessor=>zones.forEach(id=>accessor.removeZone(id)));
     };
-  },[editor,file.id,file.chunks,file.records,file.version,workingChunks,expandedRecords,editorLineHeight,pins,requestedPin]);
+  },[editor,file.id,file.chunks,file.records,file.version,workingChunks,expandedRecords,fontSize,editorLineHeight,wrap,pins,requestedPin]);
   useEffect(()=>{
     for(const portal of portals)portal.toolbarNode.parentElement?.classList.toggle('active',portal.item.id===selectedChunkId);
   },[portals,selectedChunkId]);
@@ -192,8 +242,9 @@ export default function EditorArea({selectedChunkId,file,dark,editorRef,tick,onA
         if(!portal?.toolbarNode.isConnected)return;
         for(const entry of portals)entry.toolbarNode.parentElement?.classList.toggle('active',entry===portal);
         if(pin.oldRows&&portal.previewNode){
-          const top=portal.previewNode.getBoundingClientRect().top-(editor.getDomNode()?.getBoundingClientRect().top??0);
-          editor.setScrollTop(editor.getScrollTop()+top+pin.oldRows.start*editorLineHeight-editor.getLayoutInfo().height/2);
+          const target=portal.previewNode.querySelector('.code-pin-old-marker')??portal.previewNode;
+          const top=target.getBoundingClientRect().top-(editor.getDomNode()?.getBoundingClientRect().top??0);
+          editor.setScrollTop(editor.getScrollTop()+top-editor.getLayoutInfo().height/2);
         }
       }
       lastReveal.current=reveal;
@@ -221,7 +272,7 @@ export default function EditorArea({selectedChunkId,file,dark,editorRef,tick,onA
       scrollBeyondLastLine:false,smoothScrolling:true,renderLineHighlight:'line',
       overviewRulerLanes:0,hideCursorInOverviewRuler:true,lineNumbersMinChars:4,
       glyphMargin:false,folding:true,tabSize:2,stickyScroll:{enabled:false},
-      wordWrap:file.model.getLanguageId()==='markdown'?'on':'off',readOnly,
+      wordWrap:wrap?'on':'off',readOnly,
     }}/>
     {portals.map(({toolbarNode,previewNode,item})=>'reference' in item
       ? createPortal(<PinActions pin={item} kept={keptIds.has(item.id)} onAction={onPinAction} onSource={onPinSource}
@@ -247,7 +298,7 @@ export default function EditorArea({selectedChunkId,file,dark,editorRef,tick,onA
           const target=items[(index+direction+items.length)%items.length];
           revealItem(target.id,file.model.getPositionAt(target.start).lineNumber,'sync');
         }}/>,toolbarNode)}
-      {previewNode&&createPortal(<DiffPreview oldText={item.oldText} newText={item.newText}
+      {previewNode&&createPortal(<DiffPreview oldText={item.oldText} newText={item.newText} wrap={wrap}
         showAfter={'decision' in item} highlightChanges={item.kind==='modify'}/>,previewNode)}
     </Fragment>)}
     {!readOnly&&editor&&file.conflict&&<ConflictEditor editor={editor} file={file} review={file.conflict} onCite={onCite}

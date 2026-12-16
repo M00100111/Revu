@@ -296,6 +296,8 @@ kbd { font: inherit; border: 1px solid var(--border); border-radius: 3px; paddin
 }
 .diff-preview { min-width: max-content; }
 .diff-preview pre { margin: 0; padding: 0; font-family: var(--editor-font-family); font-size: var(--editor-font-size); line-height: var(--editor-line-height); tab-size: 2; white-space: pre; }
+.diff-preview.wrap { min-width: 0; }
+.diff-preview.wrap pre { white-space: break-spaces; overflow-wrap: anywhere; }
 .diff-before { background: #fbeeee; color: #a52f38; }
 .diff-after { background: #edf6ee; color: #286d3c; }
 .diff-preview mark { color: inherit; background: #edc5c8; }

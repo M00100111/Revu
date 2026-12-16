@@ -12,6 +12,7 @@ const checkChatPath=process.argv.includes('--workspace-path');
 const checkChatNavigation=process.argv.includes('--chat-navigation');
 const checkBranchNavigation=process.argv.includes('--branch-navigation');
 const checkChunkNavigation=process.argv.includes('--chunk-navigation');
+const checkLongLines=process.argv.includes('--chunk-long-lines');
 const profile=mkdtempSync(join(tmpdir(),'revu-panels-'));
 const project=join(profile,'project');
 mkdirSync(project);
@@ -22,6 +23,13 @@ if(checkChunkNavigation){
   writeFileSync(join(project,'review.txt'),fixture('before'));
   execFileSync('git',['add','--','review.txt'],{cwd:project,windowsHide:true});
   writeFileSync(join(project,'review.txt'),fixture('after'));
+}
+if(checkLongLines){
+  for(const name of ['long.txt','long.md']){
+    writeFileSync(join(project,name),'old '+ '0123456789'.repeat(80)+'\nend\n');
+    execFileSync('git',['add','--',name],{cwd:project,windowsHide:true});
+    writeFileSync(join(project,name),'new\nend\n');
+  }
 }
 if(checkChatNavigation)writeFileSync(join(project,'another.txt'),'Navigation fixture\n');
 const otherProject=join(profile,'project-c'),closedProject=join(profile,'project-a');
@@ -402,6 +410,23 @@ async function checkReviewNavigation(main){
 async function run(main){
   if(checkStartup){await checkStartupInteractions(main);return;}
   await until(()=>has(main,'.project-tab'),'test project');
+  if(checkLongLines){
+    await click(main,label('Review'));
+    for(const name of ['long.txt','long.md']){
+      const file='.review-file-name[title="'+name+'"]';
+      await until(()=>has(main,file),name);await click(main,file);
+      await until(()=>evaluate(main,`
+        const pre=document.querySelector('.main .inline-review[monaco-visible-view-zone] .diff-before');
+        if(!pre||!pre.textContent.startsWith('old '))return false;
+        const zone=pre.closest('.inline-review'),line=parseFloat(getComputedStyle(pre).lineHeight);
+        const viewport=pre.closest('.monaco-scrollable-element').clientWidth;
+        if(${name==='long.md'})return pre.offsetHeight>line&&pre.scrollWidth<=pre.clientWidth&&
+          pre.clientWidth<=viewport&&zone.clientHeight>=pre.offsetHeight+30;
+        return pre.offsetHeight===line&&zone.clientWidth>viewport&&zone.clientWidth>=pre.scrollWidth;
+      `),'complete old line in '+name);
+    }
+    return;
+  }
   if(checkChunkNavigation){await checkReviewNavigation(main);return;}
   await click(main,label('Chat'));
   await until(()=>textOf(main,'.agent-session-tab.active').then(text=>text?.includes('Window test')),'session');
@@ -594,7 +619,7 @@ app.on('web-contents-created',(_event,web)=>{
 app.once('browser-window-created',(_event,main)=>{
   main.once('show',()=>run(main).then(()=>{
     console.log('Panel window integration checks passed.');
-    if(checkStartup||checkChatPath||checkChatNavigation||checkBranchNavigation||checkChunkNavigation)app.exit(0);else main.close();
+    if(checkStartup||checkChatPath||checkChatNavigation||checkBranchNavigation||checkChunkNavigation||checkLongLines)app.exit(0);else main.close();
   }).catch(error=>{console.error(error);app.exit(1);}));
 });
 require('../dist-electron/main.cjs');
