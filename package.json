@@ -38,6 +38,7 @@
   "build": {
     "appId": "com.revu.editor",
     "productName": "Revu",
+    "electronDist": "node_modules/electron/dist",
     "asar": true,
     "files": [
       "dist/**/*",
