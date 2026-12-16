@@ -1,5 +1,6 @@
 import { app, shell } from 'electron';
 import {PiProviderAuth} from './piProviderAuth';
+import type {PiAuthMethod,PiOAuthAction,PiOAuthUpdate} from '../shared/piTypes';
 import { IdleRuntimeTimers } from './idleRuntimeTimers';
 import {PiStandby,spawnStandby} from './piStandby';
 import { createReadStream, existsSync, readFileSync } from 'node:fs';
@@ -252,22 +253,28 @@ export class PiManager {
   }
 
   private providerAuth(){
-    return this.providerAuthPromise??=this.module().then(async({ModelRuntime,readStoredCredential})=>{
+    return this.providerAuthPromise??=this.module().then(async({ModelRuntime,readStoredCredential,SettingsManager})=>{
       const authPath=join(this.agentDir,'auth.json');
-      const runtime=await ModelRuntime.create({authPath,modelsPath:null,refreshOnCreate:false});
-      return new PiProviderAuth(runtime,async providerId=>{
+      const createRuntime=()=>ModelRuntime.create({authPath,modelsPath:null,refreshOnCreate:false});
+      return new PiProviderAuth(await createRuntime(),async providerId=>{
         await Promise.all([...this.runtimes.values()].map(async handle=>{
           try{await handle.client.refreshProvider(providerId);}
           catch(error){this.emit(handle,'error',`Could not refresh Pi models: ${errorMessage(error)}`);}
         }));
-      },id=>readStoredCredential(id,authPath));
+      },id=>readStoredCredential(id,authPath),{
+        createRuntime,
+        getDeviceId:()=>SettingsManager.create(process.cwd(),this.agentDir,{projectTrusted:false}).getOrCreateDeviceId(),
+      });
     }).catch(error=>{this.providerAuthPromise=undefined;throw error;});
   }
 
-  async listProviders(){return (await this.providerAuth()).list();}
-  async providerDetails(providerId:string){return (await this.providerAuth()).details(providerId);}
+  async listProviders(method:PiAuthMethod){return (await this.providerAuth()).list(method);}
+  async providerDetails(providerId:string,method:PiAuthMethod){return (await this.providerAuth()).details(providerId,method);}
   async providerForm(providerId:string,step:PiProviderAction){return (await this.providerAuth()).step(providerId,step);}
-  async removeApiKey(providerId:string){return (await this.providerAuth()).remove(providerId);}
+  async providerOAuth(providerId:string,step:PiOAuthAction,send:(update:PiOAuthUpdate)=>void){
+    await (await this.providerAuth()).oauth(providerId,step,send);
+  }
+  async removeProvider(providerId:string,method:PiAuthMethod){return (await this.providerAuth()).remove(providerId,method);}
 
 
   private cliPath(){

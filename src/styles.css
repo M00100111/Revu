@@ -851,6 +851,16 @@ button.agent-run-branch-number:is(:hover,:focus-visible):enabled { background: v
 .provider-value > .provider-mask { flex: 0 1 auto; min-width: 0; overflow: hidden; }
 .provider-info { padding: 10px 12px; border-radius: 6px; background: var(--hover); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
 .provider-info button { display: block; margin-top: 4px; text-align: left; text-decoration: underline; }
+.provider-warning { background: color-mix(in srgb,#f4bf3c 17%,var(--bg)); color: var(--text); }
+.provider-sign-in { margin-left: auto; }
+.provider-description,.provider-progress { font-size: 12px; color: var(--muted); }
+.provider-authorization { display: grid; gap: 12px; min-width: 0; font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.provider-device-code { display: flex; align-items: center; gap: 8px; min-width: 0; padding-left: 10px; }
+.provider-device-code code { font: 600 14px var(--editor-font-family); letter-spacing: 1px; user-select: text; }
+.provider-progress { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.provider-progress::before { content: ''; flex: none; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--border); border-top-color: var(--text); }
+@media (prefers-reduced-motion: no-preference) { .provider-progress::before { animation: provider-spin .85s linear infinite; } }
+@keyframes provider-spin { to { transform: rotate(360deg); } }
 .provider-dialog > footer { justify-content: space-between; padding: 0 24px; height: 60px; flex-basis: 60px; }
 .provider-dialog > footer button { min-width: 80px; height: 32px; }
 .provider-reset { margin-right: auto; }

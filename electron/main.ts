@@ -431,10 +431,29 @@ async function invokeAgent(body:PiAgentRequest,sourceWindow?:BrowserWindow|null)
     case 'compact':return piManager.compact(body.projectId,body.sessionId,body.customInstructions);
     case 'getContextProjection':return piManager.getContextProjection(body.projectId,body.sessionId);
     case 'setAutoCompaction':return piManager.setAutoCompaction(body.projectId,body.sessionId,body.enabled);
-    case 'listProviders':return piManager.listProviders();
-    case 'providerDetails':return piManager.providerDetails(body.providerId);
+    case 'listProviders':return piManager.listProviders(body.method);
+    case 'providerDetails':return piManager.providerDetails(body.providerId,body.method);
     case 'providerForm':return piManager.providerForm(body.providerId,body.step);
-    case 'removeApiKey':return piManager.removeApiKey(body.providerId);
+    case 'removeProvider':return piManager.removeProvider(body.providerId,body.method);
+    case 'providerOAuth':{
+      const sender=sourceWindow?.webContents;
+      if(!sender||sender.isDestroyed())throw new Error('The sign-in window is unavailable.');
+      const {providerId,step}=body;
+      const cancel=()=>{void piManager?.providerOAuth(providerId,{type:'cancel',id:step.id},()=>{}).catch(()=>{});};
+      if(step.type==='start'){
+        sender.once('destroyed',cancel);
+        sender.once('did-start-loading',cancel);
+      }
+      try{
+        await piManager.providerOAuth(providerId,step,update=>{
+          if(!sender.isDestroyed())sender.send('revu:provider-oauth',update);
+        });
+      }finally{
+        sender.removeListener('destroyed',cancel);
+        sender.removeListener('did-start-loading',cancel);
+      }
+      return;
+    }
     case 'listModels':return piManager.listModels(body.projectId,body.sessionId);
     case 'setModel':return piManager.setModel(body.projectId,body.sessionId,body.provider,body.modelId);
     case 'setThinkingLevel':return piManager.setThinkingLevel(body.projectId,body.sessionId,body.level);

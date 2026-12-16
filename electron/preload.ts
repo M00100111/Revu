@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { GitCommandRecord, GitPageApi } from '../shared/gitPage';
 import type { Project } from '../shared/types';
 import type {PanelWindow,PanelWindowApi} from '../shared/panelWindows';
-import type {PiProviderAction,PiProviderDetail,PiProviderField} from '../shared/piTypes';
+import type {PiAuthMethod,PiOAuthAction,PiOAuthUpdate,PiProviderAction,PiProviderDetail,PiProviderField} from '../shared/piTypes';
 import type {GitHubAuthState} from '../shared/githubAuth';
 import type {GitHubApi} from '../shared/github';
 import type {PiExtensionPending,PiExtensionReply} from '../shared/piTypes';
@@ -205,10 +205,16 @@ contextBridge.exposeInMainWorld('revu',{
     getContextProjection:(projectId:string,sessionId:string)=>agentInvoke<PiContextProjection>({action:'getContextProjection',projectId,sessionId}),
     setAutoCompaction:(projectId:string,sessionId:string,enabled:boolean)=>
       agentInvoke<PiSessionSnapshot>({action:'setAutoCompaction',projectId,sessionId,enabled}),
-    listProviders:()=>agentInvoke<PiProviderStatus[]>({action:'listProviders'}),
-    providerDetails:(providerId:string)=>agentInvoke<PiProviderDetail[]>({action:'providerDetails',providerId}),
+    listProviders:(method:PiAuthMethod)=>agentInvoke<PiProviderStatus[]>({action:'listProviders',method}),
+    providerDetails:(providerId:string,method:PiAuthMethod)=>agentInvoke<PiProviderDetail[]>({action:'providerDetails',providerId,method}),
     providerForm:(providerId:string,step:PiProviderAction)=>agentInvoke<PiProviderField[]>({action:'providerForm',providerId,step}),
-    removeApiKey:(providerId:string)=>agentInvoke<void>({action:'removeApiKey',providerId}),
+    removeProvider:(providerId:string,method:PiAuthMethod)=>agentInvoke<void>({action:'removeProvider',providerId,method}),
+    providerOAuth:(providerId:string,step:PiOAuthAction)=>agentInvoke<void>({action:'providerOAuth',providerId,step}),
+    onProviderOAuth:(listener:(update:PiOAuthUpdate)=>void)=>{
+      const receive=(_event:Electron.IpcRendererEvent,update:PiOAuthUpdate)=>listener(update);
+      ipcRenderer.on('revu:provider-oauth',receive);
+      return()=>ipcRenderer.removeListener('revu:provider-oauth',receive);
+    },
     listModels:(projectId:string,sessionId?:string)=>agentInvoke<PiModelSummary[]>({action:'listModels',projectId,sessionId}),
     setModel:(projectId:string,sessionId:string,provider:string,modelId:string)=>
       agentInvoke<PiSessionSnapshot>({action:'setModel',projectId,sessionId,provider,modelId}),

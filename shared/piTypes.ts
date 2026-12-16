@@ -134,10 +134,13 @@ export interface PiTreeNavigationResponse extends PiSessionTreeResponse {
   aborted?:boolean;
 }
 
+export type PiAuthMethod='api_key'|'oauth';
+
 export interface PiProviderStatus {
   id:string;
   name:string;
-  configured:boolean;
+  description?:string;
+  authType?:PiAuthMethod;
   inProgress:boolean;
   removable:boolean;
 }
@@ -145,7 +148,7 @@ export interface PiProviderStatus {
 export interface PiProviderDetail {label:string;value:string}
 
 export type PiProviderPrompt =
-  | {type:'text'|'secret';message:string;placeholder?:string}
+  | {type:'text'|'secret'|'manual_code';message:string;placeholder?:string}
   | {type:'select';message:string;options:readonly {id:string;label:string;description?:string}[]};
 
 export interface PiProviderField {
@@ -157,7 +160,20 @@ export interface PiProviderField {
 
 export type PiProviderAction =
   | {type:'start'|'reset'|'cancel'}
-  | {type:'continue';fieldId:number;value:string};
+  | {type:'continue';fieldId:number;value:string;replace?:boolean};
+
+export type PiOAuthAction =
+  | {type:'start';id:string;replace:boolean}
+  | {type:'answer';id:string;fieldId:number;value:string}
+  | {type:'cancel';id:string};
+
+export type PiOAuthEvent =
+  | {type:'fields';fields:PiProviderField[]}
+  | {type:'info';message:string;links?:readonly {url:string;label?:string}[]}
+  | {type:'authorization';url:string;instructions?:string;code?:string}
+  | {type:'progress';message:string};
+
+export interface PiOAuthUpdate {id:string;event:PiOAuthEvent}
 
 export interface PiModelSummary {
   providerName?:string;
@@ -339,10 +355,11 @@ export type PiAgentRequest=
   |{action:'compact';projectId:string;sessionId:string;customInstructions?:string}
   |{action:'getContextProjection';projectId:string;sessionId:string}
   |{action:'setAutoCompaction';projectId:string;sessionId:string;enabled:boolean}
-  |{action:'listProviders'}
-  |{action:'providerDetails';providerId:string}
+  |{action:'listProviders';method:PiAuthMethod}
+  |{action:'providerDetails';providerId:string;method:PiAuthMethod}
   |{action:'providerForm';providerId:string;step:PiProviderAction}
-  |{action:'removeApiKey';providerId:string}
+  |{action:'providerOAuth';providerId:string;step:PiOAuthAction}
+  |{action:'removeProvider';providerId:string;method:PiAuthMethod}
   |{action:'listModels';projectId:string;sessionId?:string}
   |{action:'setModel';projectId:string;sessionId:string;provider:string;modelId:string}
   |{action:'setThinkingLevel';projectId:string;sessionId:string;level:PiThinkingLevel}
