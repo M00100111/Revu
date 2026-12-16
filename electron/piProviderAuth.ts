@@ -5,7 +5,7 @@ type AuthRuntime=Pick<ModelRuntime,'getProviders'|'getProvider'|'listCredentials
 type Interaction=Parameters<ModelRuntime['login']>[2];
 type OAuthOptions={getDeviceId:()=>string;createRuntime:()=>Promise<AuthRuntime>};
 
-function masked(value:string){
+export function masked(value:string){
   if(value.length<=8||value.startsWith('!'))return '•'.repeat(value.length);
   return value.slice(0,4)+'•'.repeat(value.length-8)+value.slice(-4);
 }
@@ -123,6 +123,8 @@ export class PiProviderAuth {
   constructor(private readonly runtime:AuthRuntime,private readonly changed:(providerId:string)=>Promise<void>,
     private readonly readStored:(providerId:string)=>ReturnType<typeof readStoredCredential>,
     private readonly oauthOptions?:OAuthOptions){}
+
+  get builtins(){return this.runtime.getProviders().map(({id,name})=>({id,name}));}
 
   private provider(providerId:string,method:PiAuthMethod){
     const provider=this.runtime.getProvider(providerId);

@@ -1,6 +1,7 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import type {PiAuthMethod,PiProviderAction,PiProviderDetail,PiProviderField,PiProviderStatus} from '../shared/piTypes';
 import {OAuthProgress,useProviderOAuth} from './ProviderOAuth';
+import CustomProviders from './CustomProviders';
 import AgentSelect from './AgentSelect';
 import {errorMessage} from './files';
 import Icon from './Icon';
@@ -8,10 +9,11 @@ import {usePanelWindow} from './PanelPortal';
 
 const pendingInputs=new Map<string,{fieldId:number;value:string}>();
 const replacementWarning='This will replace your existing credentials.';
-const methods=['API Key','OAuth','Custom','Local'] as const;
+type Method=PiAuthMethod|'custom';
+const methods=[['api_key','API Key'],['oauth','OAuth'],['custom','Custom'],['local','Local']] as const;
 let lastProvider='';
 
-interface ProvidersDialogProps {
+export interface ProvidersDialogProps {
   defaultProvider?:string;
   onClose:()=>void;
   onChanged:()=>void;
@@ -50,12 +52,17 @@ function ProviderField({field,value,disabled,onChange,onContinue}:{
 }
 
 export default function ProvidersDialog(props:ProvidersDialogProps){
-  const [method,setMethod]=useState<PiAuthMethod>('api_key');
-  return <ProviderPanel key={method} method={method} setMethod={setMethod} {...props}/>;
+  const [method,setMethod]=useState<Method>('api_key');
+  const tabs=(locked:boolean)=><div className="model-setting-switch provider-methods" role="group" aria-label="Connection method">
+    {methods.map(([id,name])=><button type="button" key={id} disabled={id==='local'||(method!==id&&locked)}
+      aria-pressed={method===id} className={method===id?'active':''} onClick={()=>{if(id!=='local')setMethod(id);}}>{name}</button>)}
+  </div>;
+  return method==='custom'?<CustomProviders {...props} tabs={tabs} Value={ProviderValue}/>
+    :<ProviderPanel key={method} method={method} tabs={tabs} {...props}/>;
 }
 
-function ProviderPanel({defaultProvider,onClose,onChanged,notify,method,setMethod}:ProvidersDialogProps&{
-  method:PiAuthMethod;setMethod:(method:PiAuthMethod)=>void;
+function ProviderPanel({defaultProvider,onClose,onChanged,notify,method,tabs}:ProvidersDialogProps&{
+  method:PiAuthMethod;tabs:(locked:boolean)=>React.ReactNode;
 }){
   const isOAuth=method==='oauth';
   const panelWindow=usePanelWindow();
@@ -182,15 +189,7 @@ function ProviderPanel({defaultProvider,onClose,onChanged,notify,method,setMetho
     <section className="agent-modal provider-dialog" role="dialog" aria-modal="true" aria-label="Providers" aria-busy={busy}>
       <header><strong>Providers</strong><button type="button" className="agent-icon-button" aria-label="Close" disabled={busy&&!authorizing} onClick={close}><Icon name="close" size={15}/></button></header>
       <div className="model-section provider-body" ref={body}>
-        <div className="model-setting-switch provider-methods" role="group" aria-label="Connection method">
-          {methods.map(name=>{
-            const target=name==='OAuth'?'oauth':'api_key';
-            const enabled=name==='API Key'||name==='OAuth';
-            const active=enabled&&method===target;
-            return <button type="button" key={name} disabled={!enabled||(!active&&(busy||authorizing))}
-              aria-pressed={active} className={active?'active':''} onClick={()=>setMethod(target)}>{name}</button>;
-          })}
-        </div>
+        {tabs(busy||authorizing)}
         <div className="provider-field"><span>Provider</span>
           <AgentSelect ariaLabel="Provider" placement="auto" showCheck={false} searchPlaceholder="Search providers" placeholder="Select provider"
             value={providerId} groups={[{options}]} disabled={busy||authorizing} onChange={id=>{

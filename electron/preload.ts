@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import type {CustomAction,CustomCatalog,CustomProvider} from '../shared/piCustom';
 import type { GitCommandRecord, GitPageApi } from '../shared/gitPage';
 import type { Project } from '../shared/types';
 import type {PanelWindow,PanelWindowApi} from '../shared/panelWindows';
@@ -206,6 +207,8 @@ contextBridge.exposeInMainWorld('revu',{
     setAutoCompaction:(projectId:string,sessionId:string,enabled:boolean)=>
       agentInvoke<PiSessionSnapshot>({action:'setAutoCompaction',projectId,sessionId,enabled}),
     listProviders:(method:PiAuthMethod)=>agentInvoke<PiProviderStatus[]>({action:'listProviders',method}),
+    customProviders:(step:CustomAction)=>agentInvoke<CustomCatalog>({action:'customProviders',step}),
+    fetchProviderModels:(provider:CustomProvider)=>agentInvoke<string[]>({action:'fetchProviderModels',provider}),
     providerDetails:(providerId:string,method:PiAuthMethod)=>agentInvoke<PiProviderDetail[]>({action:'providerDetails',providerId,method}),
     providerForm:(providerId:string,step:PiProviderAction)=>agentInvoke<PiProviderField[]>({action:'providerForm',providerId,step}),
     removeProvider:(providerId:string,method:PiAuthMethod)=>agentInvoke<void>({action:'removeProvider',providerId,method}),

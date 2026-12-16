@@ -1,5 +1,7 @@
 import { app, shell } from 'electron';
 import {PiProviderAuth} from './piProviderAuth';
+import {PiCustomProviders} from './piCustomProviders';
+import type {CustomAction,CustomProvider} from '../shared/piCustom';
 import type {PiAuthMethod,PiOAuthAction,PiOAuthUpdate} from '../shared/piTypes';
 import { IdleRuntimeTimers } from './idleRuntimeTimers';
 import {PiStandby,spawnStandby} from './piStandby';
@@ -24,6 +26,7 @@ import type {PiExtensionReply,PiExtensionPending} from '../shared/piTypes';
 import { copyPiSessions, nativePiSessionDir, nativePiSessionsDir, piSessionHostPath, piSessionProjectAvailable } from './piSessionStorage';
 
 type PiModule=typeof import('@earendil-works/pi-coding-agent');
+declare const __PI_CHAT_APIS__:string[];
 import {inputText,unpackInput,type CiteInput} from '../shared/citations';
 type NativeRpcClient=InstanceType<PiModule['RpcClient']>;
 type RpcClient=Omit<NativeRpcClient,'bash'>&{
@@ -202,6 +205,7 @@ export class PiManager {
   private readonly agentDir:string;
   private readonly nativeSessionsDir=nativePiSessionsDir();
   private providerAuthPromise?:Promise<PiProviderAuth>;
+  private customStore?:PiCustomProviders;
   private readonly sessionFolderSettingsPath:string;
   private sessionFolder?:string;
 
@@ -256,12 +260,7 @@ export class PiManager {
     return this.providerAuthPromise??=this.module().then(async({ModelRuntime,readStoredCredential,SettingsManager})=>{
       const authPath=join(this.agentDir,'auth.json');
       const createRuntime=()=>ModelRuntime.create({authPath,modelsPath:null,refreshOnCreate:false});
-      return new PiProviderAuth(await createRuntime(),async providerId=>{
-        await Promise.all([...this.runtimes.values()].map(async handle=>{
-          try{await handle.client.refreshProvider(providerId);}
-          catch(error){this.emit(handle,'error',`Could not refresh Pi models: ${errorMessage(error)}`);}
-        }));
-      },id=>readStoredCredential(id,authPath),{
+      return new PiProviderAuth(await createRuntime(),id=>this.refreshProvider(id),id=>readStoredCredential(id,authPath),{
         createRuntime,
         getDeviceId:()=>SettingsManager.create(process.cwd(),this.agentDir,{projectTrusted:false}).getOrCreateDeviceId(),
       });
@@ -269,6 +268,22 @@ export class PiManager {
   }
 
   async listProviders(method:PiAuthMethod){return (await this.providerAuth()).list(method);}
+  private async refreshProvider(id:string){
+    await Promise.all([...this.runtimes.values()].map(async handle=>{
+      try{await handle.client.refreshProvider(id);}
+      catch(error){this.emit(handle,'error',`Could not refresh Pi models: ${errorMessage(error)}`);}
+    }));
+  }
+  private async custom(){
+    const auth=await this.providerAuth();
+    return this.customStore??=new PiCustomProviders(this.agentDir,__PI_CHAT_APIS__,auth.builtins,async modelsPath=>{
+      const {ModelRuntime}=await this.module();
+      const runtime=await ModelRuntime.create({modelsPath,authPath:join(this.agentDir,'auth.json'),refreshOnCreate:false});
+      if(runtime.getError())throw new Error('Pi rejected the models.json configuration. Check provider and model settings.');
+    },id=>this.refreshProvider(id));
+  }
+  async customProviders(step:CustomAction){return (await this.custom()).apply(step);}
+  async fetchProviderModels(provider:CustomProvider){return (await this.custom()).fetchModels(provider);}
   async providerDetails(providerId:string,method:PiAuthMethod){return (await this.providerAuth()).details(providerId,method);}
   async providerForm(providerId:string,step:PiProviderAction){return (await this.providerAuth()).step(providerId,step);}
   async providerOAuth(providerId:string,step:PiOAuthAction,send:(update:PiOAuthUpdate)=>void){

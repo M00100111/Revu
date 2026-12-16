@@ -432,6 +432,8 @@ async function invokeAgent(body:PiAgentRequest,sourceWindow?:BrowserWindow|null)
     case 'getContextProjection':return piManager.getContextProjection(body.projectId,body.sessionId);
     case 'setAutoCompaction':return piManager.setAutoCompaction(body.projectId,body.sessionId,body.enabled);
     case 'listProviders':return piManager.listProviders(body.method);
+    case 'customProviders':return piManager.customProviders(body.step);
+    case 'fetchProviderModels':return piManager.fetchProviderModels(body.provider);
     case 'providerDetails':return piManager.providerDetails(body.providerId,body.method);
     case 'providerForm':return piManager.providerForm(body.providerId,body.step);
     case 'removeProvider':return piManager.removeProvider(body.providerId,body.method);

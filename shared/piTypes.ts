@@ -356,6 +356,8 @@ export type PiAgentRequest=
   |{action:'getContextProjection';projectId:string;sessionId:string}
   |{action:'setAutoCompaction';projectId:string;sessionId:string;enabled:boolean}
   |{action:'listProviders';method:PiAuthMethod}
+  |{action:'customProviders';step:import('./piCustom').CustomAction}
+  |{action:'fetchProviderModels';provider:import('./piCustom').CustomProvider}
   |{action:'providerDetails';providerId:string;method:PiAuthMethod}
   |{action:'providerForm';providerId:string;step:PiProviderAction}
   |{action:'providerOAuth';providerId:string;step:PiOAuthAction}
