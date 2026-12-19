@@ -566,7 +566,7 @@ export class PiManager {
     if(!state.model)return;
     const warning=(state as {subscriptionWarning?:PiSessionSnapshot['subscriptionWarning']}).subscriptionWarning;
     return {provider:state.model.provider,id:state.model.id,reasoning:!!state.model.reasoning,contextWindow:state.model.contextWindow,
-      subscriptionWarning:warning?.text};
+      subscriptionWarning:warning?.text,thinkingLevel:state.thinkingLevel};
   }
   abandonNew(projectId?:string){
     const draft=this.draft;if(!draft||projectId&&draft.projectId!==projectId)return;

@@ -179,6 +179,8 @@ export interface PiModelSummary {
   providerName?:string;
   subscriptionWarning?:string;
   supportedThinkingLevels?:PiThinkingLevel[];
+  resolvedThinkingLevels?:Record<PiThinkingLevel,PiThinkingLevel>;
+  thinkingLevel?:PiThinkingLevel;
   provider:string;
   id:string;
   contextWindow:number;

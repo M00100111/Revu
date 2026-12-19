@@ -1,4 +1,3 @@
-.github-branch-bar > .project-dropdown { max-width: 48%; }
 .github-branch-bar .project-dropdown-trigger { font-size: 12px; }
 .github-branch-bar > .project-dropdown > button {
   padding: 4px 6px;
@@ -148,6 +147,5 @@
 }
 @container (max-width: 355px) {
   .github-branch-count span:not(.app-icon) { display: none; }
-  .github-branch-bar:has(.github-remote) > .project-dropdown { max-width: 40%; }
   .github-entry time { min-width: auto; }
 }

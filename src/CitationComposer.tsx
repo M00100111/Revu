@@ -6,13 +6,18 @@ import {pastedCitationDraft,replaceDraftRange} from './citationDraft';
 import {CitationChip} from './CitationView';
 
 export interface ComposerHandle {element:HTMLDivElement;selectionStart:number;selectionEnd:number;focus:()=>void;setSelectionRange:(start:number,end:number)=>void}
+function isPlaceholder(node:Node|null){return node?.nodeName==='BR'&&(node as Element).getAttribute('data-placeholder')==='true';}
 function raw(node:Node):string{
   if(node.nodeType===Node.ELEMENT_NODE){
     const token=(node as Element).getAttribute('data-raw');
     if(token!==null)return token;
   }
   if(node.nodeType===Node.TEXT_NODE)return node.textContent??'';
-  if(node.nodeName==='BR')return '\n';
+  if(node.nodeName==='BR'){
+    // Chromium also adds an unmarked placeholder when deleting the last character on a new line.
+    const previous=node.previousSibling;
+    return isPlaceholder(node)||(!node.nextSibling&&previous?.nodeType===Node.TEXT_NODE&&previous.textContent?.endsWith('\n'))?'':'\n';
+  }
   if(node.childNodes.length===1&&node.firstChild?.nodeName==='BR')return '';
   return Array.from(node.childNodes,raw).join('');
 }
@@ -30,13 +35,18 @@ export function CitationComposer({ref,value,selections=[],sourceRoot,freshCitati
   useImperativeHandle(ref,()=>({element:root.current!,get selectionStart(){return selected(root.current!)[0];},get selectionEnd(){return selected(root.current!)[1];},focus:()=>root.current?.focus(),setSelectionRange:(start,end)=>place(root.current!,start,end)}),[]);
   useLayoutEffect(()=>{
     const edit=root.current!;if(composing.current)return;const refs=references(value);const existing=Array.from(edit.children);
+    const trailingLine=value.endsWith('\n'),hasPlaceholder=isPlaceholder(edit.lastChild);
+    if(hasPlaceholder)existing.pop();
     const pending=pendingCaret.current;pendingCaret.current=null;
-    if(raw(edit)===value&&existing.length===refs.length&&refs.every((ref,index)=>existing[index]===portals[index]?.node&&portals[index].ref.offset===ref.offset&&portals[index].ref.raw===ref.raw)){
+    if(trailingLine===hasPlaceholder&&raw(edit)===value&&existing.length===refs.length&&refs.every((ref,index)=>existing[index]===portals[index]?.node&&portals[index].ref.offset===ref.offset&&portals[index].ref.raw===ref.raw)){
       if(freshCitationTail){edit.focus();place(edit,value.length,value.length);}
       else if(pending?.value===value&&edit.ownerDocument.activeElement===edit)place(edit,pending.offset,pending.offset);
       return;
     }
-    const caret=pending?.value===value?[pending.offset,pending.offset]:selected(edit),focused=edit.ownerDocument.activeElement===edit;let offset=0;const fragment=edit.ownerDocument.createDocumentFragment();const next=refs.map(ref=>{fragment.append(value.slice(offset,ref.offset));const node=edit.ownerDocument.createElement('span');node.contentEditable='false';node.dataset.raw=ref.raw;fragment.append(node);offset=ref.offset+ref.raw.length;return {node,ref};});fragment.append(value.slice(offset));edit.replaceChildren(fragment);setPortals(next);if(focused)place(edit,caret[0],caret[1]);
+    const caret=pending?.value===value?[pending.offset,pending.offset]:selected(edit),focused=edit.ownerDocument.activeElement===edit;let offset=0;const fragment=edit.ownerDocument.createDocumentFragment();const next=refs.map(ref=>{fragment.append(value.slice(offset,ref.offset));const node=edit.ownerDocument.createElement('span');node.contentEditable='false';node.dataset.raw=ref.raw;fragment.append(node);offset=ref.offset+ref.raw.length;return {node,ref};});fragment.append(value.slice(offset));
+    // Chromium needs a line box after the final newline for caret placement and Select All.
+    if(trailingLine){const br=edit.ownerDocument.createElement('br');br.dataset.placeholder='true';fragment.append(br);}
+    edit.replaceChildren(fragment);setPortals(next);if(focused)place(edit,caret[0],caret[1]);
   },[value,portals,selections,freshCitationTail]);
   const commit=(text:string,caret:number,allowSeparator:boolean,restoreCaret:boolean)=>{
     if(freshCitationTail&&allowSeparator&&caret===text.length&&text.startsWith(value)&&/^[^\s\p{P}]/u.test(text.slice(value.length))){

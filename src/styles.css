@@ -650,10 +650,10 @@ button.agent-run-branch-number:is(:hover,:focus-visible):enabled { background: v
 .chat-path-options { overflow-y: auto; overscroll-behavior: contain; }
 .chat-path-row { display: flex; align-items: center; border-radius: 4px; }
 .chat-path-row [role=option] { flex: 1; }
-.chat-path-browse { display: flex; flex: none; align-items: center; justify-content: center; gap: 6px; min-width: 26px; height: 25px; padding: 0 6px; margin-right: 2px; border-radius: 3px; color: var(--muted); }
+.chat-path-browse { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 6px; min-width: 26px; height: 25px; padding: 0 6px; margin-right: 2px; border-radius: 3px; color: var(--muted); }
 .chat-path-hint { display: none; align-items: center; gap: 4px; font: 11px var(--ui-font-family); }
 .chat-path-row:is(:hover,:focus-within,.selected) .chat-path-hint { display: inline-flex; }
-.chat-path-hint kbd,.chat-path-up kbd { padding: 1px 4px; border-radius: 3px; background: #686868; color: #fff; font: inherit; }
+.chat-path-hint kbd,.chat-path-up kbd { padding: 1px 4px; border-radius: 4px; background: #686868; color: #fff; font: inherit; }
 .agent-path-empty { padding: 8px 9px; color: var(--muted); font-size: 11px; }.agent-path-empty.error { color: #b6454d; }
 .agent-composer textarea { display: block; width: 100%; height: 80px; resize: none; overflow-y: hidden; padding: 11px 64px 6px 12px; border: 0; outline: 0; background: transparent; color: var(--text); font-family: var(--ui-font-family); font-size: 13px; font-weight: 400; line-height: 1.55; letter-spacing: normal; }
 .agent-composer.expanded textarea { height: calc(50dvh - 48px); min-height: 150px; overflow-y: auto; }

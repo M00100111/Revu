@@ -43,7 +43,8 @@ test('open Pi session applies image, skill and queue settings to model requests'
   const addr=server.address();assert.ok(addr&&typeof addr==='object');
   await writeFile(join(agentDir,'models.json'),JSON.stringify({providers:{fixture:{
     baseUrl:`http://127.0.0.1:${addr.port}/v1`,api:'openai-completions',apiKey:'fixture',
-    models:[{id:'fixture',name:'Fixture',input:['text','image']},{id:'reasoner',name:'Reasoner',reasoning:true}],
+    models:[{id:'fixture',name:'Fixture',input:['text','image']},
+      {id:'reasoner',name:'Reasoner',reasoning:true,thinkingLevelMap:{minimal:null,medium:null,max:'max'}}],
   }}}));
   const settings=SettingsManager.create(dir,agentDir);
   const client=new RpcClient({cwd:dir,cliPath:join(bundle,'cli.js'),launchCommand:process.platform==='win32'?resolve('.pi-runtime/node/node.exe'):process.execPath,
@@ -59,6 +60,11 @@ test('open Pi session applies image, skill and queue settings to model requests'
   const models=await client.getAvailableModels();
   const fixture=models.find((m:{id:string})=>m.id==='fixture');
   assert.deepEqual(fixture.supportedThinkingLevels,['off']);
+  assert.equal(fixture.resolvedThinkingLevels.medium,'off');
+  const reasoner=models.find((m:{id:string})=>m.id==='reasoner');
+  assert.deepEqual(reasoner.supportedThinkingLevels,['off','low','high','max']);
+  assert.deepEqual(reasoner.resolvedThinkingLevels,{off:'off',minimal:'low',low:'low',medium:'high',high:'high',xhigh:'max',max:'max'});
+  assert.equal(reasoner.thinkingLevelMap.medium,null);
   assert.equal(fixture.subscriptionWarning,undefined);
   const anthropic=models.find((m:{provider:string})=>m.provider==='anthropic');
   assert.match(anthropic.subscriptionWarning,/extra usage/);
@@ -69,6 +75,9 @@ test('open Pi session applies image, skill and queue settings to model requests'
   settings.setWarnings({anthropicExtraUsage:false});await sync();
   assert.equal((await client.getState()).subscriptionWarning,undefined);
   await client.setModel('fixture','reasoner');
+  await client.setThinkingLevel('medium');
+  assert.equal((await client.getState()).thinkingLevel,reasoner.resolvedThinkingLevels.medium);
+  await client.setThinkingLevel('low');
   settings.setDefaultThinkingLevel('low');settings.setModelThinkingLevel('fixture','reasoner','high');await sync();
   assert.equal((await client.getState()).thinkingLevel,'high');
   settings.removeModelThinkingLevel('fixture','reasoner');await sync();assert.equal((await client.getState()).thinkingLevel,'low');

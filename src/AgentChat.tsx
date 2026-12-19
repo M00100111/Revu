@@ -12,7 +12,7 @@ import { AskUserQuestions, askUserPresentation } from './AskUserCard';
 import { createPortal, flushSync } from 'react-dom';
 import type { Project } from './editor';
 import Icon from './Icon';
-import AgentSelect,{type SelectGroup,type SelectOption} from './AgentSelect';
+import AgentSelect,{type SelectGroup} from './AgentSelect';
 import ProvidersDialog from './ProvidersDialog';
 import {ExtensionQuestionnaire} from './ExtensionInput';
 import type {PiExtensionPending,PiExtensionRequest} from '../shared/piTypes';
@@ -93,7 +93,6 @@ export interface AgentNotice {level:'info'|'warning'|'success'|'error';message:s
 type Notify=(level:'info'|'warning'|'error',message:string)=>void;
 interface MentionMatch {start:number;end:number;query:string;completedFile?:string;highlight?:string}
 
-const THINKING_LEVELS:PiThinkingLevel[]=['off','minimal','low','medium','high','xhigh','max'];
 const EMPTY_QUEUE:PiQueueState={steering:[],followUp:[]};
 const unwrap=<T,>(result:{ok:boolean;value?:T;error?:string})=>{
   if(!result.ok)throw new Error(result.error||'Pi Agent request failed.');return result.value as T;
@@ -532,6 +531,13 @@ const sessionTone=(status:PiRuntimeStatus,done:boolean,question=false):SessionTo
   status==='running'||status==='starting'||status==='stopping'?'running':'idle';
 const sessionStatusLabel=(tone:SessionTone)=>tone==='question'?'Question':tone==='running'?'Running':tone==='done'?'Done':tone==='error'?'Error':'Idle';
 const modelValue=(provider:string,id:string)=>`${provider}\u0000${id}`;
+function resolveThinking(model:PiModelSummary|undefined,level:PiThinkingLevel|null|undefined){
+  if(!level||!model?.supportedThinkingLevels?.length)return;
+  return model.supportedThinkingLevels.includes(level)?level:model.resolvedThinkingLevels?.[level];
+}
+const thinkingGroups=(model?:PiModelSummary):SelectGroup[]=>[{
+  options:(model?.supportedThinkingLevels??[]).map(level=>({value:level,label:level}))
+}];
 const modelGroups=(models:PiModelSummary[]):SelectGroup[]=>{
   const groups=new Map<string,SelectGroup>();
   for(const model of models){
@@ -674,6 +680,9 @@ function ModelDialog({projectId,sessionId,onClose,onChanged,notify}:{projectId:s
   const thinkingEntries=Object.entries(globalLevels);
   const savedThinkingLevel=globalLevels[thinkingModel.replace('\u0000','/')];
   const thinkingModelInfo=models.find(model=>modelValue(model.provider,model.id)===thinkingModel);
+  const overrideLevel=resolveThinking(thinkingModelInfo,thinkingLevel);
+  const defaultModel=models.find(model=>model.provider===defaults.provider&&model.id===defaults.modelId);
+  const defaultLevel=resolveThinking(defaultModel,defaults.thinkingLevel);
   const chooseThinkingModel=(value:string)=>{
     setThinkingModel(value);setOverrideLevel(globalLevels[value.replace('\u0000','/')]??null);
   };
@@ -688,7 +697,7 @@ function ModelDialog({projectId,sessionId,onClose,onChanged,notify}:{projectId:s
   };
   const [busy,setBusy]=useState(false);
   const refreshModels=async()=>{
-    try{setModels(await window.revu.agent.listModels(projectId,sessionId).then(unwrap));}catch(error){notify('error',errorMessage(error));}
+    try{setModels(await window.revu.agent.listModels(projectId,sessionId).then(unwrap));}catch(error){setModels([]);notify('error',errorMessage(error));}
   };
   const load=async()=>{
     try{const defaultValues=await window.revu.agent.getModelDefaults(projectId).then(unwrap);setDefaults(defaultValues);setSavedDefaults(defaultValues);}
@@ -699,8 +708,8 @@ function ModelDialog({projectId,sessionId,onClose,onChanged,notify}:{projectId:s
   };
   useEffect(()=>{void load().catch(error=>notify('error',errorMessage(error)));},[projectId,sessionId]);
   const saveDefaults=async()=>{
-    if(!defaults.provider||!defaults.modelId)return;setBusy(true);
-    try{await window.revu.agent.saveModelDefaults(defaults.provider,defaults.modelId,defaults.thinkingLevel).then(unwrap);onChanged();onClose();}
+    if(!defaultModel||!defaultLevel)return;setBusy(true);
+    try{await window.revu.agent.saveModelDefaults(defaultModel.provider,defaultModel.id,defaultLevel).then(unwrap);onChanged();onClose();}
     catch(error){notify('error',error instanceof Error?error.message:String(error));}finally{setBusy(false);}
   };
   const saveCompaction=async()=>{setBusy(true);try{await window.revu.agent.saveCompactionConfiguration(compaction).then(unwrap);setSavedCompaction(compaction);onChanged();}
@@ -715,7 +724,6 @@ function ModelDialog({projectId,sessionId,onClose,onChanged,notify}:{projectId:s
   const overrideKey=overrideModel?overrideModel.split('\u0000').join('/'):'';
   const overrideEditing=!!overrideKey&&!!compaction.modelOverrides[overrideKey];
   const defaultModelValue=defaults.provider&&defaults.modelId?modelValue(defaults.provider,defaults.modelId):undefined;
-  const thinkingGroups:SelectGroup[]=[{options:THINKING_LEVELS.map(level=>({value:level,label:level}))}];
   const defaultsDirty=defaults.provider!==savedDefaults.provider||defaults.modelId!==savedDefaults.modelId||defaults.thinkingLevel!==savedDefaults.thinkingLevel;
   const compactionDirty=JSON.stringify(compaction)!==JSON.stringify(savedCompaction);const validInteger=(value:number)=>Number.isSafeInteger(value)&&value>=0;
   const compactionValid=validInteger(compaction.reserveTokens)&&validInteger(compaction.keepRecentTokens)&&Object.values(compaction.modelOverrides).every(value=>
@@ -730,10 +738,10 @@ function ModelDialog({projectId,sessionId,onClose,onChanged,notify}:{projectId:s
           </div>
         </section>
         <section className="model-section"><div className="model-section-heading"><div><h3>Default Model</h3><p>Applied when a new Pi session is created.</p></div><div className="model-section-actions">
-            {defaultsDirty&&defaults.provider&&defaults.modelId&&<button className="save" disabled={busy} onClick={()=>void saveDefaults()}>Save</button>}</div></div>
+            {defaultsDirty&&defaults.provider&&defaults.modelId&&<button className="save" disabled={busy||!defaultLevel} onClick={()=>void saveDefaults()}>Save</button>}</div></div>
           <div className="model-default-grid"><label><span>Model</span><AgentSelect value={defaultModelValue} groups={modelGroups(models)} placement="up"
               placeholder={models.length?'Select model':'Configure a provider first'} onChange={value=>{const [provider,id]=value.split('\u0000');setDefaults(current=>({...current,provider,modelId:id}));}}/></label>
-            <label><span>Thinking</span><AgentSelect value={defaults.thinkingLevel} groups={thinkingGroups} placement="up" align="end" placeholder="Select level"
+            <label><span>Thinking</span><AgentSelect disabled={busy||!defaultModel?.supportedThinkingLevels?.length} value={defaultLevel} groups={thinkingGroups(defaultModel)} placement="up" align="end" placeholder="Select level"
               onChange={value=>setDefaults(current=>({...current,thinkingLevel:value as PiThinkingLevel}))}/></label></div>
         </section>
         <section className="model-section"><div className="model-section-heading model-thinking-heading"><div><h3>Default thinking level per model</h3><p>Override the default thinking level for specific models.</p></div>
@@ -755,16 +763,17 @@ function ModelDialog({projectId,sessionId,onClose,onChanged,notify}:{projectId:s
       <header><strong>{overrideDialog==='thinking'?'Default thinking level per model':'Model Overrides'}</strong><button className="agent-icon-button" onClick={()=>setOverrideDialog(null)} aria-label="Close"><Icon name="close" size={14}/></button></header>
       {overrideDialog==='thinking'?<div className="model-overrides-content model-thinking-overrides">
         <div className="model-override-editor"><span>Model</span><AgentSelect ariaLabel="Model" disabled={busy} value={thinkingModel||undefined} groups={modelGroups(models)} placeholder={models.length?'Select model':'No models available'} onChange={chooseThinkingModel}/>
-          <span>Thinking</span><AgentSelect ariaLabel="Thinking" disabled={busy||!thinkingModelInfo} value={thinkingLevel??undefined} groups={[{options:(thinkingModelInfo?.supportedThinkingLevels??[]).map(level=>({value:level,label:level}))}]}
+          <span>Thinking</span><AgentSelect ariaLabel="Thinking" disabled={busy||!thinkingModelInfo?.supportedThinkingLevels?.length} value={overrideLevel} groups={thinkingGroups(thinkingModelInfo)}
             placeholder="Select level" onChange={value=>setOverrideLevel(value as PiThinkingLevel)}/>
           <div className="model-override-actions">{thinkingModel&&<button type="button" className="model-override-cancel" disabled={busy} onClick={()=>chooseThinkingModel('')}>Cancel</button>}
-            <button type="button" className="agent-primary" disabled={busy||!thinkingModelInfo||!thinkingLevel||thinkingLevel===savedThinkingLevel}
-              onClick={()=>{if(thinkingModelInfo&&thinkingLevel)void writeThinkingOverride(thinkingModelInfo.provider,thinkingModelInfo.id,thinkingLevel);}}>{savedThinkingLevel?'Update':'Add'}</button></div>
+            <button type="button" className="agent-primary" disabled={busy||!overrideLevel||overrideLevel===resolveThinking(thinkingModelInfo,savedThinkingLevel)}
+              onClick={()=>{if(thinkingModelInfo&&overrideLevel)void writeThinkingOverride(thinkingModelInfo.provider,thinkingModelInfo.id,overrideLevel);}}>{savedThinkingLevel?'Update':'Add'}</button></div>
         </div>
         <div className="model-override-list">{thinkingEntries.length?thinkingEntries.map(([key,level])=>{
           const separator=key.indexOf('/'),provider=key.slice(0,separator),id=key.slice(separator+1);
-          return <div className="model-override-row" key={key}><span className="model-override-model">{key}</span><span className="model-override-value">{level}</span>
-            <button type="button" className="model-override-update" disabled={busy||!models.some(model=>model.provider===provider&&model.id===id)} onClick={()=>chooseThinkingModel(modelValue(provider,id))}>Edit</button>
+          const model=models.find(item=>item.provider===provider&&item.id===id);
+          return <div className="model-override-row" key={key}><span className="model-override-model">{key}</span><span className="model-override-value">{resolveThinking(model,level)??level}</span>
+            <button type="button" className="model-override-update" disabled={busy||!model?.supportedThinkingLevels?.length} onClick={()=>chooseThinkingModel(modelValue(provider,id))}>Edit</button>
             <button type="button" className="model-override-delete" disabled={busy} onClick={()=>void writeThinkingOverride(provider,id,null)}>Clear override</button></div>;
         }):<p className="agent-empty">No model overrides.</p>}</div>
       </div>:<div className="model-overrides-content"><div className="model-override-editor"><span>Model</span><AgentSelect value={overrideModel} groups={modelGroups(models)} placeholder="Select model" onChange={setOverrideModel}/>
@@ -838,8 +847,7 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
   const [treeDialog,setTreeDialog]=useState(false);
   const lastIdleEscape=useRef(0);
   const [preparedModel,setPreparedModel]=useState<PiModelSummary>();
-  const draftModelDefaults=useRef<PiModelDefaults>({thinkingLevel:'medium'});
-  const userChoseDraftThinking=useRef(false);
+  const [draftModelDefaults,setDraftModelDefaults]=useState<PiModelDefaults>();
   const [commandMatch,setCommandMatch]=useState<ReturnType<typeof piCommandAt>>(null);
   const [commands,setCommands]=useState<PiSlashCommand[]>([]);const [commandIndex,setCommandIndex]=useState(0);
   const [commandsLoading,setCommandsLoading]=useState(false);const [commandsError,setCommandsError]=useState('');const [commandRevision,setCommandRevision]=useState(0);
@@ -878,7 +886,7 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
   const [doneSessionIds,setDoneSessionIds]=useState<Set<string>>(()=>new Set());
   const [sourceMessageKeys,setSourceMessageKeys]=useState<Set<string>>(()=>new Set());const [copiedMessageKey,setCopiedMessageKey]=useState('');
   const [archivedSource,setArchivedSource]=useState<{sessionId:string;text:string}|null>(null);
-  const [newChatModel,setNewChatModel]=useState<PiModelSummary|undefined>();const [newChatThinking,setNewChatThinking]=useState<PiThinkingLevel>('medium');
+  const [newChatModel,setNewChatModel]=useState<PiModelSummary>();const [newChatThinking,setNewChatThinking]=useState<PiThinkingLevel>();
   const [modelMenuStyle,setModelMenuStyle]=useState<React.CSSProperties>({});
   const [mention,setMention]=useState<MentionMatch|null>(null);
   const [fileDragActive,setFileDragActive]=useState(false);const [abortArmed,setAbortArmed]=useState(false);
@@ -1259,18 +1267,17 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
   };
   const loadNewChatDefaults=async(projectId:string)=>{
     const request=++draftConfigRequest.current;
-    setModels([]);
+    setModels([]);setNewChatThinking(undefined);
     try{
       const defaults=await window.revu.agent.getModelDefaults(projectId).then(unwrap);if(request!==draftConfigRequest.current)return;
-      draftModelDefaults.current=defaults;userChoseDraftThinking.current=false;
-      setNewChatThinking(defaults.modelThinkingLevels?.[`${defaults.provider}/${defaults.modelId}`]??defaults.thinkingLevel);
+      setDraftModelDefaults(defaults);
       if(!defaults.provider||!defaults.modelId){setNewChatModel(undefined);return;}
       setNewChatModel({provider:defaults.provider,id:defaults.modelId,contextWindow:0,reasoning:false});
       try{const available=await window.revu.agent.listModels(projectId).then(unwrap);if(request!==draftConfigRequest.current)return;setModels(available);
         setNewChatModel(available.find(model=>model.provider===defaults.provider&&model.id===defaults.modelId)
           ??{provider:defaults.provider,id:defaults.modelId,contextWindow:0,reasoning:false});}
       catch{if(request===draftConfigRequest.current)setNewChatModel({provider:defaults.provider,id:defaults.modelId,contextWindow:0,reasoning:false});}
-    }catch{if(request===draftConfigRequest.current){setNewChatModel(undefined);setNewChatThinking('medium');}}
+    }catch{if(request===draftConfigRequest.current){setNewChatModel(undefined);setDraftModelDefaults(undefined);}}
   };
   useEffect(()=>{
     if(!startupRestored.current||projects.some(project=>project.id===selectedProjectId))return;
@@ -1752,7 +1759,8 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
     const navigation=chatNavigation.current;let snapshot=await window.revu.agent.newSession(selectedProjectId).then(unwrap);
     if(newChatModel&&(!snapshot.model||snapshot.model.provider!==newChatModel.provider||snapshot.model.id!==newChatModel.id))
       snapshot=await window.revu.agent.setModel(selectedProjectId,snapshot.sessionId,newChatModel.provider,newChatModel.id).then(unwrap);
-    if(userChoseDraftThinking.current&&snapshot.thinkingLevel!==newChatThinking)snapshot=await window.revu.agent.setThinkingLevel(selectedProjectId,snapshot.sessionId,newChatThinking).then(unwrap);
+    if(selectedThinking&&snapshot.thinkingLevel!==selectedThinking&&snapshot.availableThinkingLevels.includes(selectedThinking))
+      snapshot=await window.revu.agent.setThinkingLevel(selectedProjectId,snapshot.sessionId,selectedThinking).then(unwrap);
     const session=withSnapshot(snapshot);setChats(state=>({...state,[snapshot.sessionId]:session}));
     setOpenSessionIds(value=>({...value,[selectedProjectId]:[...(value[selectedProjectId]??[]).filter(id=>id!==snapshot.sessionId),snapshot.sessionId]}));
     if(navigation===chatNavigation.current)setSelectedSessionId(snapshot.sessionId);return session;
@@ -1858,14 +1866,12 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
       fileName:`${source.type}-${source.id.slice(0,8)}.json`,content:messageJson({sourceEntry:source,messages})});};
   const loadModels=async()=>{if(!selectedProjectId)return;try{setModels(await window.revu.agent.listModels(selectedProjectId,current?.sessionId).then(unwrap));setModelMenu(true);}
     catch(error){setModels([]);notify('error',error instanceof Error?error.message:String(error));setModelMenu(true);}};
-  const setModel=async(model:PiModelSummary)=>{if(!selectedProjectId)return;if(!current){setNewChatModel(model);
-    const defaults=draftModelDefaults.current;
-    setNewChatThinking(defaults.modelThinkingLevels?.[`${model.provider}/${model.id}`]??(model.reasoning?defaults.thinkingLevel:'off'));userChoseDraftThinking.current=false;return;}try{
+  const setModel=async(model:PiModelSummary)=>{if(!selectedProjectId)return;if(!current){setNewChatModel(model);setNewChatThinking(undefined);return;}try{
     const snapshot=await window.revu.agent.setModel(selectedProjectId,current.sessionId,model.provider,model.id).then(unwrap);
     setChats(state=>({...state,[snapshot.sessionId]:withSnapshot(snapshot,state[snapshot.sessionId])}));
     await refreshBranchEntries(snapshot.projectId,snapshot.sessionId);
   }catch(error){notify('error',error instanceof Error?error.message:String(error));}};
-  const setThinking=async(level:PiThinkingLevel)=>{if(!selectedProjectId)return;if(!current){userChoseDraftThinking.current=true;setNewChatThinking(level);return;}try{
+  const setThinking=async(level:PiThinkingLevel)=>{if(!selectedProjectId)return;if(!current){setNewChatThinking(level);return;}try{
     const snapshot=await window.revu.agent.setThinkingLevel(selectedProjectId,current.sessionId,level).then(unwrap);
     setChats(state=>({...state,[snapshot.sessionId]:withSnapshot(snapshot,state[snapshot.sessionId])}));
     await refreshBranchEntries(snapshot.projectId,snapshot.sessionId);
@@ -1875,8 +1881,15 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
     const up=()=>{panelWindow.removeEventListener('pointermove',move);panelWindow.removeEventListener('pointerup',up);panelWindow.removeEventListener('pointercancel',up);onResizeEnd(latest);};
     panelWindow.addEventListener('pointermove',move);panelWindow.addEventListener('pointerup',up);panelWindow.addEventListener('pointercancel',up);
   };
-  const selectedModel=current?.diskPreview?current.model:current?.model??newChatModel??preparedModel;const selectedThinking=current?.thinkingLevel??newChatThinking;
-  const thinkingOptions=(current?.availableThinkingLevels??selectedModel?.supportedThinkingLevels??THINKING_LEVELS).map(level=>({value:level,label:level}));
+  const selectedModel=current?current.model:newChatModel??preparedModel;
+  const modelInfo=selectedModel&&models.find(model=>model.provider===selectedModel.provider&&model.id===selectedModel.id);
+  const liveLevels=current?.availableThinkingLevels;
+  const thinkingOptions=liveLevels?.length?liveLevels:modelInfo?.supportedThinkingLevels??[];
+  const modelPreference=selectedModel&&draftModelDefaults?.modelThinkingLevels?.[`${selectedModel.provider}/${selectedModel.id}`];
+  const requestedLevel=current?.thinkingLevel??newChatThinking??modelPreference??draftModelDefaults?.thinkingLevel;
+  // A live session already reports the effective level. Drafts and disk previews may still hold a legacy preference.
+  const selectedThinking=liveLevels?.length?current?.thinkingLevel:
+    resolveThinking(modelInfo,requestedLevel)??current?.thinkingLevel??newChatThinking??selectedModel?.thinkingLevel;
   const groupedModels=modelGroups(models);const contextWindow=usage.contextWindow??selectedModel?.contextWindow??0;const contextTokens=usage.contextTokens??0;
   const remainingContext=Math.max(0,contextWindow-contextTokens);
   const showRunPreview=(event:React.MouseEvent<HTMLButtonElement>|React.FocusEvent<HTMLButtonElement>,key:string)=>{
@@ -2292,7 +2305,7 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
         </div><div className="agent-model-control" ref={modelControlRef}
             onBlur={event=>{const next=event.relatedTarget as Node|null;if(!event.currentTarget.contains(next)&&!modelMenuRef.current?.contains(next))setModelMenu(false);}}><button className="agent-footer-select-trigger"
               aria-haspopup="listbox" aria-expanded={modelMenu} disabled={!selectedProjectId||current?.status==='running'} onClick={()=>modelMenu?setModelMenu(false):void loadModels()}>
-          {selectedModel?`${selectedModel.id} · ${selectedThinking}`:'Select Model'}<Icon name="down" size={11}/></button></div>
+          {selectedModel?selectedModel.id+(selectedThinking?' · '+selectedThinking:''):'Select Model'}<Icon name="down" size={11}/></button></div>
           {current?.status==='running'||current?.status==='stopping'?<button className="agent-send stop" onClick={()=>void stop()}>{abortArmed?'Abort ?':<><Icon name="stop" size={14}/>Stop</>}</button>
             :<button className="agent-send" disabled={!selectedProjectId||!draft.trim()||(!draftBash&&!draftBuiltin&&((!selectedModel&&!current?.diskPreview&&!draftExtension)||dirty))||!!current?.bash} onClick={submitInput}><Icon name="send" size={14}/>Send</button>}</footer>
       </div>
@@ -2390,8 +2403,8 @@ export default function AgentChat({detachedWindow,onToggleWindow,hiddenToolbarBu
       <div className="agent-model-picker"><div className="agent-model-list">{groupedModels.map(group=><section key={group.label}><strong>{group.label}</strong>
         {group.options.map(option=>{const [provider,id]=option.value.split('\u0000');const selected=selectedModel?.provider===provider&&selectedModel.id===id;return <button className={selected?'selected':''}
           key={option.value} onClick={()=>{const model=models.find(item=>item.provider===provider&&item.id===id);if(model)void setModel(model);}}><span>{option.label}</span>{selected&&<Icon name="check" size={11}/>}</button>;})}</section>)}</div>
-        {selectedModel&&<div className="agent-thinking-list"><strong>Thinking</strong>{thinkingOptions.map(option=><button className={option.value===selectedThinking?'selected':''} key={option.value}
-          onClick={()=>void setThinking(option.value as PiThinkingLevel).then(()=>setModelMenu(false))}>{option.label}{option.value===selectedThinking&&<Icon name="check" size={11}/>}</button>)}</div>}</div>
+        {selectedModel&&<div className="agent-thinking-list"><strong>Thinking</strong>{thinkingOptions.length?thinkingOptions.map(level=><button className={level===selectedThinking?'selected':''} key={level}
+          onClick={()=>void setThinking(level).then(()=>setModelMenu(false))}>{level}{level===selectedThinking&&<Icon name="check" size={11}/>}</button>):<button disabled>Unavailable</button>}</div>}</div>
       <button className="configure-models" onClick={()=>{setModelMenu(false);setModelDialog(true);}}><Icon name="settings" size={13}/>Configure Models</button>
     </div>,panelDocument.body)}
     {sessionDialog&&selectedProjectId&&<SessionDialog projects={projects} projectId={selectedProjectId} selectedSessionId={selectedSessionId}

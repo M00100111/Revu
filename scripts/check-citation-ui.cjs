@@ -269,6 +269,15 @@ app.whenReady().then(async()=>{
     const clearDraft=()=>evaluate(`const edit=document.querySelector('.citation-composer');edit.focus();const range=document.createRange();range.selectNodeContents(edit);getSelection().removeAllRanges();getSelection().addRange(range);edit.dispatchEvent(new ClipboardEvent('cut',{clipboardData:new DataTransfer(),bubbles:true,cancelable:true}));`);
     const cite=async()=>{await clearDraft();await evaluate("document.querySelector('#cite-Test2').click();");assert.equal(await draftText(),fresh);};
     const paste=text=>evaluate(`const data=new DataTransfer();data.setData('text/plain',${JSON.stringify(text)});document.querySelector('.citation-composer').dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));`);
+    await clearDraft();await web.insertText('abc');key('Enter',['shift']);
+    assert.equal(await draftText(),'abc\n');
+    await web.insertText('d');key('Backspace');assert.equal(await draftText(),'abc\n');
+    key('A',['control']);
+    assert.equal(await evaluate(`const data=new DataTransfer();document.querySelector('.citation-composer').dispatchEvent(new ClipboardEvent('copy',{clipboardData:data,bubbles:true,cancelable:true}));return data.getData('text/plain');`),'abc\n');
+    key('Backspace');assert.equal(await draftText(),'');
+    assert.equal(await evaluate("return !!document.querySelector('.agent-composer-expand');"),false);
+    await cite();key('Enter',['shift']);key('Enter',['shift']);await web.insertText('next');
+    assert.equal(await draftText(),fresh+'\n\nnext');
     await cite();await web.insertText('explain');await web.insertText('!');assert.equal(await draftText(),fresh+' explain!');
     await cite();await web.insertText(' ');await web.insertText('explain');assert.equal(await draftText(),fresh+' explain');
     await cite();await web.insertText('。');await web.insertText('继续');assert.equal(await draftText(),fresh+'。继续');
