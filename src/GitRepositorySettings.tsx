@@ -41,23 +41,29 @@ export default function GitRepositorySettings({projectId,onClose}:{projectId:str
           <button disabled={addition!==null} onClick={()=>setAddition({name:'',url:''})}>Add</button>
         </div>
         {edited.remotes.map(remote=><div className="git-remote-row" key={remote.name}>
-          <code>git remote set-url <bdi>{remote.name}</bdi></code>
-          <input aria-label={remote.name+' URL'} value={remote.url} spellCheck={false}
-            className={remote.url!==original.remotes.find(item=>item.name===remote.name)?.url?'changed':''}
-            onChange={event=>setEdited({...edited,remotes:edited.remotes.map(item=>item.name===remote.name?{...item,url:event.target.value}:item)})}/>
+          <code>git remote set-url -- <bdi>{remote.name}</bdi></code>
+          <span className="git-config-value" data-quoted={/\s/.test(remote.url)}>
+            <input aria-label={remote.name+' URL'} value={remote.url} spellCheck={false}
+              className={remote.url!==original.remotes.find(item=>item.name===remote.name)?.url?'changed':''}
+              onChange={event=>setEdited({...edited,remotes:edited.remotes.map(item=>item.name===remote.name?{...item,url:event.target.value}:item)})}/>
+          </span>
           <button title={formatGitCommand(['remote','remove','--',remote.name])} onClick={()=>setEdited({...edited,remotes:edited.remotes.filter(item=>item.name!==remote.name)})}>Delete</button>
         </div>)}
-        {addition && <div className="git-remote-row git-new-remote"><code>git remote add</code>
+        {addition && <div className="git-remote-row git-new-remote"><code>git remote add --</code>
           <input autoFocus className="changed" placeholder="Name" aria-label="New remote name" value={addition.name} spellCheck={false}
             onChange={event=>setAddition({...addition,name:event.target.value})}/>
-          <input className="changed" placeholder="URL" aria-label="New remote URL" value={addition.url} spellCheck={false}
-            onChange={event=>setAddition({...addition,url:event.target.value})}/>
+          <span className="git-config-value" data-quoted={/\s/.test(addition.url.trim())}>
+            <input className="changed" placeholder="URL" aria-label="New remote URL" value={addition.url} spellCheck={false}
+              onChange={event=>setAddition({...addition,url:event.target.value})}/>
+          </span>
         </div>}
         <div className="git-identities">{(['userName','email'] as const).map(field=><label className="git-identity-row" key={field}>
           <strong>{field==='userName'?'User name':'Email'}</strong>
           <code>git config --local {field==='userName'?'user.name':'user.email'}</code>
-          <input value={edited[field]} spellCheck={false} className={edited[field]!==original[field]?'changed':''}
-            aria-label={field==='userName'?'User name':'Email'} onChange={event=>setEdited({...edited,[field]:event.target.value})}/>
+          <span className="git-config-value" data-quoted={field==='userName'}>
+            <input value={edited[field]} spellCheck={false} className={edited[field]!==original[field]?'changed':''}
+              aria-label={field==='userName'?'User name':'Email'} onChange={event=>setEdited({...edited,[field]:event.target.value})}/>
+          </span>
         </label>)}</div>
       </fieldset>}
       {error && <p className="git-error" role="alert">{error}</p>}

@@ -61,7 +61,7 @@
   border: 0;
 }
 .git-branch-command code { overflow-wrap: anywhere; user-select: text; }
-.git-branch-command input,.git-branch-command select {
+.git-branch-command input,.git-upstream-inputs .agent-select-trigger {
   box-sizing: border-box;
   height: 27px;
   min-width: 0;
@@ -73,9 +73,14 @@
   color: var(--text);
   font: 11px var(--editor-font-family);
 }
-.git-branch-command[data-action="checkout"] { flex-wrap: nowrap; white-space: nowrap; overflow-x: auto; }
+.git-branch-command[data-action="checkout"] { flex-wrap: nowrap; white-space: nowrap; overflow-x: auto; gap:2px; }
 .git-dialog .git-branch-command[data-action="checkout"] input { flex: 1; field-sizing: fixed; max-width: none; }
-.git-upstream-inputs { display: inline-flex; gap: 3px; max-width: 100%; align-items: center; }
+.git-rename-input { display:flex; align-items:center; gap:2px; min-width:0; }
+.git-upstream-inputs { display:flex; gap:3px; max-width:100%; align-items:center; flex:1 1 210px; min-width:0; }
+.git-upstream-inputs .agent-select:first-child { flex:none; min-width:min(72px,40%); max-width:calc(100% - min(16ch,50%) - 14px); }
+.git-upstream-inputs .agent-select:last-child { flex:1 1 auto; min-width:min(16ch,50%); }
+.git-upstream-inputs .agent-select-trigger { gap:6px; }
+.git-dialog[data-size="upstream"] .agent-select-menu { max-width:calc(100vw - 16px); }
 .git-branch-dialog-body .git-error { padding: 8px 0 0; }
 .git-branch-mode { display: flex; align-items: center; gap: 8px; margin-right: auto; font-size: 12px; }
 .git-branch-mode .model-setting-switch { width: 96px; }

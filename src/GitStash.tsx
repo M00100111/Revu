@@ -1,5 +1,6 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
+import {formatGitCommand} from '../shared/gitPage';
 import {stashArguments,type GitStashAction,type GitStashEntry,type GitStashPreview} from '../shared/gitStash';
 import GitDialog,{gitErrorText} from './GitDialog';
 import GitChunkPreview,{ViewFileButton} from './GitChunkPreview';
@@ -67,7 +68,7 @@ function StashDialog({dialog,busy,error,onChange,onClose,onExecute}:{
   const {action}=dialog;
   const restoring=action.type==='apply'||action.type==='pop';
   const title=action.type==='create'?'Stash':action.type==='clear'?'Clear All Stashes':restoring?'Restore Stash':'Drop Stash';
-  const preview='git '+stashArguments(action).join(' ');
+  const preview=formatGitCommand(stashArguments(action));
   const options=action.type==='create'?['Exclude','Include']:['Apply','Pop'];
   const note=action.type==='clear'
     ? action.shas.length+(action.shas.length===1?' stash':' stashes')
@@ -92,7 +93,7 @@ function StashDialog({dialog,busy,error,onChange,onClose,onExecute}:{
           })}
         </div>
       </div>}
-      <button type="button" className="agent-primary" disabled={busy} onClick={onExecute}>Execute</button>
+      <button type="button" className="agent-primary" title={preview} disabled={busy} onClick={onExecute}>Execute</button>
     </footer>
   </GitDialog>;
 }

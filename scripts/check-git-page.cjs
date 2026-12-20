@@ -908,6 +908,12 @@ async function checkBranchesAndPush(win) {
     field.dispatchEvent(new Event('input',{bubbles:true}));
   }, destination, value);
   await setDestination('main');
+  assert.ok(await evaluate(win,()=>{
+    const selected=[...document.querySelectorAll('.git-push-row')].filter(row=>
+      row.querySelector('[aria-label="Push"][aria-checked="true"]'));
+    return selected.length===2 && document.querySelector('dialog footer .agent-primary').title===
+      selected.map(row=>row.querySelector('.git-push-command').title).join('\n');
+  }),'Execute previews both full Push commands in order');
   await execute();
   const batch = await checkExecution(win,'Push',['Failed','Succeeded']);
   assert.ok(batch[0].command.includes('refs/heads/'+original+':refs/heads/main'));

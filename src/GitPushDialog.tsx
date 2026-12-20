@@ -78,14 +78,14 @@ export default function GitPushDialog({projectId,branches,branchError,onClose,on
   function update(local:string,change:Partial<PushRow>){
     setRows(old=>old.map(row=>row.local===local?{...row,error:undefined,...change}:row));
   }
-  const selected=rows.filter(row=>row.selected);
-  const canExecute=!busy&&selected.length>0&&selected.every(row=>row.remote);
+  const requests=rows.filter(row=>row.selected).map(({local,remote,target,setUpstream,force,expectedSha})=>
+    ({local,remote,target:target||local,setUpstream,force,expectedSha}));
+  const canExecute=!busy&&requests.length>0&&requests.every(row=>row.remote);
+  const commands=requests.map(row=>({item:row.local,command:formatGitCommand(pushArguments(row))}));
   async function execute(){
     if(!canExecute||inFlight.current)return;
     inFlight.current=true;setBusy(true);setError('');
-    const requests=selected.map(({local,remote,target,setUpstream,force,expectedSha})=>
-      ({local,remote,target:target||local,setUpstream,force,expectedSha}));
-    const execution=start('Push',requests.map(row=>({item:row.local,command:formatGitCommand(pushArguments(row))})),onClose);
+    const execution=start('Push',commands,onClose);
     const startedAt=Date.now();
     setExecutionId(execution.id);
     try{
@@ -161,7 +161,8 @@ export default function GitPushDialog({projectId,branches,branchError,onClose,on
         {row.error&&<p className="git-push-error" role="alert">{row.error}</p>}
       </section>)}
     </div>
-    <footer><button type="button" className="agent-primary" disabled={!canExecute} onClick={()=>void execute()}>
+    <footer><button type="button" className="agent-primary" disabled={!canExecute}
+      title={canExecute?commands.map(item=>item.command).join('\n'):undefined} onClick={()=>void execute()}>
       {busy?'Pushing':'Execute'}</button></footer>
   </GitDialog>;
 }

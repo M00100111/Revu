@@ -88,6 +88,10 @@ module.exports = async function checkHistory({win,repository,remote,git,click,ha
   await historyButton('On');
   await until(()=>has(win,row(remoteHead)),'Remotes includes remote-only history');
   assert.equal(run('rev-parse','refs/remotes/origin/main'),remoteHead);
+  await view('Status');
+  await view('History');
+  await until(async()=>await has(win,row(unmerged)) && await has(win,row(remoteHead)),
+    'History restores All and Remotes On after switching to Status');
   await tap('[aria-label="Git Command History"]');
   await click(win,'button[aria-label="Show automatic commands"]');
   await until(async()=>/git fetch --all[\s\S]*Auto[\s\S]*Succeeded/.test(await contents(win,'dialog')),'background Fetch is logged as Auto');

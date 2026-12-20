@@ -99,7 +99,12 @@ function BranchPopup({popup, close}: {popup:BranchPopup; close:()=>void}) {
   </div>, panel.document.body);
 }
 
+// Keep each worktree's filters in memory across panel unmounts.
+type HistoryFilters = Pick<GitGraphQuery, 'scope' | 'remotes'>;
+const filtersByRoot = new Map<string, HistoryFilters>();
+
 interface GraphProps {
+  root: string;
   projectId: string;
   refreshKey: number;
   selectedSha?: string | null;
@@ -107,9 +112,13 @@ interface GraphProps {
   onContextMenu: (event: MouseEvent, commit: GitGraphCommit) => void;
 }
 
-export default function GitHistoryGraph({projectId, refreshKey, selectedSha, onSelect, onContextMenu}: GraphProps) {
-  const [scope,setScope] = useState<GitGraphQuery['scope']>('current');
-  const [remotes,setRemotes] = useState(false);
+export default function GitHistoryGraph({projectId, root, refreshKey, selectedSha, onSelect, onContextMenu}: GraphProps) {
+  const [{scope,remotes},setFilters] = useState<HistoryFilters>(() =>
+    filtersByRoot.get(root) ?? {scope:'current',remotes:false});
+  function remember(filters:HistoryFilters) {
+    filtersByRoot.set(root,filters);
+    setFilters(filters);
+  }
   const [retry,setRetry] = useState(0);
   const [error,setError] = useState('');
   const [fetchError,setFetchError] = useState('');
@@ -221,7 +230,7 @@ export default function GitHistoryGraph({projectId, refreshKey, selectedSha, onS
   }
   function changeRemotes(value:boolean) {
     if (value === remotes) return;
-    setRemotes(value);
+    remember({scope,remotes:value});
     if (value) fetchRemotes();
     else {fetchId.current++; setFetchError('');}
   }
@@ -262,7 +271,7 @@ export default function GitHistoryGraph({projectId, refreshKey, selectedSha, onS
   }
   return <section className="git-history-graph" aria-label="Commit graph">
     <div className="git-history-filters">
-      {switcher('Branch',['Current','All'],scope === 'all' ? 'All' : 'Current',name => setScope(name === 'All' ? 'all' : 'current'))}
+      {switcher('Branch',['Current','All'],scope === 'all' ? 'All' : 'Current',name => remember({scope:name === 'All' ? 'all' : 'current',remotes}))}
       {switcher('Remotes',['Off','On'],remotes ? 'On' : 'Off',name => changeRemotes(name === 'On'))}
       <button className="icon-button git-history-fit" title="Auto Fit" aria-label="Auto Fit" onClick={autoFit}><Icon name="gitAutoFit" size={16}/></button>
     </div>

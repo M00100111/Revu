@@ -1,6 +1,6 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
 import type {GitBranches} from '../shared/gitBranches';
-import {formatGitCommand, type GitWorktreeCreateResult} from '../shared/gitPage';
+import {formatGitArgument, formatGitCommand, type GitWorktreeCreateResult} from '../shared/gitPage';
 import {worktreeCreateCommand, type GitWorktreeSource, type GitWorktreeCreateRequest} from '../shared/gitWorktreeCreate';
 import GitDialog, {gitErrorText} from './GitDialog';
 import {RowSwitch} from './GitPushDialog';
@@ -109,11 +109,13 @@ export default function GitWorktreeCreateDialog({projectId, root, source, branch
     <div className="git-branch-dialog-body">
       <fieldset className="git-branch-command git-worktree-create-command" aria-label="Command preview" disabled={busy}>
         <div className="git-worktree-command-scroll">
-        <code>{formatGitCommand(args.slice(0,checkout ? -3 : -2))}</code>
-        {checkout && <input className="git-worktree-branch-name" aria-label="New branch name" autoFocus
-          value={newBranch} spellCheck={false} onChange={event=>{setActionError('');setNewBranch(event.target.value);}}/>}
-        <span className="git-worktree-destination">
-          {/\s/.test(destination) && <code>"</code>}
+        <code>git {args.slice(0,checkout ? -3 : -2).join(' ')}</code>
+        {checkout && <span className="git-worktree-argument"><code>"</code>
+          <input className="git-worktree-branch-name" aria-label="New branch name" autoFocus
+            value={newBranch} spellCheck={false} onChange={event=>{setActionError('');setNewBranch(event.target.value);}}/>
+          <code>"</code></span>}
+        <span className="git-worktree-argument">
+          <code>"</code>
           <span className="git-worktree-path-field">
             <input aria-label="Worktree path" title={destination} value={destination} spellCheck={false}
               onMouseDown={event=>{
@@ -131,11 +133,11 @@ export default function GitWorktreeCreateDialog({projectId, root, source, branch
               onChange={event=>editPath(event.target.value)}/>
             <span className="git-worktree-path-preview" aria-hidden="true">{compactPath(destination,windows)}</span>
           </span>
-          {/\s/.test(destination) && <code>"</code>}
+          <code>"</code>
         </span>
-        <code className="git-worktree-source" title={startPoint}>{commit?.shortSha ?? formatGitCommand([startPoint]).slice(4)}</code>
+        <code className="git-worktree-source" title={startPoint}>{commit?.shortSha ?? formatGitArgument(args,args.length-1)}</code>
         </div>
-        <button type="button" className="git-worktree-select" onClick={()=>void selectParent()}>Select</button>
+        <button type="button" className="git-worktree-select" title="Select parent directory" onClick={()=>void selectParent()}>Select</button>
       </fieldset>
       {error && <p className="git-error" role="alert">{error}</p>}
     </div>

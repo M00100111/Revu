@@ -99,12 +99,47 @@ export function concealGitCredentials(text: string) {
   return text.replace(/(https?:\/\/)[^\s/@]+@/gi, '$1***@');
 }
 
+// Paths are shown as entered, including single Windows directory separators.
+function quotedPath(value: string) {
+  return '"' + value.replaceAll('"', '\\"') + '"';
+}
+
+// Only the displayed command is quoted. Git always receives the original argument array.
+export function formatGitArgument(args: readonly string[], index: number) {
+  const [command, option] = args;
+  const value = concealGitCredentials(args[index]);
+  const last = args.length - 1;
+  const worktree = command === 'worktree' && option === 'add';
+  const checkout = command === 'checkout' && option === '-b';
+  if (worktree && index === last - 1) return quotedPath(value);
+  if ((worktree || checkout) && args[index - 1] === '-b') return JSON.stringify(value);
+  if ((worktree || checkout) && index === last) {
+    // History supplies full IDs. Switch always uses a local branch, even for a hex name.
+    const switchMode = worktree && args.length === 4;
+    return !switchMode && /^(?:[\da-f]{40}|[\da-f]{64})$/.test(value) ? value : JSON.stringify(value);
+  }
+  if (command === 'branch' && option === '-m' && index >= 2) return JSON.stringify(value);
+  if (command === 'config' && args[index - 1] === 'user.name') return JSON.stringify(value);
+  if (command === 'stash' && index === last) {
+    if (option === 'push' && args[index - 1] === '-m') return JSON.stringify(value);
+    if (/^stash@\{\d+\}$/.test(value)) return value;
+  }
+  if (command === 'remote' && (option === 'add' || option === 'set-url') && index === 4) {
+    return /\s/.test(value) ? quotedPath(value) : value;
+  }
+  const upstream = command === 'branch' && option?.startsWith('--set-upstream-to=');
+  if (upstream || (command === 'push' && !args.includes('--delete'))) {
+    // Keep non-ASCII branch text, including Chinese punctuation, readable.
+    return /^(?:[\w./:@=+-]|[^\x00-\x7f\s])+$/.test(value) ? value : JSON.stringify(value);
+  }
+  return /^[\w./:@=+-]+$/.test(value) ? value : JSON.stringify(value);
+}
+
 export function formatGitCommand(args: string[]) {
   if (args[0] === 'commit' && args[1] === '-m' && args.length === 3) {
     return 'git commit -m "' + concealGitCredentials(args[2]).replace(/["\\]/g, '\\$&') + '"';
   }
-  const quote = (arg: string) => /^[\w./:@=+-]+$/.test(arg) ? arg : JSON.stringify(arg);
-  return 'git ' + args.map(arg => quote(concealGitCredentials(arg))).join(' ');
+  return 'git ' + args.map((_, index) => formatGitArgument(args, index)).join(' ');
 }
 
 function validText(value: unknown): value is string {

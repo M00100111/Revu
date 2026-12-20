@@ -104,7 +104,8 @@ function WorktreeConfirmation({projectId, action, tree, projects, busy, error, o
           <input id="git-worktree-destination" autoFocus aria-label={endLabel} value={destination} disabled={pending} spellCheck={false} onChange={event=>{
             setPickerError(''); onChange({...action,destination:event.target.value});
           }}/>
-          <button className="git-worktree-select" disabled={pending} onClick={()=>void select()}>Select</button>
+          <button className="git-worktree-select" title={action.type==='move'?'Select parent directory':'Select worktree directory'}
+            disabled={pending} onClick={()=>void select()}>Select</button>
         </div>
       </div>}
       {action.type === 'lock' && <label className="git-worktree-field"><span>Reason</span>

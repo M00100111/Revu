@@ -50,10 +50,11 @@ dialog.agent-modal.git-dialog { box-sizing: border-box; margin: auto; padding: 0
 .git-dialog > header > .git-dialog-caption { display:flex; min-width:0; align-items:baseline; gap:8px; margin-right:8px; }
 .git-dialog-caption > strong, .git-dialog-caption + button { flex:none; }
 .git-dialog-note { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; color:var(--muted); }
-.git-dialog[data-size="form"] { --git-dialog-width: 560px; }
+.git-dialog:is([data-size="form"],[data-size="upstream"]) { --git-dialog-width: 560px; }
 .git-dialog[data-size="wide"] { --git-dialog-width: 650px; }
 .git-dialog[data-size="push"] { --git-dialog-width: 820px; }
-dialog.agent-modal.git-dialog:is([data-size="reset"],[data-size="merge"],[data-size="worktree"]) { width:max-content; min-width:min(var(--git-dialog-width,440px),calc(100vw - 32px)); max-width:calc(100vw - 32px); }
+dialog.agent-modal.git-dialog:is([data-size="reset"],[data-size="merge"],[data-size="worktree"],[data-size="upstream"]) { width:max-content; min-width:min(var(--git-dialog-width,440px),calc(100vw - 32px)); max-width:calc(100vw - 32px); }
+dialog.agent-modal.git-dialog[data-size="upstream"] { max-width:min(720px,calc(100vw - 32px)); }
 .git-dialog[data-size="reset"] { --git-dialog-width:520px; }
 .git-dialog:is([data-size="reset"],[data-size="merge"],[data-size="worktree"]) .git-error { contain:inline-size; overflow-wrap:anywhere; }
 /* Reserve the longest mode's command width without adding a second visible line. */
@@ -100,9 +101,11 @@ dialog.agent-modal.git-dialog:is([data-size="reset"],[data-size="merge"],[data-s
 .git-config-body input.changed { color: var(--text); }
 .git-identities { display: grid; grid-template-columns: minmax(max-content,1fr) max-content minmax(0,1.3fr); column-gap: 8px; }
 .git-identity-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; border-top: 1px solid var(--border); }
-.git-identity-row input { width: 100%; }
+.git-config-value { display:flex; flex:1; min-width:0; align-items:center; gap:2px; font:11px/1.5 var(--editor-font-family); }
+.git-config-value[data-quoted="true"]::before,.git-config-value[data-quoted="true"]::after { content:'"'; }
+.git-identity-row .git-config-value[data-quoted="false"] { padding-inline:calc(1ch + 2px); }
 .git-remote-row code { max-width: 55%; overflow-wrap: anywhere; }
-.git-new-remote input:first-of-type { flex: .45; }
+.git-new-remote > input { flex: .45; }
 .git-config-body .git-error { padding: 8px 0; }
 .git-dialog > footer .git-save:disabled { background: var(--hover); color: var(--muted); opacity: 1; }
 .git-dialog > footer .git-save:hover:enabled { background: var(--button); }

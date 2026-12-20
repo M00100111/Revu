@@ -17,8 +17,8 @@ type MenuAction = CommitAction | 'worktree' | 'merge' | 'rebase' | 'short' | 'fu
 function commitMenu({sha, parents}: GitGraphCommit): RevuContextMenuItem<MenuAction>[] {
   const mainline = parents.length > 1 ? ['-m','1'] : [];
   return [
-    {id:'checkout', label:commitActionLabels.checkout, title:'git checkout -b <new branch name> ' + sha},
-    {id:'worktree', label:'Worktree from this commit', title:'git worktree add --detach <directory> ' + sha},
+    {id:'checkout', label:commitActionLabels.checkout, title:formatGitCommand(['checkout','-b','<new branch name>',sha])},
+    {id:'worktree', label:'Worktree from this commit', title:formatGitCommand(['worktree','add','--detach','<directory>',sha])},
     {id:'reset', label:commitActionLabels.reset, title:formatGitCommand(['reset','--soft',sha])},
     {id:'revert', label:commitActionLabels.revert, title:formatGitCommand(['revert','-n',...mainline,sha])},
     {id:'cherry-pick', label:commitActionLabels['cherry-pick'], title:formatGitCommand(['cherry-pick','-n',...mainline,sha])},
@@ -30,6 +30,7 @@ function commitMenu({sha, parents}: GitGraphCommit): RevuContextMenuItem<MenuAct
 }
 
 interface HistoryProps {
+  root: string;
   projectId: string;
   selectedSha: string | null;
   refreshKey: number;
@@ -42,7 +43,7 @@ interface HistoryProps {
   notify: (level:'info'|'warning'|'error', message:string) => void;
 }
 
-export default function GitHistory({projectId, selectedSha, refreshKey, branches, onSelect, onWorktree, onIntegration, onResult, onOpenPreview, notify}: HistoryProps) {
+export default function GitHistory({projectId, root, selectedSha, refreshKey, branches, onSelect, onWorktree, onIntegration, onResult, onOpenPreview, notify}: HistoryProps) {
   const [selected, setSelected] = useState<GitGraphCommit | null>(null);
   const [dialog, setDialog] = useState<{type:CommitAction; sha:string; parents:ChangeList['parents']; branches:GitBranches} | null>(null);
   const menuId = useRef(0);
@@ -78,7 +79,7 @@ export default function GitHistory({projectId, selectedSha, refreshKey, branches
   }
 
   return <div className="git-commit-history" aria-label="Commit history">
-    <GitHistoryGraph projectId={projectId} selectedSha={selectedSha} refreshKey={refreshKey}
+    <GitHistoryGraph key={root} root={root} projectId={projectId} selectedSha={selectedSha} refreshKey={refreshKey}
       onSelect={select} onContextMenu={openMenu}/>
     {selected && <GitCommitChanges key={selected.sha} projectId={projectId} sha={selected.sha} onOpenPreview={onOpenPreview}/>}
     {dialog && <GitCommitActionDialog {...dialog} projectId={projectId}

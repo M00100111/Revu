@@ -36,6 +36,12 @@ module.exports = async function checkStash({win,plain,git,click,has,contents,eva
   const preview=()=>contents(win,dialog('Stash')+' [aria-label="Command preview"]');
   await click(win,header+create);
   assert.ok((await preview()).includes('-u -m "'));
+  const messageLayout=()=>evaluate(win,()=>{
+    const field=document.querySelector('dialog input[aria-label="Message"]').getBoundingClientRect();
+    return {width:field.width,right:field.right,title:document.querySelector('dialog footer .agent-primary').title};
+  });
+  const included=await messageLayout();
+  assert.equal(included.title,'git stash push -u');
   const stashSwitch=await evaluate(win,()=>{
     const group=document.querySelector('dialog [role="group"][aria-label="Untracked files"]');
     const track=group.getBoundingClientRect();
@@ -47,6 +53,9 @@ module.exports = async function checkStash({win,plain,git,click,has,contents,eva
   });
   assert.deepEqual(stashSwitch,{height:24,insets:[[3,3],[3,3]]},'Both Stash segments fit evenly inside the track');
   await click(win,dialog('Stash')+' button','Exclude');
+  const excluded=await messageLayout();
+  assert.equal(excluded.title,'git stash push');
+  assert.ok(excluded.width>included.width && excluded.right===included.right);
   assert.ok(!(await preview()).includes('-u'));
   assert.ok(await has(win,'dialog input[placeholder="Message"]'));
   await submit('Stash');
@@ -54,6 +63,7 @@ module.exports = async function checkStash({win,plain,git,click,has,contents,eva
   assert.equal(existsSync(untrackedPath),true);
   await click(win,group+create);
   await input(win,'Message','Saved draft');
+  assert.equal((await messageLayout()).title,'git stash push -u -m "Saved draft"');
   await submit('Stash');
   await until(async()=>(await contents(win,group+' .git-stash-message'))==='Saved draft','newest stash selected');
   assert.equal(existsSync(untrackedPath),false);

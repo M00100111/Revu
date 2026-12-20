@@ -266,7 +266,7 @@ function GitPanes({projects,projectId,onProjectChange,width,onResize,detailWidth
           onOpenPreview={path=>onStagedPreview(activeProject,root,path)}
           onCommitted={sha=>{setCommittedSha(sha);openTab('History');}}
           onSettings={()=>setSettings(true)} notify={notify}/>
-      </div> : detail.History && <GitHistory projectId={projectId} selectedSha={committedSha} refreshKey={revision}
+      </div> : detail.History && <GitHistory projectId={projectId} root={root} selectedSha={committedSha} refreshKey={revision}
         branches={branches} onSelect={setCommittedSha} onWorktree={setWorktreeSource} onResult={integrationFinished} onIntegration={setIntegration}
         onOpenPreview={file=>onSnapshotPreview(activeProject,root,file)} notify={notify}/>}
       <ResizeHandle edge={detachedWindow?'left':'right'} onResize={next=>onDetailResize(view,next)} label={'Resize Git '+view}/>
